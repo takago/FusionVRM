@@ -1,0 +1,18 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build --base ./"
+  },
+  "dependencies": {
+    "three": "^0.180.0",
+    "@pixiv/three-vrm": "^3.4.0",
+    "@pixiv/three-vrm-animation": "^3.4.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  },
+  "name": "fusionvrm",
+  "version": "0.8.1",
+  "license": "MIT"
+}

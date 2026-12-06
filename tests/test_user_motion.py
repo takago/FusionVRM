@@ -1,0 +1,42 @@
+import queue, threading, unittest
+from concurrent.futures import Future
+from types import SimpleNamespace
+from unittest.mock import patch
+from autonomous import Autonomous, DEFAULTS
+from user_motion import UserMotion, classify
+
+class UserMotionTest(unittest.TestCase):
+    def lane(self):
+        lane=UserMotion.__new__(UserMotion)
+        cfg={**DEFAULTS,'autonomous':{**DEFAULTS['autonomous'],'motion_enabled':True},'llm':{**DEFAULTS['llm'],'model':'test'},'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True}}
+        lane.auto=SimpleNamespace(realtime=True,enabled=True,closed=False,cfg=cfg,replace=Autonomous.replace,realtime_boundary=lambda:None)
+        lane.lock=threading.RLock();lane.seq=0;lane.phase='idle';lane.active=None;lane.input_seq=0;lane.classifying=False
+        lane.jobs=queue.Queue(1);lane.commands=queue.Queue(1);lane.calls=[]
+        def submit(op,**kw):
+            lane.calls.append((op,kw));f=Future();f.set_result({'ok':True});return f
+        lane.ctl=SimpleNamespace(submit=submit)
+        return lane
+    def test_priority_and_ordinary_conversation(self):
+        lane=self.lane();lane.feed('右手を上げて');self.assertTrue(lane.blocked())
+        lane.accept(1,('motion','Raise the right hand',3));self.assertEqual(lane.calls[0][0],'stop');self.assertTrue(lane.valid(1))
+        lane.feed('ありがとう');lane.accept(2,('none','',None));self.assertTrue(lane.valid(1));self.assertEqual(len(lane.calls),1)
+        lane.phase='playing';lane.active='test';lane.motion_done('other');self.assertTrue(lane.blocked());lane.motion_done('test');self.assertFalse(lane.blocked())
+    def test_new_command_and_reset(self):
+        lane=self.lane();lane.feed('右手を上げて');lane.accept(1,('motion','raise',3))
+        lane.feed('元に戻って');lane.accept(2,('reset','',None));self.assertFalse(lane.valid(1));self.assertTrue(lane.valid(2));self.assertEqual(lane.commands.get_nowait()[1],'reset')
+        lane.cancel();self.assertFalse(lane.valid(2));self.assertFalse(lane.blocked())
+    def test_stale_classification(self):
+        lane=self.lane();lane.feed('右手を上げて');lane.feed('左手を上げて');lane.accept(1,('motion','raise right',3));self.assertFalse(lane.calls)
+        lane.accept(2,('motion','raise left',3));self.assertEqual(lane.commands.get_nowait()[2],'raise left')
+    def test_empty_and_no_command(self):
+        lane=self.lane();lane.feed('  ');self.assertFalse(lane.blocked());lane.feed('右手が痛い');lane.accept(1,('none','',None));self.assertFalse(lane.blocked());self.assertFalse(lane.calls)
+    def test_explicit_request_with_ai_motion_off(self):
+        lane=self.lane();lane.auto.enabled=False;lane.auto.cfg['autonomous']['motion_enabled']=False
+        lane.feed('右手を上げて');self.assertTrue(lane.blocked())
+        lane.accept(1,('motion','raise',3));self.assertTrue(lane.valid(1))
+        lane.cancel();self.assertFalse(lane.valid(1))
+    def test_llm_contract(self):
+        with patch('user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":"Raise right hand","duration":3}'}}]}):
+            self.assertEqual(classify('右手を上げて',DEFAULTS['llm']),('motion','Raise right hand',3.))
+        with patch('user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":""}'}}]}):
+            with self.assertRaises(ValueError):classify('test',DEFAULTS['llm'])

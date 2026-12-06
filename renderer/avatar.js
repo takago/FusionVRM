@@ -1,0 +1,171 @@
+import {advanceSway} from './camera_sway.js';
+import {idlePose} from './idle.js';
+import {capturePose,restorePose,blendPose,RETURN_SECONDS} from './pose_transition.js';
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
+import {VRMAnimationLoaderPlugin,createVRMAnimationClip,VRMLookAtQuaternionProxy} from '@pixiv/three-vrm-animation';
+const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(30,1,.01,100), renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setClearColor(0,0);document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x777788,2));const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(2,4,3);scene.add(light);
+let vrm,mixer,action,bridge,modelGeneration=0,motionGeneration=0,scale=1,frameHeight=1.7,center=new THREE.Vector3(0,.85,0),mouth=0,mouthTarget=0,lastAudio=0,expression={},gaze=[0,0],gesture=null,blinkAt=3,blinkStart=-10,auto=true;
+let emotional={}, emotionTransition=null;
+let gazeHeld=false, gazeCurrent=[0,0];
+let motionExpressions=new Set(), poseTransition=null;
+// Release generated clips after playback/fade; the mixer otherwise retains each unique clip.
+function releaseAction(a){if(a){a.stop();mixer.uncacheAction(a.getClip());mixer.uncacheClip(a.getClip());}}
+function beginPoseTransition(pose,duration,notify=false){
+    poseTransition=duration>0?{pose,start:time,duration,notify}:null;
+    if(!poseTransition&&notify)report({event:'motion_done'});
+}
+function resetBodyPose(){vrm.humanoid.resetNormalizedPose();bone('leftUpperArm',0,0,armRestZ('left'));bone('rightUpperArm',0,0,armRestZ('right'));}
+function animatedExpression(n){return Boolean(action?.isRunning()&&motionExpressions.has(n));}
+let framing="full", cameraZoom=1, cameraYaw=0, cameraPitch=0, maskEnabled=true, idleMode="natural", idleStrength=1, idleBlend=0, idlePhase=Math.random()*6.28, idleURL=null, idleAction=null, idleGeneration=0, bounds=null, framingBottom={}, lastMask=0;
+let cameraSway=0;
+const msg=document.getElementById('msg');const clock=new THREE.Clock();let time=0;
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();fit();}
+function fit(){
+    const target=center.clone();let height=frameHeight,width=bounds?bounds.max.x-bounds.min.x:frameHeight*.65;
+    if(bounds&&framing!=="full"){
+        const top=bounds.max.y+frameHeight*.035;
+        const boneName=framing==="upper"?"hips":"chest";
+        const bottom=framingBottom[boneName]??(bounds.min.y+frameHeight*(framing==="upper"?.48:.72));
+        height=Math.max(frameHeight*.22,top-bottom);target.y=top-height/2;
+        width=Math.min(width,height*camera.aspect);
+    }
+    const span=Math.max(height,width/Math.max(.1,camera.aspect));
+    const d=span/(2*Math.tan(THREE.MathUtils.degToRad(15)))*1.12/(scale*cameraZoom);
+    const yaw=THREE.MathUtils.degToRad(cameraYaw+cameraSway),pitch=THREE.MathUtils.degToRad(cameraPitch);
+    camera.position.set(target.x+d*Math.cos(pitch)*Math.sin(yaw),target.y+d*Math.sin(pitch),target.z+d*Math.cos(pitch)*Math.cos(yaw));camera.lookAt(target);
+}
+resize();addEventListener('resize',resize);
+function report(data){bridge?.report(JSON.stringify(data));}
+function expr(name,v){const e=vrm?.expressionManager;if(e?.getExpression(name))e.setValue(name,v);}
+async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}if(vrm){mixer?.stopAllAction();scene.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}vrm=next;VRMUtils.rotateVRM0(vrm);scene.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;gesture=null;vrm.humanoid.resetNormalizedPose();bone("leftUpperArm",0,0,armRestZ("left"));bone("rightUpperArm",0,0,armRestZ("right"));vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{})});return true;}
+async function motion(url,loop,fade,speed=1){if(!vrm)throw Error('モデル未ロード');const gen=++motionGeneration,model=vrm;const l=new GLTFLoader();l.register(p=>new VRMAnimationLoaderPlugin(p));const g=await l.loadAsync(url);if(gen!==motionGeneration||model!==vrm)return false;const a=g.userData.vrmAnimations?.[0];if(!a)throw Error('VRMA animation not found');const from=capturePose(vrm.humanoid);idleAction?.stop();releaseAction(action);action=null;const next=mixer.clipAction(createVRMAnimationClip(a,vrm));motionExpressions=new Set([...(a.expressionTracks?.preset?.keys()||[]),...(a.expressionTracks?.custom?.keys()||[])]);next.reset().setLoop(loop?THREE.LoopRepeat:THREE.LoopOnce,loop?Infinity:1);next.setEffectiveTimeScale(speed);next.clampWhenFinished=true;next.setEffectiveWeight(1).play();action=next;restorePose(from);beginPoseTransition(from,fade??.3);return true;}
+// Determine the arm direction from the normalized skeleton instead of assuming
+// a fixed left/right X-axis convention. The normalized pose is reset each frame.
+function armRestZ(side){
+    const upper=vrm?.humanoid?.getNormalizedBoneNode(side+'UpperArm');
+    const lower=vrm?.humanoid?.getNormalizedBoneNode(side+'LowerArm');
+    if(!upper||!lower)return 0;
+    const direction=lower.position;
+    // Rotate the actual rest direction towards down (about 24 degrees outward).
+    // atan2 handles both +X and -X rest directions, including A-poses.
+    const sign=Math.sign(direction.x);
+    if(!sign)return 0;
+    const target=Math.atan2(-Math.cos(.42),sign*Math.sin(.42));
+    const rest=Math.atan2(direction.y,direction.x);
+    return Math.atan2(Math.sin(target-rest),Math.cos(target-rest));
+}
+function bone(name,x,y,z){const b=vrm?.humanoid?.getNormalizedBoneNode(name);if(b)b.rotation.set(x,y,z);}
+function emotionChange(name,value,duration,fadeIn,fadeOut){
+    const from={...emotional};
+    emotionTransition={from,name,value,start:time,fadeIn,duration,fadeOut};
+}
+function updateEmotion(){
+    if(!emotionTransition)return;
+    const e=emotionTransition,t=time-e.start;
+    const f=e.fadeIn?Math.min(1,t/e.fadeIn):1;
+    const decay=t<=e.fadeIn+e.duration?1:Math.max(0,1-(t-e.fadeIn-e.duration)/Math.max(.001,e.fadeOut));
+    const keys=new Set([...Object.keys(e.from),...Object.keys(emotional),e.name]);
+    for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
+    if(decay===0){emotional={};emotionTransition=null;}
+}
+async function command(c){switch(c.op){case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];gesture=null;}++motionGeneration;if(vrm&&(action||poseTransition)){const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();restorePose(from);beginPoseTransition(from,c.fade??RETURN_SECONDS);}break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'gesture':gesture={name:c.name,start:time,duration:c.duration};break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);time+=dt;if(vrm){const playing=action?.isRunning();if(idleAction){if(!playing&&!gesture&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!playing&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'&&!gesture?1:0;
+idleBlend+=(idleTarget-idleBlend)*Math.min(1,dt*3);
+const p=idlePose(time,idleStrength*idleBlend,idlePhase);
+if(!gesture){
+    bone('spine',...p.spine);bone('chest',...p.chest);
+    bone('leftShoulder',...p.leftShoulder);bone('rightShoulder',...p.rightShoulder);
+    bone('leftUpperArm',0,0,leftRest+p.leftArm);bone('rightUpperArm',0,0,rightRest+p.rightArm);
+    bone('leftLowerArm',-p.leftElbow,0,0);bone('rightLowerArm',-p.rightElbow,0,0);
+}let nod=0,tilt=0;if(gesture){const t=(time-gesture.start)/gesture.duration;if(t>=1){gesture=null;report({event:'gesture_done'});}else{const f=Math.sin(Math.PI*t);if(gesture.name==='bow'){bone('spine',.16*f,0,0);nod=.10*f;}if(gesture.name==='listen')tilt=.09*f;if(gesture.name==='explain'){bone('rightUpperArm',-.14*f,0,rightRest*(1-.19*f));bone('rightLowerArm',-.35*f,0,.12*Math.sin(t*2*Math.PI)*f);}if(gesture.name==='nod')nod=.22*Math.sin(t*2*Math.PI)*f;if(gesture.name==='tilt')tilt=.22*f;if(gesture.name==='wave'){bone('rightUpperArm',0,0,-Math.sign(rightRest)*.8*f+rightRest*(1-f));bone('rightLowerArm',-.8*f,0,.4*Math.sin(t*8*Math.PI)*f);}}}bone('head',gaze[1]*Math.PI/180+nod+(gesture?0:p.head[0]),gaze[0]*Math.PI/180+(gesture?0:p.head[1]),tilt+(gesture?0:p.head[2]));}else{idleBlend=0;resetBodyPose();}mixer.update(dt);
+// Blend against the freshly evaluated target pose each frame (no accumulated drift).
+if(poseTransition){const tr=poseTransition;if(blendPose(tr.pose,(time-tr.start)/tr.duration)){poseTransition=null;if(tr.notify)report({event:'motion_done'});}}
+// LoopOnce is clamped so the final sampled pose is available before uncache.
+if(action&&!action.isRunning()){
+    const finalPose=capturePose(vrm.humanoid);
+    releaseAction(action);action=null;motionExpressions.clear();restorePose(finalPose);
+    beginPoseTransition(finalPose,RETURN_SECONDS,true);
+}
+// Apply explicit head direction after animations, so VRMA/idle cannot reset it.
+// Keep other bones, blink, facial expressions and lip sync independent.
+if(gazeHeld){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}if(time>blinkAt){blinkStart=time;blinkAt=time+3+Math.random()*4;}for(const [n,v] of Object.entries(expression))if(!animatedExpression(n))expr(n,v);updateEmotion();if(auto)expr('blink',Math.max(expression.blink||0,Math.max(0,1-Math.abs((time-blinkStart)-.09)/.09)));if(time-lastAudio>.15)mouthTarget=0;mouth+=(mouthTarget-mouth)*Math.min(1,dt*18);expr('aa',Math.max(expression.aa||0,mouth));vrm.update(dt);const nextSway=advanceSway(cameraSway,time,dt,!action&&!poseTransition&&!gesture&&dragPointer===null);if(Math.abs(nextSway-cameraSway)>0.00001){cameraSway=nextSway;fit();}}renderer.render(scene,camera);updateMask();}
+const maskCanvas=document.createElement('canvas');
+const maskContext=maskCanvas.getContext('2d',{willReadFrequently:true});
+function updateMask(){
+    if(!bridge||!maskEnabled||time-lastMask<.12||dragPointer!==null)return;
+    lastMask=time;
+    if(!vrm||msg.textContent){bridge.mask(JSON.stringify({full:true}));return;}
+    const w=Math.min(112,Math.max(1,Math.round(innerWidth/6))),h=Math.min(160,Math.max(1,Math.round(innerHeight/6)));
+    if(maskCanvas.width!==w||maskCanvas.height!==h){maskCanvas.width=w;maskCanvas.height=h;}
+    try{
+        maskContext.clearRect(0,0,w,h);maskContext.drawImage(renderer.domElement,0,0,w,h);
+        const pixels=maskContext.getImageData(0,0,w,h).data,rects=[];
+        for(let y=0;y<h;y++){
+            let start=-1;
+            for(let x=0;x<=w;x++){
+                const opaque=x<w&&pixels[(y*w+x)*4+3]>20;
+                if(opaque&&start<0)start=x;
+                if(!opaque&&start>=0){const a=Math.max(0,start-1),b=Math.min(w,x+1);rects.push([a,y,b-a,1]);start=-1;}
+            }
+        }
+        bridge.mask(JSON.stringify(rects.length?{width:w,height:h,rects}:{full:true}));
+    }catch(e){bridge.mask(JSON.stringify({full:true}));}
+}
+async function prepareIdle(){
+    const gen=++idleGeneration,model=vrm;idleAction?.stop();idleAction=null;
+    if(!vrm||idleMode!=="custom"||!idleURL)return;
+    try{
+        const loader=new GLTFLoader();loader.register(p=>new VRMAnimationLoaderPlugin(p));
+        const g=await loader.loadAsync(idleURL);if(gen!==idleGeneration||model!==vrm)return;
+        const a=g.userData.vrmAnimations?.[0];if(!a)throw Error('VRMA animation not found');
+        idleAction=mixer.clipAction(createVRMAnimationClip(a,vrm));idleAction.setLoop(THREE.LoopRepeat,Infinity);
+    }catch(e){console.warn('idle VRMA:',e);idleMode='natural';report({event:'idle_error',error:String(e)});}
+}
+const channelScript=document.createElement('script');channelScript.src='qrc:///qtwebchannel/qwebchannel.js';channelScript.onerror=()=>{msg.textContent='QWebChannel load failed';};channelScript.onload=()=>new QWebChannel(qt.webChannelTransport,ch=>{bridge=ch.objects.bridge;bridge.command.connect(async raw=>{const c=JSON.parse(raw);try{const ok=await command(c);if(c.id)report({event:'result',id:c.id,ok:ok!==false});}catch(e){if(c.op==='load')msg.textContent=String(e);report({event:'result',id:c.id,ok:false,error:String(e)});}});bridge.ready();});
+
+document.head.appendChild(channelScript);
+
+// Drag via QWebChannel instead of a native application-wide Qt event filter.
+const canvas=renderer.domElement;
+canvas.style.touchAction='none';
+let dragPointer=null,dragButton=null,lastX=0,lastY=0,lastMiddleClick=0,middleTravel=0;
+function saveOrbit(){bridge?.orbit(cameraYaw,cameraPitch);}
+function resetOrbit(){cameraYaw=0;cameraPitch=0;fit();saveOrbit();}
+function dragMessage(phase,e){bridge?.drag(phase,Math.round(e.screenX),Math.round(e.screenY));}
+canvas.addEventListener('pointerdown',e=>{
+    if(![0,1].includes(e.button)||!bridge||dragPointer!==null)return;
+    dragPointer=e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+    dragButton=e.button;lastX=e.screenX;lastY=e.screenY;middleTravel=0;
+    if(dragButton===0)dragMessage('start',e);
+    e.preventDefault();
+});
+canvas.addEventListener('pointermove',e=>{
+    if(e.pointerId!==dragPointer)return;
+    if(!(e.buttons&(dragButton===1?4:1))){finishDrag(e);return;}
+    if(dragButton===0)dragMessage('move',e);
+    else{middleTravel+=Math.hypot(e.screenX-lastX,e.screenY-lastY);cameraYaw=((cameraYaw-(e.screenX-lastX)*.4)%360+360)%360;cameraPitch=THREE.MathUtils.clamp(cameraPitch+(e.screenY-lastY)*.4,-65,65);lastX=e.screenX;lastY=e.screenY;fit();}
+});
+function finishDrag(e){
+    if(e.pointerId!==dragPointer)return;
+    dragPointer=null;
+    if(dragButton===0)dragMessage('end',e);else{
+        if(e.type==='pointerup'&&middleTravel<=5){const now=performance.now();if(lastMiddleClick&&now-lastMiddleClick<350){resetOrbit();lastMiddleClick=0;}else{lastMiddleClick=now;saveOrbit();}}else{lastMiddleClick=0;saveOrbit();}
+    }
+    dragButton=null;
+    if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);
+}
+for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,finishDrag);
+window.addEventListener('blur',()=>{
+    if(dragPointer===null)return;
+    const id=dragPointer;dragPointer=null;if(dragButton===0)bridge?.drag('end',0,0);else{lastMiddleClick=0;saveOrbit();}dragButton=null;
+    if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+});
+
+canvas.addEventListener('auxclick',e=>{if(e.button===1)e.preventDefault();});
+canvas.addEventListener('wheel',e=>{if(!bridge)return;e.preventDefault();bridge.wheel(e.deltaY<0?1.1:1/1.1,e.ctrlKey);},{passive:false});
+tick();
