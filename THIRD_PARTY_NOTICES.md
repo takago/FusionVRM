@@ -23,3 +23,7 @@ FusionVRM自身のMITライセンスは第三者のコード・モデル・ラ�
 Silero VADの取得時には上流LICENSEを `models/LICENSE.silero-vad.txt` に保存します．VRM・VRMA素材は同梱・自動取得しません．既存のローカル素材には元の利用条件が適用されます．外部APIの実装やモデルも別個の利用条件に従います．
 
 ビルド済みJavaScriptやPython環境，バイナリを再配布する場合は，依存ライブラリの著作権表示・LICENSE・NOTICEを保持し，Qt等の適用条件も別途確認してください．本一覧はすべての間接依存関係を網羅するものではありません．
+
+## FusionVRMアイコン
+
+`assets/fusionvrm.png` は本プロジェクト用に生成AIで作成した図案を縮小・整形したものです．外部のアイコン素材は使用していません．

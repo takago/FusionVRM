@@ -20,10 +20,9 @@ class TestTextMotion(unittest.TestCase):
             t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
             try:
                 root=Path(d);c=TextMotion(root/'config.json',root/'motions',api_key='test-key')
-                with self.assertRaises(ValueError):c.generate('wave')
                 c.update(mode='generate',endpoint=f'http://127.0.0.1:{server.server_port}/v1/motions')
                 with patch.dict(os.environ,{'VRM_BODY_MOTION_API_KEY':'wrong'}):r=c.generate('右手を振る')
-                self.assertEqual(requests[0][0],'/v1/motions');self.assertEqual(requests[0][1],'Bearer test-key');self.assertEqual(requests[0][2]['format'],'vrma');self.assertTrue(Path(r['path']).exists());self.assertNotIn('test-key',c.path.read_text());self.assertEqual(TextMotion(c.path,c.root).settings()['mode'],'generate')
+                self.assertEqual(requests[0][0],'/v1/motions');self.assertEqual(requests[0][1],'Bearer test-key');self.assertEqual(requests[0][2]['format'],'vrma');self.assertTrue(Path(r['path']).exists());self.assertNotIn('test-key',c.path.read_text());self.assertNotIn('mode',TextMotion(c.path,c.root).settings())
             finally:server.shutdown();t.join()
     def test_shared_connection(self):
         from autonomous import read_config, motion_config
@@ -35,7 +34,7 @@ class TestTextMotion(unittest.TestCase):
             c=TextMotion(old,root/'motions',connection=motion_config(cfg),api_key=cfg['text_to_vrma']['api_key'])
             self.assertEqual(c.settings()['endpoint'],'https://example.com/v1/motions')
             self.assertNotIn('api_key',c.settings())
-            c.update(mode='library');self.assertEqual(json.loads(old.read_text()),{'mode':'library'})
+            self.assertNotIn('mode',c.settings());c.update(mode='library');self.assertEqual(json.loads(old.read_text()),{})
             with self.assertRaises(ValueError):c.update(endpoint='http://other.example')
     def test_ardy_preview(self):
         requests=[]

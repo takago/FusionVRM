@@ -1,168 +1,44 @@
 import argparse
 import faulthandler
-import asyncio
 import json
 import math
-import struct
 import signal
 import threading
 import time
-import uuid
 from pathlib import Path
-from concurrent.futures import Future
-from contextlib import asynccontextmanager
 
-from PySide6.QtCore import QObject, Signal, Slot, Qt, QUrl, QPoint, QTimer
-from PySide6.QtGui import QColor, QCursor, QAction, QActionGroup, QShortcut, QKeySequence
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QStyle, QMessageBox, QDialog, QVBoxLayout, QPlainTextEdit, QLabel
+from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QTimer
+from PySide6.QtGui import QIcon, QColor, QCursor, QActionGroup, QShortcut, QKeySequence
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox, QDialog, QVBoxLayout, QPlainTextEdit, QLabel
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
-from mcp.server.fastmcp import FastMCP
-from starlette.applications import Starlette
-from starlette.routing import Mount, WebSocketRoute
-from starlette.websockets import WebSocketDisconnect
 import uvicorn
-from asset_manager import valid_model, motion_files, search_motions as catalog_search
+from asset_manager import valid_model, motion_files
 
 from motion_test import MotionTest
 from lipsync_test import LipSyncTest
-from lipsync import mouth_level
-from text_motion import TextMotion
 from audio_monitor import Monitor, settings as audio_settings
 from monitor_dialog import MonitorDialog
 from realtime_dialog import RealtimeDialog
-from realtime_preferences import write_config
+from config_store import ROOT, CONFIG, read_gui_config, write_config, read_config
 from input_shape import InputShape, scaled_rects
-from autonomous import Autonomous, read_config, motion_config
-from mini_browser import BrowserTest
+from autonomous import Autonomous
+from board import BrowserTest
+from realtime_chat_test import RealtimeChatTest
 from browser_proxy import BrowserProxy
-from view_geometry import DEFAULT_ASPECTS, width_for, centered_x
+from view_geometry import DEFAULT_ASPECTS, width_for, centered_x, stage_anchor, stage_height
 
-ROOT = Path(__file__).resolve().parent
-CONFIG = ROOT / 'config.json'
-
-class Bridge(QObject):
-    command = Signal(str)
-    received = Signal(str)
-    initialized = Signal()
-    mask_received = Signal(str)
-    orbit_received = Signal(float,float)
-    @Slot(float,float)
-    def orbit(self,yaw,pitch): self.orbit_received.emit(yaw,pitch)
-    wheel_received = Signal(float,bool,bool)
-    @Slot(float,bool,bool)
-    def wheel(self,k,camera,width): self.wheel_received.emit(k,camera,width)
-    @Slot(str)
-    def mask(self, data): self.mask_received.emit(data)
-    drag_requested = Signal(str, int, int)
-    @Slot(str, int, int)
-    def drag(self, phase, x, y):
-        self.drag_requested.emit(phase, x, y)
-    @Slot(str)
-    def report(self, data): self.received.emit(data)
-    @Slot()
-    def ready(self): self.initialized.emit()
-
-class Controller(QObject):
-    dispatch = Signal(object)
-    def __init__(self, auto_cfg):
-        super().__init__(); self.bridge=Bridge(); self.bridge.received.connect(self.report); self.bridge.initialized.connect(self.ready)
-        self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
-        self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
-    def set_local_lipsync(self, enabled):
-        with self.lock:
-            self.local_lipsync=enabled
-            self.dispatch.emit({"op":"mouth","value":0})
-    def local_mouth(self, value):
-        with self.lock:
-            if self.local_lipsync:self.dispatch.emit({"op":"mouth","value":value})
-    def remote_mouth(self, value):
-        with self.lock:
-            if not self.local_lipsync and self.audio_mode=="websocket":self.dispatch.emit({"op":"mouth","value":value})
-    def monitor_mouth(self,value):
-        with self.lock:
-            if not self.local_lipsync and self.audio_mode=="monitor" and self.state["ready"]:self.dispatch.emit({"op":"mouth","value":value})
-    def set_audio_mode(self,mode):
-        with self.lock:
-            self.audio_mode=mode
-            if not self.local_lipsync:self.dispatch.emit({"op":"mouth","value":0})
-    def snapshot(self):
-        with self.lock: return dict(self.state)
-    def ready(self):
-        with self.lock: self.state['ready']=True
-        if self.view_window: self.view_window.send_view();self.view_window.send_idle()
-        if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
-    def submit(self,op,**kwargs):
-        if op in ('load','motion','stop','expression','reset_expression','gesture','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs:
-            if self.autonomous:self.autonomous.user_motion.cancel()
-            self.manual_until=time.monotonic()+self.manual_seconds
-            self.dispatch.emit({'op':'emotion_clear'})
-        f=Future(); ident=uuid.uuid4().hex
-        with self.lock: self.pending[ident]=(f,op,kwargs)
-        self.dispatch.emit(dict(op=op,id=ident,**kwargs)); return f
-    @Slot(object)
-    def send(self,c):
-        a=self.autonomous
-        if ("user_motion_token" in c and (not a or not a.user_motion.valid(c["user_motion_token"]))) or ((c.get("autonomous") or c.get("realtime_gesture")) and c.get("op") in ("motion","gesture") and a and a.motion_blocked()):
-            if c.get("id"):self.report(json.dumps(dict(event="result",id=c["id"],ok=False,error="user motion priority")))
-            return
-        if c.get('autonomous') and (self.autonomous is None or not self.autonomous.enabled or (self.local_lipsync and not self.autonomous.realtime) or time.monotonic()<self.manual_until):
-            if c.get('id'):self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'manual control priority'}))
-            return
-        if c.get('autonomous') and 'auto_epoch' in c and (not self.autonomous.valid(c['auto_epoch'],c['auto_stamp']) or (c.get('op') in ('motion','gesture') and self.snapshot()['motion'])):
-            self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'stale or busy'}));return
-        if not self.snapshot()['ready']:
-            self.report(json.dumps({'event':'result','id':c.get('id'),'ok':False,'error':'renderer not ready'})); return
-        if c.get('op') in ('board_show_url','board_show_html','board_show','board_hide'):
-            try:
-                op=c['op']
-                board=self.view_window.board if op=='board_hide' else self.view_window.ensure_board()
-                if board is None:
-                    self.report(json.dumps(dict(event='result',id=c.get('id'),ok=True)));return
-                if op=='board_show_url':board.navigate(c['url'])
-                elif op=='board_show_html':board.html(c['html'])
-                elif op=='board_show':board.show_board()
-                else:board.hide_board()
-                with self.lock:self.state['board_visible']=board.active
-                self.report(json.dumps(dict(event='result',id=c.get('id'),ok=True)))
-            except Exception as e:self.report(json.dumps(dict(event='result',id=c.get('id'),ok=False,error=str(e))))
-            return
-        self.bridge.command.emit(json.dumps(c))
-    @Slot(str)
-    def report(self,raw):
-        d=json.loads(raw); event=d.get('event')
-        with self.lock:
-            if event=='loaded':
-                self.state['expressions']=d.get('expressions',[]); self.state['motion']=None
-                if self.view_window:self.view_window.model_framing(d.get('frame_aspects',{}))
-            elif event=='motion_done':
-                name=self.state['motion'];self.state['motion']=None
-                if self.autonomous:self.autonomous.user_motion.motion_done(name)
-            elif event=='result':
-                item=self.pending.pop(d.get('id'),None)
-                if not item:return
-                f,op,k=item
-                if d.get('ok'):
-                    if op=='load': self.state['model']=k['model']
-                    elif op=='motion': self.state['motion']=k['name']
-                    elif op=='stop': self.state['motion']=None
-                    elif op=='scale': self.state['scale']=k['value']
-                    elif op=='auto': self.state['auto']=k['value']
-                if not f.done(): f.set_result(d)
-    async def call(self,op,**kwargs):
-        f=self.submit(op,**kwargs)
-        try:return await asyncio.wait_for(asyncio.wrap_future(f),60)
-        finally:
-            with self.lock:
-                for k,v in list(self.pending.items()):
-                    if v[0] is f:self.pending.pop(k,None)
+from character_controller import Controller, Bridge
+from character_profiles import active, migrate, model_path
+from character_manager import CharacterManager
+from control_server import create_app
 
 class Window(QWebEngineView):
     monitor_status_signal = Signal(str)
     monitor_meter = Signal(float,float)
     autonomy_log = Signal(str)
-    def __init__(self,ctl,config,auto_cfg,safe_view=False,glass_browser=False,free_window=True):
+    def __init__(self,ctl,config,auto_cfg,safe_view=False,glass_browser=False,free_window=True,desktop_stage=True):
         super().__init__();self.motion_test=None;self.lipsync_test=None;self.ctl=ctl;self.config=config;self.setWindowTitle('FusionVRM');self.setWindowFlags(Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.Tool);self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground);self.page().setBackgroundColor(QColor(0,0,0,0));self.resize(420,680);self.move(100,100)
         if free_window and QApplication.platformName()=='xcb':
             self.setWindowFlag(Qt.WindowType.X11BypassWindowManagerHint,True)
@@ -170,7 +46,7 @@ class Window(QWebEngineView):
         self.channel=QWebChannel(self.page());self.channel.registerObject('bridge',ctl.bridge);self.page().setWebChannel(self.channel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.menu)
         self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag)
-        self.shape=None;self.shape_key=None;self.quitting=False
+        self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg={"framing":"full","zoom":1.,"yaw":0.,"pitch":0.,"idle":"natural","idle_strength":100,"idle_motion":"","input_shape":True,"auto_width":True,**config.get("view",{})}
         self.view_cfg['input_shape']=True
         self.frame_aspects=dict(DEFAULT_ASPECTS);self._width_adjusting=False
@@ -195,17 +71,40 @@ class Window(QWebEngineView):
         if not safe_view and QApplication.platformName()=='xcb':
             try: self.shape=InputShape()
             except Exception as e: print('X11 input shape unavailable:',e,flush=True)
+        # Only enable a desktop-sized window when native input shaping is available.
+        self.avatar_height=self.height()
+        self.avatar_anchor=QPoint(self.x()+self.width()//2,self.y()+self.height()//2)
+        if desktop_stage and not safe_view and free_window and self.shape:
+            try:
+                saved=QPoint(int(self.view_cfg['stage_x']),int(self.view_cfg['stage_y']))
+                if QApplication.screenAt(saved):self.avatar_anchor=saved
+            except (KeyError,TypeError,ValueError,OverflowError):pass
+        if desktop_stage and self.shape and free_window and not safe_view and QSystemTrayIcon.isSystemTrayAvailable():
+            screen=QApplication.screenAt(self.avatar_anchor) or QApplication.primaryScreen()
+            if screen is not None:
+                area=screen.availableGeometry()
+                self.avatar_anchor=QPoint(*stage_anchor(self.avatar_anchor.x(),self.avatar_anchor.y(),area.x(),area.y(),area.width(),area.height()))
+                self.avatar_height=stage_height(self.avatar_height,area.height())
+                # Install an empty input region before exposing a screen-sized surface.
+                if self.shape.apply(int(self.winId()),[]):
+                    self.desktop_stage=True
+                    self.setGeometry(area)
+                    if not self.shape.apply(int(self.winId()),[]):
+                        self.desktop_stage=False
+                        self.resize(420,680);self.move(100,100)
+                        self.shape.reset(int(self.winId()))
         ctl.view_window=self;ctl.bridge.mask_received.connect(self.apply_mask);ctl.bridge.wheel_received.connect(self.wheel_zoom,Qt.ConnectionType.QueuedConnection);ctl.bridge.orbit_received.connect(self.save_orbit)
         self.save_timer=QTimer(self);self.save_timer.setSingleShot(True);self.save_timer.timeout.connect(self.save_view)
         self.shortcut=QShortcut(QKeySequence('Ctrl+Q'),self);self.shortcut.activated.connect(self.quit_app)
 
-        self.board=None;self.board_test=None;self.glass_browser=glass_browser
+        self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
         self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
         self.realtime_dialog=None;self.debug_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
         self.audio_dialog=None;self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
-        self.mode='idle'
+        self.mode='idle';self.character_switching=False
+        if isinstance(config.get('generate_motion'),bool):self.auto_cfg['autonomous']['generate_motion']=config['generate_motion']
         if isinstance(config.get('ai_motion'),bool) and self.ai_available():self.autonomy.set_enabled(config['ai_motion'])
-        self.tray=QSystemTrayIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon),self);self.traymenu=QMenu();self.traymenu.aboutToShow.connect(self.refresh_tray_menu);self.tray.setContextMenu(self.traymenu);self.tray.show();self.tray.activated.connect(self.tray_activated);self.refresh_tray_menu()
+        self.tray=QSystemTrayIcon(QIcon(str(ROOT/'assets/fusionvrm.png')),self);self.traymenu=QMenu();self.traymenu.aboutToShow.connect(self.refresh_tray_menu);self.tray.setContextMenu(self.traymenu);self.tray.show();self.tray.activated.connect(self.tray_activated);self.refresh_tray_menu()
         initial=config.get('operation_mode','idle' if self.audio_cfg['mode']=='off' else 'audio')
         if initial=='chat' and not config.get('realtime_auto_start',False):initial='idle'
         QTimer.singleShot(0,lambda:self.set_mode(initial if initial in ('audio','chat','idle') else 'idle'))
@@ -217,13 +116,19 @@ class Window(QWebEngineView):
         for title,mode in [('音声連動モード','audio'),('リアルタイムチャットモード','chat'),('待機モード','idle')]:
             a=m.addAction(title);a.setCheckable(True);group.addAction(a);a.setChecked(self.mode==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_mode(v))
         m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.triggered.connect(self.toggle_autonomy)
+        a=m.addAction('モーションを毎回生成する');a.setCheckable(True);a.setChecked(self.auto_cfg['autonomous']['generate_motion']);a.triggered.connect(self.toggle_generation)
         m.addSeparator();fr=m.addMenu('表示範囲');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
             a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
-        fr.addSeparator();fr.addAction('横幅を自動調整',self.reset_width)
-        m.addAction('VRMモデルの変更…',self.choose);m.addAction('モーションテスト…',self.open_motion_test);m.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat')
-        m.addSeparator();m.addAction('ミニブラウザテスト…',self.open_board_test);m.addAction('ボードを非表示' if self.board and self.board.active else 'ボードを表示',self.toggle_board)
-        m.addSeparator();m.addAction('音声連動設定…',self.open_audio_settings);m.addAction('リアルタイムチャット設定…',self.open_realtime);m.addAction('AIモーション設定…',self.open_ai_settings);m.addAction('MCP設定…',self.open_mcp_settings)
+        if not self.desktop_stage:fr.addSeparator();fr.addAction('横幅を自動調整',self.reset_width)
+        m.addAction('キャラクターの位置をリセット',self.reset_position)
+        cm=m.addMenu('キャラクター');cg=QActionGroup(cm);cg.setExclusive(True)
+        for profile in self.config['characters']:
+            a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
+        cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
+        m.addAction('ボードを非表示' if self.board and self.board.active else 'ボードを表示',self.toggle_board)
+        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test)
+        settings=m.addMenu('設定');settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime)
         m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('FusionVRMについて…',lambda:QMessageBox.information(self,'FusionVRM','FusionVRM v'+(ROOT/'VERSION').read_text().strip()));m.addSeparator();m.addAction('終了',self.quit_app)
     def ensure_board(self):
         if self.board is None:
@@ -237,6 +142,9 @@ class Window(QWebEngineView):
         self.ensure_board()
         if self.board_test is None:self.board_test=BrowserTest(self)
         self.board_test.show();self.board_test.raise_();self.board_test.activateWindow()
+    def open_realtime_chat_test(self):
+        if self.realtime_chat_test is None:self.realtime_chat_test=RealtimeChatTest(self)
+        self.realtime_chat_test.show();self.realtime_chat_test.raise_();self.realtime_chat_test.activateWindow()
     def board_layout(self,visible):
         with self.ctl.lock:self.ctl.state['board_visible']=visible
     def refresh_tray_menu(self):
@@ -248,22 +156,14 @@ class Window(QWebEngineView):
         d=self.realtime_instance();d.show();d.raise_();d.activateWindow()
     def open_chat_log(self):
         self.realtime_instance().open_log()
-    def open_ai_settings(self):
-        self.open_config_settings('AIモーション設定', 'autonomous / stt / llm / text_to_vrma / expression / debug')
-    def open_mcp_settings(self):
-        self.open_config_settings('MCP設定','mcp / websocket')
-    def open_config_settings(self,title,sections):
-        path=ROOT/'config.toml'
-        if not path.exists():path.write_text((ROOT/'config.example.toml').read_text(),encoding='utf-8');path.chmod(0o600)
-        QMessageBox.information(self,title,f'設定ファイル: {path}\n対象: {sections}\n変更後に再起動してください．')
-        from PySide6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
     def update_mode(self,mode):
         self.mode=mode;self.config['operation_mode']=mode
         self.tray.setToolTip('FusionVRM — '+{'audio':'音声連動','chat':'リアルタイムチャット','idle':'待機'}[mode]);self.save_view()
     def set_mode(self,mode):
+        if self.character_switching:return
         if mode==self.mode and mode=='chat' and self.realtime_dialog and self.realtime_dialog.transport:return
         try:
+            if self.realtime_chat_test and self.realtime_chat_test.chat.transport:self.realtime_chat_test.chat.disconnect('動作モード変更により切断')
             if self.realtime_dialog and self.realtime_dialog.transport:self.realtime_dialog.stop()
             if self.lipsync_test:self.lipsync_test.stop()
             self.monitor.stop();self.autonomy.monitor_reset();self.ctl.set_audio_mode('off');self.update_mode('idle')
@@ -275,9 +175,12 @@ class Window(QWebEngineView):
                 if not d.transport:self.open_realtime()
         except Exception as e:QMessageBox.warning(self,'FusionVRM',str(e))
     def prepare_realtime(self):
+        if self.realtime_chat_test and self.realtime_chat_test.chat.transport:self.realtime_chat_test.chat.disconnect('音声会話開始により切断')
         self.monitor.stop();self.autonomy.monitor_reset();self.ctl.set_audio_mode('off');self.update_mode('idle')
     def realtime_stopped(self):
         if self.mode=='chat' and not self.quitting:self.update_mode('idle')
+    def toggle_generation(self, checked):
+        self.auto_cfg['autonomous']['generate_motion']=bool(checked);self.config['generate_motion']=bool(checked);self.save_view();self.autonomy.log('毎回生成: '+('ON' if checked else 'OFF'))
     def toggle_autonomy(self):
         if not self.ai_available():
             QMessageBox.information(self,'FusionVRM','config.toml でAIモーションとLLMを有効にし，再起動してください．');return
@@ -304,20 +207,36 @@ class Window(QWebEngineView):
         self.quitting=True
         self.save_view(); QApplication.instance().quit()
     def save_view(self):
-        self.view_cfg.update(x=self.x(),y=self.y(),width=self.width(),height=self.height())
-        if not self.safe_view:self.config['view']=self.view_cfg.copy()
+        if self.desktop_stage:
+            # Keep the old geometry fields usable when falling back to compact mode.
+            width=min(2400,max(160,round(self.avatar_height*self.frame_aspects[self.view_cfg['framing']]*self.view_cfg['zoom'])))
+            self.view_cfg.update(x=self.avatar_anchor.x()-width//2,y=self.avatar_anchor.y()-self.avatar_height//2,width=min(2400,width),height=self.avatar_height,stage_x=self.avatar_anchor.x(),stage_y=self.avatar_anchor.y())
+        else:
+            self.view_cfg.update(x=self.x(),y=self.y(),width=self.width(),height=self.height())
+            if not self.safe_view:self.view_cfg.pop("stage_x",None);self.view_cfg.pop("stage_y",None)
+        if not self.safe_view:
+            self.config['view']=self.view_cfg.copy()
+            p=active(self.config)
+            if p:p['view']={k:self.view_cfg[k] for k in ('framing','zoom','height')}
         try: write_config(CONFIG,self.config);return True
         except OSError as e: print('config save:',e,flush=True);return False
     def moveEvent(self,e):
         super().moveEvent(e)
-        if getattr(self,'board',None) is not None and not self._width_adjusting:self.board.follow(e.pos()-e.oldPos())
+        if getattr(self,'board',None) is not None and not self._width_adjusting and not self.desktop_stage:self.board.follow(e.pos()-e.oldPos())
         if hasattr(self,'save_timer') and not self.quitting:self.save_timer.start(400)
+    def showEvent(self,e):
+        super().showEvent(e)
+        if getattr(self,'desktop_stage',False) and self.shape:
+            self.shape_key=None
+            if not self.shape.apply(int(self.winId()),[]):
+                QTimer.singleShot(0,self.hide)
+                print('Desktop stage input shaping failed; use --compact-window',flush=True)
     def resizeEvent(self,e):
         super().resizeEvent(e)
         if hasattr(self,'save_timer') and not self.quitting:
             self.shape_key=None;self._mask_resume_at=time.monotonic()+.25;self.save_timer.start(400)
     def send_view(self):
-        self.ctl.submit('view',framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']))
+        self.ctl.submit('view',framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
     def send_idle(self):
         mode=self.view_cfg['idle'];p=motion_files().get(self.view_cfg['idle_motion']) if mode=='custom' else None
         if mode=='custom' and not p:mode='natural'
@@ -339,7 +258,7 @@ class Window(QWebEngineView):
     def reset_width(self):
         self.view_cfg['auto_width']=True;self.adjust_width();self.save_view()
     def adjust_width(self,width=None):
-        if self.quitting:return
+        if self.quitting or self.desktop_stage:return
         native_screen=self.screen() or QApplication.primaryScreen()
         if native_screen is None:return
         screen=native_screen.availableGeometry()
@@ -364,11 +283,12 @@ class Window(QWebEngineView):
         try:
             d=json.loads(raw);wid=int(self.winId());ratio=self.devicePixelRatioF()
             if d.get('full'):
+                if self.desktop_stage:return
                 key=(wid,'full')
                 if key!=self.shape_key and self.shape.reset(wid):self.shape_key=key
                 return
             rects=scaled_rects(d['rects'],d['width'],d['height'],round(self.width()*ratio),round(self.height()*ratio))
-            if not rects:return # retain last valid shape during loading
+            if not rects and not self.desktop_stage:return # retain last valid shape during loading
             key=(wid,tuple(rects))
             if key!=self.shape_key and self.shape.apply(wid,rects):self.shape_key=key
         except (ValueError,TypeError,KeyError,OverflowError) as e:print('input mask:',e,flush=True)
@@ -386,9 +306,24 @@ class Window(QWebEngineView):
                 handle=self.windowHandle()
                 if handle is not None:handle.startSystemMove()
                 return
-            self._drag_offset=QPoint(x,y)-self.frameGeometry().topLeft()
+            self._drag_offset=QPoint(x,y)-(self.avatar_anchor if self.desktop_stage else self.frameGeometry().topLeft())
         elif phase == 'move' and self._drag_offset is not None:
-            self.move(QPoint(x,y)-self._drag_offset)
+            if self.desktop_stage:self.move_avatar(QPoint(x,y)-self._drag_offset)
+            else:self.move(QPoint(x,y)-self._drag_offset)
+    def move_avatar(self,point):
+        area=self.geometry();point=QPoint(*stage_anchor(point.x(),point.y(),area.x(),area.y(),area.width(),area.height()))
+        delta=point-self.avatar_anchor;self.avatar_anchor=point
+        if self.board is not None and not delta.isNull():self.board.follow(delta)
+        self.send_view();self.save_timer.start(400)
+    def reset_position(self):
+        if self.desktop_stage:self.move_avatar(self.geometry().center())
+        else:
+            area=(self.screen() or QApplication.primaryScreen()).availableGeometry()
+            self.move(area.center()-QPoint(self.width()//2,self.height()//2))
+    def browser_geometry(self):
+        if not self.desktop_stage:return [self.x(),self.y(),self.width(),self.height()]
+        width=round(self.avatar_height*.65*self.view_cfg['zoom'])
+        return [self.avatar_anchor.x()-width//2,self.avatar_anchor.y()-self.avatar_height//2,width,self.avatar_height]
     def open_audio_settings(self):
         if self.audio_dialog is None:self.audio_dialog=MonitorDialog(self)
         self.audio_dialog.show();self.audio_dialog.raise_()
@@ -405,6 +340,7 @@ class Window(QWebEngineView):
         cfg=audio_settings(cfg);self.audio_cfg=cfg;self.config['audio']=cfg;self.save_view()
         if self.mode=='audio':self.set_mode('audio' if cfg['mode']!='off' else 'idle')
     def open_lipsync_test(self):
+        if self.realtime_chat_test and self.realtime_chat_test.chat.transport:return
         if self.realtime_dialog and self.realtime_dialog.transport:return
         if self.lipsync_test is None:self.lipsync_test=LipSyncTest(self.ctl,self)
         self.lipsync_test.show();self.lipsync_test.raise_();self.lipsync_test.activateWindow()
@@ -413,17 +349,57 @@ class Window(QWebEngineView):
         self.motion_test.refresh();self.motion_test.show();self.motion_test.raise_();self.motion_test.activateWindow()
     def restore(self):
         self.show();self.shape_key=None
-        if self.shape:self.shape.reset(int(self.winId()))
+        if self.shape and not self.desktop_stage:self.shape.reset(int(self.winId()))
         self.send_view()
 
-    def choose(self):
-        name,_=QFileDialog.getOpenFileName(self,'VRMを選択',str(ROOT/'characters'),'VRM (*.vrm)')
-        if name:self.load_model(Path(name))
+    def manage_characters(self):
+        if self.character_switching:return
+        self.save_view();d=CharacterManager(self)
+        if d.exec():self.switch_character(d.selected,d.profiles)
+    def switch_character(self,ident,profiles=None):
+        if self.character_switching:return
+        target=next((p for p in (profiles if profiles is not None else self.config['characters']) if p['id']==ident),None)
+        if not target or not valid_model(model_path(target['vrm'])):
+            QMessageBox.warning(self,'FusionVRM','有効なVRMファイルが見つかりません．');return
+        if profiles is None and ident==self.config['active_character']:return
+        previous=self.mode;test=self.realtime_chat_test.chat if self.realtime_chat_test and self.realtime_chat_test.chat.transport else None
+        if not self.ctl.snapshot()['ready']:
+            QMessageBox.information(self,'FusionVRM','モデルの読み込み完了後に切り替えてください．');return
+        self.save_view();self.set_mode('idle');self.autonomy.reset()
+        self.ctl.submit('stop');self.ctl.submit('reset_expression');self.ctl.submit('gaze',yaw=0,pitch=0,hold=False)
+        self.character_switching=True
+        path=model_path(target['vrm']);future=self.ctl.submit('load',url=path.as_uri(),model=path.name)
+        def resume():
+            if test and self.realtime_chat_test.isVisible():test.toggle()
+            elif previous!='idle':self.set_mode(previous)
+        def finish():
+            if self.quitting:return
+            if not future.done():QTimer.singleShot(50,finish);return
+            self.character_switching=False
+            if not future.result().get('ok'):
+                QMessageBox.warning(self,'FusionVRM','VRMの読み込みに失敗しました．');resume();return
+            if profiles is not None:self.config['characters']=profiles
+            self.config['active_character']=ident;self.ctl.initial=path
+            v=target['view'];self.view_cfg.update(framing=v['framing'],zoom=v['zoom'])
+            if self.desktop_stage:self.avatar_height=stage_height(v['height'],self.height())
+            else:self.resize(self.width(),v['height']);self.adjust_width()
+            self.send_view();self.save_view()
+            if self.realtime_dialog:self.realtime_dialog.log.clear()
+            if self.realtime_chat_test:self.realtime_chat_test.chat.log.clear()
+            resume()
+        QTimer.singleShot(0,finish)
     def load_model(self,p):
-        self.config['model']=str(p);write_config(CONFIG,self.config);self.ctl.submit('load',url=p.resolve().as_uri(),model=p.name)
+        if self.character_switching or not valid_model(p):return
+        self.save_view()
+        from copy import deepcopy
+        profiles=deepcopy(self.config['characters']);ident=self.config['active_character']
+        next(q for q in profiles if q['id']==ident)['vrm']=str(p.resolve())
+        self.switch_character(ident,profiles)
     def menu(self,pos):
         m=QMenu(self);self.populate_menu(m);m.exec(QCursor.pos())
     def zoom(self,k):
+        if self.desktop_stage:
+            self.avatar_height=stage_height(round(self.avatar_height*k),self.height());self.send_view();self.save_view();return
         screen=self.screen().availableGeometry();w,h=self.width(),self.height()
         if self.view_cfg.get('auto_width',True):
             # Screen width limits the transparent margin, not vertical zoom.
@@ -436,6 +412,7 @@ class Window(QWebEngineView):
     @Slot(float,bool,bool)
     def wheel_zoom(self,k,camera,width):
         if not math.isfinite(k) or not .5<=k<=2:return
+        if width and self.desktop_stage:return
         if width:
             self.view_cfg['auto_width']=False;self.adjust_width(self.width()*k);self.save_view()
         elif camera:self.camera_zoom(k)
@@ -448,107 +425,13 @@ class Window(QWebEngineView):
             p=Path(u.toLocalFile());
             if p.suffix.lower()=='.vrm' and p.is_file():self.load_model(p);e.acceptProposedAction();break
 
-def assets(folder,suffix):return {p.stem:p for p in sorted((ROOT/folder).glob('*'+suffix)) if p.is_file()}
-def bounded(v,lo,hi):
-    if not math.isfinite(v) or not lo<=v<=hi:raise ValueError(f'expected {lo}..{hi}')
-    return v
-
-def create_app(c,mcp_enabled=True,ws_enabled=True):
-    m=FastMCP('FusionVRM',stateless_http=True,json_response=True)
-    @m.tool()
-    def get_state()->dict: return {**c.snapshot(), "motion_mode":c.text_motion.settings()["mode"], "audio_mode":c.audio_mode}
-    @m.tool()
-    async def board_show_url(url:str)->dict:
-        """Open an HTTP(S) page on the local desktop avatar's browser board. Returns after accepting navigation, not after the page finishes loading."""
-        return await c.call('board_show_url',url=url)
-    @m.tool()
-    async def board_show_html(html:str)->dict:
-        """Show HTML (up to 512 KiB) in an isolated browser, including JavaScript. Do not pass secrets."""
-        return await c.call('board_show_html',html=html)
-    @m.tool()
-    async def board_show()->dict:
-        """Show the browser board with its previous content."""
-        return await c.call('board_show')
-    @m.tool()
-    async def board_hide()->dict:
-        """Hide the browser board, mute its audio."""
-        return await c.call('board_hide')
-    @m.tool()
-    async def generate_motion(prompt:str,play:bool=True,duration:float|None=None)->dict:
-        """Generate and save a VRMA via the configured external API (only in generate mode). Duration is ARDY-only. Existing motions remain available."""
-        result=await asyncio.to_thread(c.text_motion.generate,prompt,duration)
-        path=Path(result.pop("path"))
-        if play: result["playback"]=await c.call("motion",url=path.as_uri(),name=result["name"],loop=False,fade=.25,speed=1.0)
-        return result
-    @m.tool()
-    def list_characters()->list[str]:return list(assets('characters','.vrm'))
-    @m.tool()
-    async def load_character(name:str)->dict:
-        p=assets('characters','.vrm').get(name)
-        if not p:raise ValueError('unknown character')
-        return await c.call('load',url=p.as_uri(),model=p.name)
-    @m.tool()
-    def list_motions(limit:int=50,offset:int=0)->dict:
-        """List installed motions with metadata and pagination."""
-        return catalog_search(limit=int(bounded(limit,1,100)),offset=int(bounded(offset,0,1000000)))
-    @m.tool()
-    def search_motions(query:str='',kind:str='',max_energy:int=5,limit:int=30,offset:int=0,quiet_only:bool=False)->dict:
-        """Search installed motions by keywords, kind (idle/gesture/etc.) and maximum energy (1..5). quiet_only selects low-energy idle/gesture/pose metadata. Use returned name for play_motion."""
-        return catalog_search(query,kind,int(bounded(max_energy,1,5)),int(bounded(limit,1,100)),int(bounded(offset,0,1000000)),quiet_only=quiet_only)
-    @m.tool()
-    async def play_motion(name:str,loop:bool=False,fade:float=.25,speed:float=1.0)->dict:
-        p=motion_files().get(name)
-        if not p:raise ValueError('unknown motion')
-        return await c.call('motion',url=p.as_uri(),name=name,loop=loop,fade=bounded(fade,0,5),speed=bounded(speed,.1,3))
-    @m.tool()
-    async def stop_motion(fade:float=.25)->dict:return await c.call('stop',fade=bounded(fade,0,5))
-    @m.tool()
-    async def set_expression(name:str,value:float)->dict:
-        if name not in c.snapshot()['expressions']:raise ValueError('expression not supported')
-        return await c.call('expression',name=name,value=bounded(value,0,1))
-    @m.tool()
-    async def reset_expression()->dict:
-        """Clear manual facial expression overrides; keep automatic blink and lip sync."""
-        return await c.call("reset_expression")
-    @m.tool()
-    async def look_at(yaw:float=0,pitch:float=0)->dict:
-        """Turn head in degrees and hold the direction until another look_at command, including during VRMA playback."""
-        return await c.call('gaze',yaw=bounded(yaw,-45,45),pitch=bounded(pitch,-30,30))
-    @m.tool()
-    async def gesture(name:str,duration:float=1.2)->dict:
-        """Procedural nod, tilt, wave, bow, listen or explain. Applies outside VRMA playback."""
-        if name not in ('nod','tilt','wave','bow','listen','explain'):raise ValueError('unknown gesture')
-        if c.snapshot()['motion']:raise ValueError('stop VRMA first')
-        return await c.call('gesture',name=name,duration=bounded(duration,.2,10))
-    @m.tool()
-    async def set_scale(value:float)->dict:return await c.call('scale',value=bounded(value,.25,4))
-    @m.tool()
-    async def set_auto_motion(enabled:bool)->dict:return await c.call('auto',value=enabled)
-    async def audio(ws):
-        # No browser-origin clients; native local PCM producer only.
-        if ws.headers.get('origin') or ws.headers.get('host','').split(':')[0] not in ('127.0.0.1','localhost'):
-            await ws.close(code=1008);return
-        await ws.accept()
-        try:
-            while True:
-                b=await ws.receive_bytes()
-                if not b or len(b)%2 or len(b)>9600:await ws.close(code=1003);return
-                c.remote_mouth(mouth_level(b))
-        except WebSocketDisconnect:pass
-    routes=[WebSocketRoute('/audio',audio)] if ws_enabled else []
-    if not mcp_enabled:return Starlette(routes=routes)
-    app=m.streamable_http_app()
-    @asynccontextmanager
-    async def lifespan(_):
-        async with m.session_manager.run():yield
-    return Starlette(routes=routes+[Mount('/',app=app)],lifespan=lifespan)
-
 def main():
     faulthandler.enable()
-    p=argparse.ArgumentParser();p.add_argument('--model',type=Path);p.add_argument('--no-download',action='store_true',help=argparse.SUPPRESS);p.add_argument('--port',type=int,default=None);p.add_argument('--no-monitor',action='store_true',help='disable PC audio monitoring for this run');p.add_argument('--safe-view',action='store_true',help='start with basic geometry and disable native X11 input shaping for diagnosis');p.add_argument('--glass-browser',action='store_true',help='enable experimental translucent browser surface');p.add_argument('--free-window',action=argparse.BooleanOptionalAction,default=True,help='X11: bypass window manager placement constraints (default: enabled)');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--model',type=Path);p.add_argument('--no-download',action='store_true',help=argparse.SUPPRESS);p.add_argument('--port',type=int,default=None);p.add_argument('--no-monitor',action='store_true',help='disable PC audio monitoring for this run');p.add_argument('--safe-view',action='store_true',help='start with basic geometry and disable native X11 input shaping for diagnosis');p.add_argument('--glass-browser',action=argparse.BooleanOptionalAction,default=True,help='translucent browser surface (default: enabled; --no-glass-browser for opaque fallback)');p.add_argument('--free-window',action=argparse.BooleanOptionalAction,default=True,help='X11: bypass window manager placement constraints (default: enabled)');p.add_argument('--compact-window',action='store_true',help='use legacy compact avatar window');a=p.parse_args()
     if not (ROOT/'dist/index.html').exists():p.error('run npm install && npm run build first')
     auto_cfg=read_config()
-    config=json.loads(CONFIG.read_text()) if CONFIG.exists() else {};app=QApplication([]);app.setApplicationName('FusionVRM');app.setApplicationVersion('0.9.8');app.setQuitOnLastWindowClosed(False);c=Controller(auto_cfg);initial=a.model or (Path(config['model']) if config.get('model') else None)
+    config=read_gui_config(CONFIG);app=QApplication([]);app.setApplicationName('FusionVRM');app.setWindowIcon(QIcon(str(ROOT/'assets/fusionvrm.png')));app.setApplicationVersion((ROOT/'VERSION').read_text().strip());app.setQuitOnLastWindowClosed(False);c=Controller(auto_cfg);profile=migrate(config);initial=a.model or (model_path(profile['vrm']) if profile['vrm'] else None)
+    config.setdefault('view',{}).update(profile['view'])
     # Reuse the saved local model; otherwise ask the user to choose one.
     # No character or motion files are downloaded, even on first launch.
     if a.model is not None and not valid_model(a.model):
@@ -562,10 +445,11 @@ def main():
             if valid_model(initial):break
             QMessageBox.warning(None,'FusionVRM','有効なVRMファイルを選択してください．')
     c.initial=initial.resolve()
-    config['model']=str(c.initial)
+    profile['vrm']=str(c.initial)
+    if not profile['name'] or profile['name']=='新しいキャラクター':profile['name']=c.initial.stem
     if a.no_monitor:
         config["operation_mode"]="idle"
-    w=Window(c,config,auto_cfg,safe_view=a.safe_view,glass_browser=a.glass_browser,free_window=a.free_window);server=None;t=None
+    w=Window(c,config,auto_cfg,safe_view=a.safe_view,glass_browser=a.glass_browser,free_window=a.free_window,desktop_stage=not a.compact_window);server=None;t=None
     if auto_cfg['mcp']['enabled'] or auto_cfg['websocket']['enabled']:
         server=uvicorn.Server(uvicorn.Config(create_app(c,auto_cfg['mcp']['enabled'],auto_cfg['websocket']['enabled']),host='127.0.0.1',port=a.port or auto_cfg['mcp']['port'],log_level='info'));t=threading.Thread(target=server.run,daemon=True);t.start()
     w.show()
@@ -574,6 +458,7 @@ def main():
     signal.signal(signal.SIGINT,lambda *_:w.quit_app());signal.signal(signal.SIGTERM,lambda *_:w.quit_app())
     def cleanup():
         w.quitting=True;w.save_view()
+        if w.realtime_chat_test:w.realtime_chat_test.chat.disconnect()
         if w.board:w.board.shutdown()
         if w.realtime_dialog:w.realtime_dialog.stop()
         w.autonomy.close();w.tray.hide()

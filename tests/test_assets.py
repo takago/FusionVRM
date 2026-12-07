@@ -16,11 +16,11 @@ class Assets(unittest.TestCase):
                 p.with_suffix('.motion.json').write_text(json.dumps({'name':'Idle','description':'Standing quietly','tags':{'kind':'idle','energy':1},'license':{'spdx':'CC0-1.0'}}))
             with patch.object(a,'ROOT',root):
                 self.assertEqual(len(a.motion_files()),2)
-                r=a.search_motions('standing','idle',1,1,1)
+                r=a.search_motions('idle',1,1)
                 self.assertEqual(r['total'],2)
                 self.assertEqual(r['motions'][0]['name'],'ual2/idle')
                 self.assertEqual(r['motions'][0]['license']['spdx'],'CC0-1.0')
-                self.assertEqual(a.search_motions(kind='dance')['total'],0)
+                self.assertEqual(a.search_motions('dance')['total'],0)
     def test_no_external_asset_downloaders(self):
         self.assertFalse(hasattr(a, "download_model"))
         self.assertFalse(hasattr(a, "download_motions"))

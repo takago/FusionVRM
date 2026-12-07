@@ -5,7 +5,7 @@ import sys
 import threading
 from PySide6.QtCore import QObject, Signal, QPoint
 from PySide6.QtWidgets import QApplication
-from mini_browser import MiniBrowser
+from board import MiniBrowser
 
 
 def send(**data):
@@ -41,6 +41,7 @@ class Commands(QObject):
             elif op=='html': b.html(d['html'])
             elif op=='show': b.show_board()
             elif op=='hide': b.hide_board()
+            elif op=='appearance': b.appearance(d['opacity'],d['frame'])
             elif op=='reset': b.reset_position()
             elif op=='follow': b.follow(QPoint(*d['delta']))
             elif op=='diagnose': b.page().runJavaScript(d['script'],lambda result:send(report=result,request=d['request']))

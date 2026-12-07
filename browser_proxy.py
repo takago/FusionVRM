@@ -3,14 +3,14 @@ import json
 import os
 import sys
 from pathlib import Path
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment
-from mini_browser import validate_url, MAX_HTML
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QSettings
+from board import validate_url, MAX_HTML
 
 class BrowserProxy(QObject):
     def __init__(self,owner,glass=False):
         super().__init__(owner); self.owner=owner; self.glass=glass; self.active=False; self.status='未表示'; self.buffer=b''; self.callbacks={}; self.counter=0
         self.process=QProcess(self); self.process.readyReadStandardOutput.connect(self.read); self.process.readyReadStandardError.connect(self.stderr); self.process.finished.connect(self.finished); self.process.errorOccurred.connect(self.error)
-    def geometry(self): return [self.owner.x(),self.owner.y(),self.owner.width(),self.owner.height()]
+    def geometry(self): return self.owner.browser_geometry()
     def send(self,op,**kw):
         if self.process.state()==QProcess.ProcessState.NotRunning:
             if op in ('hide','follow','quit'): return
@@ -47,6 +47,9 @@ class BrowserProxy(QObject):
     def hide_board(self):self.send('hide')
     def reset_position(self):self.send('reset')
     def follow(self,delta):self.send('follow',delta=[delta.x(),delta.y()])
+    def appearance(self,opacity,frame):
+        settings=QSettings('FusionVRM','Board');settings.setValue('opacity',opacity);settings.setValue('frame',frame);settings.sync()
+        if self.process.state()!=QProcess.ProcessState.NotRunning:self.send('appearance',opacity=opacity,frame=frame)
     def report(self,op,callback,**kw):
         self.counter+=1; self.callbacks[self.counter]=callback; self.send(op,request=self.counter,**kw)
     def shutdown(self):

@@ -48,14 +48,14 @@ class TestAutonomous(unittest.TestCase):
         s.feed(frame,True,2);self.assertEqual(s.epoch,2)
     def test_output_validation(self):
         d=validate_decision({'expression':'unknown','gesture':'run','intensity':2},['happy','neutral'])
-        self.assertEqual(d['expression'],'neutral');self.assertEqual(d['gesture'],'none');self.assertEqual(d['intensity'],1)
+        self.assertEqual(d['expression'],'neutral');self.assertNotIn('gesture',d);self.assertEqual(d['intensity'],1)
         with self.assertRaises(ValueError):validate_decision({'intensity':float('nan')},['neutral'])
     def test_http(self):
         calls=[]
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 b=self.rfile.read(int(self.headers['Content-Length']));calls.append((self.path,self.headers.get('Authorization'),b))
-                result={'text':'嬉しいです'} if self.path.endswith('/transcriptions') else {'choices':[{'message':{'content':json.dumps({'expression':'happy','intensity':.6,'gesture':'nod'})}}]}
+                result={'text':'嬉しいです'} if self.path.endswith('/transcriptions') else {'choices':[{'message':{'content':json.dumps({'expression':'happy','intensity':.6,'motion_description':'A person nods.'})}}]}
                 self.send_response(200);self.end_headers();self.wfile.write(json.dumps(result).encode())
             def log_message(self,*args):pass
         with HTTPServer(('127.0.0.1',0),Handler) as server:
@@ -65,21 +65,21 @@ class TestAutonomous(unittest.TestCase):
                 with patch.dict(os.environ,{'STT_API_KEY':'wrong','LLM_API_KEY':'wrong'}):
                     text=transcribe(b'\0'*1024,{**DEFAULTS['stt'],'base_url':base,'model':'asr','api_key':'stt-test'})
                     d=interpret(text,{**DEFAULTS['llm'],'base_url':base,'model':'llm','api_key':'llm-test'},['happy'],'control')
-                self.assertEqual(d['gesture'],'nod');self.assertIn(b'RIFF',calls[0][2]);self.assertEqual(calls[0][:2],('/v1/audio/transcriptions','Bearer stt-test'));self.assertEqual(calls[1][:2],('/v1/chat/completions','Bearer llm-test'))
+                self.assertEqual(d['motion_description'],'A person nods.');self.assertIn(b'RIFF',calls[0][2]);self.assertEqual(calls[0][:2],('/v1/audio/transcriptions','Bearer stt-test'));self.assertEqual(calls[1][:2],('/v1/chat/completions','Bearer llm-test'))
             finally:server.shutdown();t.join()
 
     def test_ardy_selection_and_duration(self):
         from autonomous import select_motion
         cfg={**DEFAULTS,'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True,'engine':'ardy'}}
-        d=validate_decision({'gesture':'nod','expression':'happy','duration':99},['happy','neutral'])
+        d=validate_decision({'motion_description':'A person nods.','expression':'happy','duration':99},['happy','neutral'])
         kind,prompt,duration=select_motion(d,cfg)
         self.assertEqual(kind,'generate');self.assertIn('nods',prompt);self.assertIn('happy',prompt);self.assertEqual(duration,10)
-        d=validate_decision({'gesture':'wave','motion_description':'A person smiles.','duration':2.5},['neutral'])
+        d=validate_decision({'motion_description':'A person smiles.','duration':2.5},['neutral'])
         self.assertEqual(select_motion(d,cfg),('generate','A person smiles.',2.5))
         d=validate_decision({'duration':'nan'},['neutral']);self.assertIsNone(select_motion(d,cfg))
-        d=validate_decision({'gesture':'wave','duration':False},['neutral']);self.assertEqual(select_motion(d,cfg)[2],3.)
+        d=validate_decision({'motion_description':'A person waves.','duration':False},['neutral']);self.assertEqual(select_motion(d,cfg)[2],3.)
         cfg['text_to_vrma']['enabled']=False
-        self.assertEqual(select_motion(d,cfg),('gesture','wave',None))
+        self.assertIsNone(select_motion(d,cfg))
 
     def test_disposable_motion_lifecycle(self):
         import queue

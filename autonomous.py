@@ -7,74 +7,24 @@ import re
 import threading
 import tempfile
 import time
-import tomllib
 import uuid
 import wave
 from collections import deque
 from pathlib import Path
-from urllib.parse import urlsplit
-from urllib.request import Request, build_opener
-from urllib.error import HTTPError
-from text_motion import NoRedirect, TextMotion
-from asset_manager import motion_files, motion_info
+from urllib.request import Request
+from backend_http import read_backend
+from config_store import (DEFAULTS, REASONING_EFFORTS, read_config, motion_config,
+                          check_url, validate_reasoning_effort)
+from motion_policy import MotionPolicy, choose_registered
 
 ROOT = Path(__file__).resolve().parent
-GESTURES = ('none','nod','tilt','wave','bow','listen','explain')
-REASONING_EFFORTS = ('none','low','medium','high','auto')
 EMOTIONS = ('happy','angry','sad','relaxed','surprised','neutral')
-DEFAULTS = {
-    'autonomous': dict(enabled=False, emotion_enabled=True, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True),
-    'stt': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', language='ja', timeout=30.),
-    'llm': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', temperature=.2, reasoning_effort='auto', timeout=30.),
-    'text_to_vrma': dict(enabled=False, api_key='', url='http://127.0.0.1:8787/v1/motions', engine='openai', model='', refine=False, planner='none', duration=3., use_jev=False, timeout=120.),
-    'expression': dict(intensity=.7, fade_in=.4, fade_out=.8, duration=4.),
-    'mcp': dict(enabled=False, host='127.0.0.1', port=17869),
-    'websocket': dict(enabled=False),
-    'debug': dict(enabled=True),
-}
-
-def read_config(path=ROOT/'config.toml'):
-    raw=tomllib.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-    cfg={k:{**v,**raw.get(k,{})} for k,v in DEFAULTS.items()}
-    for section in ('stt','llm','text_to_vrma'):
-        key=cfg[section]['api_key']
-        if not isinstance(key,str) or any(ord(c)<32 or ord(c)>126 for c in key):
-            raise ValueError(section+'.api_key must be a printable ASCII string')
-    validate_reasoning_effort(cfg['llm']['reasoning_effort'])
-    for key in ('disposable','motion_cache'):
-        if not isinstance(cfg['autonomous'][key],bool): raise ValueError('autonomous.'+key+' must be boolean')
-    a=cfg['autonomous']
-    if a['motion_frequency'] not in ('low','normal','high'):raise ValueError('autonomous.motion_frequency must be low, normal or high')
-    for key,lo,hi in [('analysis_interval',.5,10),('motion_interval',1,60),('max_audio_seconds',3,30),('silence_seconds',.1,2),('stale_seconds',.2,10),('manual_override_seconds',0,120)]:
-        if not lo<=float(a[key])<=hi: raise ValueError('autonomous.'+key)
-    if a['max_audio_seconds']<a['analysis_interval']: raise ValueError('max_audio_seconds must be >= analysis_interval')
-    for key in ('stt','llm'):
-        s=cfg[key]; check_url(s['base_url'])
-        if not 1<=float(s['timeout'])<=300: raise ValueError(key+'.timeout')
-        if a['enabled'] and s['enabled'] and not s['model'].strip(): raise ValueError(key+'.model is required')
-    e=cfg['expression']
-    for key,hi in [('intensity',1),('fade_in',5),('fade_out',5),('duration',30)]:
-        if not 0<=float(e[key])<=hi: raise ValueError('expression.'+key)
-    m=cfg['mcp']
-    if m['host']!='127.0.0.1' or not 1<=int(m['port'])<=65535: raise ValueError('Only localhost MCP is supported')
-    TextMotion.validate(motion_config(cfg))
-    return cfg
-
-def motion_config(cfg):
-    m=cfg['text_to_vrma'];return dict(mode='generate',endpoint=m['url'],engine=m['engine'],model=m['model'],refine=m['refine'],planner=m['planner'],duration=m['duration'],use_jev=m['use_jev'],timeout=m['timeout'])
-
-def check_url(url):
-    u=urlsplit(url)
-    if u.scheme not in ('http','https') or not u.hostname or u.username or u.password or u.query or u.fragment: raise ValueError('Invalid HTTP endpoint')
-
 def request_json(url, body, content_type, key, timeout):
     check_url(url)
     headers={'Content-Type':content_type,'Accept':'application/json'}
     if key:headers['Authorization']='Bearer '+key
-    try:
-        with build_opener(NoRedirect()).open(Request(url,data=body,headers=headers,method='POST'),timeout=float(timeout)) as r:
-            data=r.read(2*1024*1024+1)
-    except HTTPError as exc: raise RuntimeError(f'HTTP {exc.code}') from None
+    data=read_backend(Request(url,data=body,headers=headers,method='POST'),
+                      timeout=float(timeout), limit=2*1024*1024, label='LLM/STT API')
     if len(data)>2*1024*1024:raise ValueError('API response too large')
     return json.loads(data)
 
@@ -88,14 +38,9 @@ def transcribe(pcm,cfg):
     result=request_json(cfg['base_url'].rstrip('/')+'/audio/transcriptions',b''.join(parts),'multipart/form-data; boundary='+boundary,cfg['api_key'].strip(),cfg['timeout'])
     return str(result.get('text','')).strip()[:4000]
 
-def validate_reasoning_effort(value):
-    if value not in REASONING_EFFORTS:
-        raise ValueError('llm.reasoning_effort must be one of: '+', '.join(REASONING_EFFORTS))
-    return value
-
 def interpret(text,cfg,expressions,prompt):
     allowed=[x for x in EMOTIONS if x=='neutral' or x in expressions]
-    payload=dict(model=cfg['model'],temperature=cfg['temperature'],stream=False,messages=[{'role':'system','content':prompt+'\n使用可能な表情: '+', '.join(allowed)+'\n使用可能な仕草: '+', '.join(GESTURES)},{'role':'user','content':json.dumps({'transcript':text},ensure_ascii=False)}])
+    payload=dict(model=cfg['model'],temperature=cfg['temperature'],stream=False,messages=[{'role':'system','content':prompt+'\n使用可能な表情: '+', '.join(allowed)},{'role':'user','content':json.dumps({'transcript':text},ensure_ascii=False)}])
     effort=validate_reasoning_effort(cfg.get('reasoning_effort','auto'))
     if effort!='auto':payload['reasoning_effort']=effort
     result=request_json(cfg['base_url'].rstrip('/')+'/chat/completions',json.dumps(payload).encode(),'application/json',cfg['api_key'].strip(),cfg['timeout'])
@@ -105,10 +50,10 @@ def interpret(text,cfg,expressions,prompt):
 
 def validate_decision(d,allowed):
     if not isinstance(d,dict):raise ValueError('LLM output must be a JSON object')
-    emotion=d.get('expression','neutral');gesture=d.get('gesture','none')
+    emotion=d.get('expression','neutral')
     intensity=float(d.get('intensity',.5))
     if not math.isfinite(intensity):raise ValueError('invalid intensity')
-    return dict(expression=emotion if emotion in allowed else 'neutral',intensity=max(0.,min(1.,intensity)),gesture=gesture if gesture in GESTURES else 'none',motion_description=str(d.get('motion_description') or '').strip()[:300],duration=decision_duration(d.get('duration')))
+    return dict(expression=emotion if emotion in allowed else 'neutral',intensity=max(0.,min(1.,intensity)),motion_description=str(d.get('motion_description') or '').strip()[:300],duration=decision_duration(d.get('duration')))
 
 
 def decision_duration(value):
@@ -117,14 +62,6 @@ def decision_duration(value):
     except (TypeError,ValueError):return None
     return max(1.,min(10.,v)) if math.isfinite(v) else None
 
-GESTURE_PROMPTS={
-    'nod':'A person gently nods while standing still.',
-    'tilt':'A person slightly tilts their head while standing still.',
-    'wave':'A person gently waves their right hand while standing still.',
-    'bow':'A person bows slightly without moving their feet.',
-    'listen':'A person tilts their head attentively while standing still.',
-    'explain':'A person makes a small explanatory hand gesture while standing still.',
-}
 def motion_frequency_prompt(level):
     return {
         "low":"身体動作は特に必要な場合だけ．普通の発話では空文字列にしてください．",
@@ -133,17 +70,12 @@ def motion_frequency_prompt(level):
     }[level]
 
 def select_motion(d,cfg):
-    """Prefer ARDY when enabled; retain built-in gestures as the non-ARDY fallback."""
-    m=cfg['text_to_vrma']; gesture=d['gesture']; prompt=d['motion_description']
-    if m['enabled'] and m['engine']=='ardy':
-        prompt=prompt or GESTURE_PROMPTS.get(gesture,'')
-        if prompt:
-            emotion=d['expression']
-            if emotion!='neutral':prompt+= ' Facial expression: '+emotion+'.'
-            return 'generate',prompt,d.get('duration') or float(m['duration'])
-    if gesture!='none':return 'gesture',gesture,None
-    if m['enabled'] and prompt:return 'generate',prompt,None
-    return None
+    m=cfg['text_to_vrma'];prompt=d['motion_description']
+    if not m['enabled'] or not prompt:return None
+    if m['engine']=='ardy':
+        if d['expression']!='neutral':prompt+=' Facial expression: '+d['expression']+'.'
+        return 'generate',prompt,d.get('duration') or float(m['duration'])
+    return 'generate',prompt,None
 
 class Segmenter:
     """Bounded rolling PCM window with pre-roll; latest partial/final only."""
@@ -167,7 +99,7 @@ class Segmenter:
 
 class Autonomous:
     def __init__(self,cfg,ctl,notify):
-        self.cfg=cfg;self.ctl=ctl;self.notify=notify;self.enabled=bool(cfg['autonomous']['enabled'] and cfg['llm']['enabled']);self.closed=False;self.realtime=False;self.lock=threading.RLock();self.jobs=queue.Queue(maxsize=1);self.motions=queue.Queue(maxsize=1);self.segment=Segmenter(cfg['autonomous'],self.enqueue);self.last_text='';self.last_epoch=-1;self.last_motion=0.;self.motion_busy=False;self.latest=0.;self.prompt=(ROOT/'prompts/emotion.txt').read_text(encoding='utf-8');self.threads=[]
+        self.cfg=cfg;self.policy=MotionPolicy();self.ctl=ctl;self.notify=notify;self.enabled=bool(cfg['autonomous']['enabled'] and cfg['llm']['enabled']);self.closed=False;self.realtime=False;self.lock=threading.RLock();self.jobs=queue.Queue(maxsize=1);self.motions=queue.Queue(maxsize=1);self.segment=Segmenter(cfg['autonomous'],self.enqueue);self.last_text='';self.last_epoch=-1;self.last_motion=0.;self.motion_busy=False;self.latest=0.;self.prompt=(ROOT/'prompts/emotion.txt').read_text(encoding='utf-8');self.threads=[]
         from user_motion import UserMotion
         self.user_motion=UserMotion(self)
         for target in (self.work,self.motion_work):
@@ -222,7 +154,7 @@ class Autonomous:
                 if not text or not self.valid(epoch,stamp) or (epoch==self.last_epoch and text==self.last_text):continue
                 t=time.monotonic();prompt=self.prompt
                 if self.cfg['autonomous']['motion_enabled'] and self.cfg['text_to_vrma']['enabled'] and self.cfg['text_to_vrma']['engine']=='ardy':
-                    prompt+='\nARDYモード: 身体動作が必要なら gesture より motion_description を優先し，感情と具体的な控えめな動作を英語で記述してください．duration は1〜10秒（通常2〜4秒）です．'
+                    prompt+='\nARDYモード: 身体動作が必要なら motion_description に感情と具体的な控えめな動作を英語で記述してください．duration は1〜10秒（通常2〜4秒）です．'
                 if self.cfg['autonomous']['motion_enabled']:
                     prompt+='\n動作頻度の追加指示（通常指示より優先）: '+motion_frequency_prompt(self.cfg['autonomous']['motion_frequency'])
                 d=interpret(text,self.cfg['llm'],self.ctl.snapshot()['expressions'],prompt);self.log(f'LLM {time.monotonic()-t:.2f}s: '+json.dumps(d,ensure_ascii=False))
@@ -231,15 +163,14 @@ class Autonomous:
                 a=self.cfg['autonomous'];e=self.cfg['expression']
                 if a['emotion_enabled']:self.ctl.dispatch.emit(dict(op='emotion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,name=d['expression'],value=d['intensity']*e['intensity'],duration=e['duration'],fade_in=e['fade_in'],fade_out=e['fade_out']))
                 if a['motion_enabled'] and not self.motion_blocked() and time.monotonic()-self.last_motion>=a['motion_interval'] and not self.ctl.snapshot()['motion']:
-                    choice=select_motion(d,self.cfg)
-                    if not choice:self.log('動作見送り: LLMが動作不要と判断')
+                    choice=select_motion(d,self.cfg) or (('registered',d['motion_description'],None) if d['motion_description'] else None)
+                    if not choice:self.log('動作見送り: 動作指定なし，または生成API無効')
                     if choice:
                         kind,prompt,duration=choice
                         with self.lock:
                             if not self.motion_busy:
                                 self.last_motion=time.monotonic()
-                                if kind=='gesture':self.ctl.dispatch.emit(dict(op='gesture',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,name=prompt,duration=1.5))
-                                else:self.replace(self.motions,(epoch,stamp,prompt,duration))
+                                self.replace(self.motions,(epoch,stamp,prompt,duration))
                             else:self.log('動作見送り: 生成中')
                 elif a['motion_enabled']:
                     self.log('動作見送り: 再生中' if self.ctl.snapshot()['motion'] else '動作見送り: 生成間隔の制限')
@@ -252,18 +183,24 @@ class Autonomous:
             with self.lock:self.motion_busy=True
             temp=None
             try:
-                a=self.cfg['autonomous'];m=self.cfg['text_to_vrma'];found=None
-                # Do not reuse older files when disposable or when duration can differ.
-                if not a['disposable'] and a['motion_cache'] and m['engine']!='ardy':
-                    key=' '.join(prompt.casefold().split())
-                    for name,p in motion_files().items():
-                        if name.startswith('generated/') and ' '.join(str(motion_info(name,p)['description']).casefold().split())==key:found=(name,p);break
-                if found:name,p=found;self.log('VRMA キャッシュ: '+prompt)
-                else:
-                    if a['disposable']:temp=tempfile.TemporaryDirectory(prefix='vrm-body-auto-')
-                    t=time.monotonic()
-                    r=self.ctl.text_motion.generate(prompt,duration,override=motion_config(self.cfg),api_key=m['api_key'],save=not a['disposable'],preview_dir=temp.name if temp else None)
-                    name,p=r['name'],Path(r['path']);self.log(f'VRMA {time.monotonic()-t:.2f}s: {prompt} / duration={duration or m["duration"]}s / 表情={r.get("expressions",[])}')
+                a=self.cfg['autonomous'];m=self.cfg['text_to_vrma']
+                r=None
+                policy=getattr(self,'policy',None) or MotionPolicy()
+                if policy.generate_allowed(self.cfg):
+                    temp=tempfile.TemporaryDirectory(prefix='fusionvrm-auto-')
+                    try:
+                        t=time.monotonic()
+                        r=self.ctl.text_motion.generate(prompt,duration,override=motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name)
+                        policy.recovered();self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
+                    except Exception as exc:
+                        if str(exc)!='Motion generation already in progress':policy.failed()
+                        self.log('生成失敗・登録済みへ切り替え: '+str(exc)[:200])
+                if r is None:
+                    if not self.valid(epoch,stamp):continue
+                    r=choose_registered(prompt,self.cfg,request_json)
+                    if not r:self.log('登録済み: 適切な動作なし');continue
+                    self.log('登録済みモーション: '+r['name'])
+                name,p=r['name'],Path(r['path'])
                 if self.valid(epoch,stamp) and not self.motion_blocked() and not self.ctl.snapshot()['motion']:
                     f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,url=p.as_uri(),name=name,loop=False,fade=.3,speed=1.)
                     # The renderer has loaded all VRMA bytes when it acknowledges playback.
@@ -274,7 +211,7 @@ class Autonomous:
                         result=f.result(timeout=60)
                         if not result.get('ok'):self.log('VRMA 再生見送り: '+str(result.get('error','')))
                     except TimeoutError:self.log('VRMA 再生応答タイムアウト')
-                else:self.log('古い動作は再生せず'+('破棄' if a['disposable'] else '保存')+': '+prompt)
+                else:self.log('古い動作は再生せず破棄'+': '+prompt)
             except Exception as exc:self.log('VRMA エラー: '+type(exc).__name__+' '+str(exc)[:250])
             finally:
                 if temp is not None:temp.cleanup()

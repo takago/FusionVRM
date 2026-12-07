@@ -38,7 +38,7 @@ def motion_info(name,p):
     if isinstance(lic,str): lic={'spdx':lic}
     if not isinstance(lic,dict): lic={}
     result={'name':name,'title':meta.get('name',p.stem),'description':meta.get('description',p.stem)}
-    for key in ('duration','loop','poses','favorite'):
+    for key in ('duration','loop','poses'):
         if key in meta: result[key]=meta[key]
     for key in ('kind','energy','bodyParts','locomotion','facing','rootMotion','genre','keywords'):
         if key in tags: result[key]=tags[key]
@@ -47,27 +47,11 @@ def motion_info(name,p):
     return result
 
 
-def is_quiet_motion(info):
-    """Conservative metadata filter; not a visual quality assessment."""
-    energy=info.get('energy')
-    kind=str(info.get('kind','')).casefold()
-    return (isinstance(energy,(int,float)) and not isinstance(energy,bool)
-            and 0 <= energy <= 2 and kind in ('idle','gesture','pose','talking','conversation','expression')
-            and info.get('rootMotion') is not True)
-
-
-def search_motions(query='',kind='',max_energy=5,limit=30,offset=0,quiet_only=False):
+def search_motions(query='',limit=30,offset=0):
     results=[]
     words=query.casefold().split()
     for name,p in motion_files().items():
         info=motion_info(name,p)
-        if quiet_only and not is_quiet_motion(info): continue
-        hay=json.dumps(info,ensure_ascii=False).casefold()
-        if not all(w in hay for w in words): continue
-        if kind and info.get('kind')!=kind: continue
-        energy=info.get('energy')
-        if isinstance(energy,(int,float)) and energy>max_energy: continue
+        if not all(w in (name+' '+str(info['description'])).casefold() for w in words):continue
         results.append(info)
     return {'total':len(results),'offset':offset,'motions':results[offset:offset+limit]}
-
-

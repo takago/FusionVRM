@@ -7,5 +7,5 @@ async def main():
             await s.initialize()
             print(await s.list_tools())
             print(await s.call_tool('get_state',{}))
-            print(await s.call_tool('gesture',{'name':'nod'}))
+            print(await s.call_tool('list_motions',{}))
 asyncio.run(main())

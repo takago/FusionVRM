@@ -19,3 +19,45 @@ class TestRealtime(unittest.TestCase):
                 port=server.sockets[0].getsockname()[1];t=Transport({**DEFAULTS,'url':f'ws://127.0.0.1:{port}/v1/realtime','model':'test'},'key',lambda t,e:(events.append(e),t.audio(b'\x00\x01') if e['type']=='session.updated' else None),lambda *a:None);await asyncio.wait_for(t.connect(),5)
             self.assertEqual(received[0],'Bearer key');self.assertEqual(received[1]['type'],'session.update');self.assertEqual(base64.b64decode(received[2]['audio']),b'\x00\x01');self.assertEqual(events[-1]['type'],'session.updated')
         asyncio.run(run())
+
+    def test_text_session_and_turn(self):
+        from realtime_client import text_turn
+        session=session_update({**DEFAULTS,'text_test':True})['session']
+        self.assertIsNone(session['audio']['input']['turn_detection'])
+        self.assertEqual(session['output_modalities'],['text'])
+        for audio in (False,True):
+            item,response=text_turn(' こんにちは ',audio)
+            self.assertEqual(item['item']['content'],[{'type':'input_text','text':'こんにちは'}])
+            self.assertEqual(response['response']['output_modalities'],['audio' if audio else 'text'])
+        with self.assertRaises(ValueError):text_turn(' ')
+
+    def test_proxy_rejection_and_bypass(self):
+        import os
+        from unittest.mock import patch
+        from websockets.exceptions import InvalidProxyStatus
+        from realtime_client import connection_error
+        from websockets.asyncio.server import serve
+        async def run():
+            requests=[]
+            async def proxy(reader,writer):
+                requests.append(await reader.readuntil(b'\r\n\r\n'))
+                writer.write(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');await writer.drain();writer.close();await writer.wait_closed()
+            async def handler(ws):
+                await ws.close()
+            async with await asyncio.start_server(proxy,'127.0.0.1',0) as ps:
+                pp=ps.sockets[0].getsockname()[1]
+                async with serve(handler,'127.0.0.1',0) as target:
+                    port=target.sockets[0].getsockname()[1]
+                    cfg={**DEFAULTS,'url':f'ws://127.0.0.1:{port}/v1/realtime','model':'test'}
+                    with patch.dict(os.environ,{'ws_proxy':f'http://127.0.0.1:{pp}'},clear=True):
+                        t=Transport(cfg,'secret-key',lambda *a:None,lambda *a:None)
+                        with self.assertRaises(InvalidProxyStatus) as ctx:await asyncio.wait_for(t.connect(),5)
+                        msg=connection_error(ctx.exception)
+                        self.assertIn('HTTP 403',msg);self.assertNotIn('secret-key',msg)
+                        self.assertTrue(requests[0].startswith(f'CONNECT 127.0.0.1:{port} '.encode()))
+                        self.assertNotIn(b'secret-key',requests[0])
+                        os.environ['no_proxy']='127.0.0.1'
+                        t=Transport(cfg,'secret-key',lambda *a:None,lambda *a:None)
+                        await asyncio.wait_for(t.connect(),5)
+                        self.assertEqual(len(requests),1)
+        asyncio.run(run())

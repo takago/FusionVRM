@@ -1,7 +1,9 @@
 """Priority lane for explicit spoken motion requests; independent of speech epochs."""
 import json, queue, re, threading, time, tempfile
 from pathlib import Path
-from autonomous import request_json, motion_config, decision_duration
+from autonomous import request_json, decision_duration
+from config_store import motion_config
+from motion_policy import choose_registered
 
 PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は待機姿勢に戻ります．JSONのみ: {"action":"none|motion|reset","motion_prompt":"","duration":3}'''
 
@@ -31,7 +33,7 @@ class UserMotion:
             if token==self.seq:self.phase='idle';self.active=None
     def feed(self,text):
         a=self.auto
-        if not (text.strip() and a.realtime and a.cfg['llm']['enabled'] and a.cfg['llm']['model'].strip() and a.cfg['text_to_vrma']['enabled']):return
+        if not (text.strip() and a.realtime and a.cfg['llm']['enabled'] and a.cfg['llm']['model'].strip()):return
         with self.lock:
             self.input_seq+=1;self.classifying=True
             a.replace(self.jobs,(self.input_seq,text.strip()[:4000]))
@@ -67,18 +69,21 @@ class UserMotion:
                 if not stop.result(timeout=10).get('ok'):continue
                 if action=='reset' or not self.valid(token):continue
                 m=self.auto.cfg['text_to_vrma'];a=self.auto.cfg['autonomous']
-                if not m['enabled']:raise RuntimeError('text-to-vrma is disabled')
-                temp=tempfile.TemporaryDirectory(prefix='vrm-user-') if a['disposable'] else None
-                self.auto.log('ユーザ動作生成開始: '+prompt)
-                started=time.monotonic()
-                while self.valid(token):
-                    try:
-                        r=self.ctl.text_motion.generate(prompt,duration if m['engine']=='ardy' else None,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=not a['disposable'],preview_dir=temp.name if temp else None);break
-                    except RuntimeError as exc:
-                        if str(exc)!='Motion generation already in progress':raise
-                        time.sleep(.05)
-                else:continue
-                self.auto.log(f'ユーザ動作生成完了 {time.monotonic()-started:.2f}s: '+prompt)
+                policy=self.auto.policy;r=None
+                if policy.generate_allowed(self.auto.cfg):
+                    temp=tempfile.TemporaryDirectory(prefix='fusionvrm-user-')
+                    self.auto.log('ユーザ動作生成開始: '+prompt)
+                    while self.valid(token):
+                        try:
+                            r=self.ctl.text_motion.generate(prompt,duration if m['engine']=='ardy' else None,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name)
+                            policy.recovered();self.auto.log('ユーザ動作生成完了: '+prompt);break
+                        except Exception as exc:
+                            if str(exc)=='Motion generation already in progress':time.sleep(.05);continue
+                            policy.failed();self.auto.log('生成失敗・登録済みへ切り替え: '+str(exc)[:200]);break
+                if r is None and self.valid(token):
+                    r=choose_registered(prompt,self.auto.cfg,request_json)
+                    if r:self.auto.log('ユーザ登録済みモーション: '+r['name'])
+                if r is None:continue
                 if not self.valid(token):continue
                 with self.lock:
                     if not self.valid(token):continue
