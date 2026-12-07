@@ -4,8 +4,8 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lipsync import mouth_level, read_wav, frame_level
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from fusionvrm.audio.lipsync import mouth_level, read_wav, frame_level
 
 class LipSyncTests(unittest.TestCase):
     def test_mapping(self):

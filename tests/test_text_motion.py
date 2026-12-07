@@ -2,7 +2,7 @@ import unittest, tempfile, json, struct, threading, os
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
-from text_motion import TextMotion, validate_vrma
+from fusionvrm.motion.text_motion import TextMotion, validate_vrma
 
 def glb():
     j=json.dumps({'extensions':{'VRMC_vrm_animation':{}},'animations':[{}]}).encode();j+=b' '*(-len(j)%4)
@@ -25,7 +25,7 @@ class TestTextMotion(unittest.TestCase):
                 self.assertEqual(requests[0][0],'/v1/motions');self.assertEqual(requests[0][1],'Bearer test-key');self.assertEqual(requests[0][2]['format'],'vrma');self.assertTrue(Path(r['path']).exists());self.assertNotIn('test-key',c.path.read_text());self.assertNotIn('mode',TextMotion(c.path,c.root).settings())
             finally:server.shutdown();t.join()
     def test_shared_connection(self):
-        from autonomous import read_config, motion_config
+        from fusionvrm.motion.autonomous import read_config, motion_config
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);p=root/'config.toml'
             p.write_text('[text_to_vrma]\nurl="https://example.com/v1/motions"\napi_key="secret"\n')

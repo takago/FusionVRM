@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
-from realtime_character import RealtimeCharacter
+from fusionvrm.realtime.realtime_character import RealtimeCharacter
 
 class RealtimeCharacterTests(unittest.TestCase):
     def setUp(self):
@@ -33,10 +33,10 @@ class RealtimeCharacterTests(unittest.TestCase):
     def test_shared_wiring(self):
         from pathlib import Path
         root=Path(__file__).resolve().parents[1]
-        for filename in ('realtime_chat_test.py','realtime_dialog.py'):
+        for filename in ('src/fusionvrm/ui/realtime_chat_test.py','src/fusionvrm/ui/realtime_dialog.py'):
             source=(root/filename).read_text()
             for method in ('start','stop','user','boundary','delta','flush','mouth'):
                 self.assertIn('self.character.'+method+'(',source)
-        main=(root/'main.py').read_text()
+        main=(root/'src/fusionvrm/ui/main.py').read_text()
         self.assertIn("chat.disconnect('動作モード変更により切断')",main)
         self.assertIn("chat.disconnect('音声会話開始により切断')",main)

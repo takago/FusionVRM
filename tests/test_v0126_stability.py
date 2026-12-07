@@ -2,12 +2,12 @@ import unittest
 from unittest.mock import patch
 import queue
 import numpy as np
-from realtime_audio import AudioIO, pcm
-from realtime_client import Outbox, RecentIds, session_update, DEFAULTS
+from fusionvrm.audio.realtime_audio import AudioIO, pcm
+from fusionvrm.realtime.realtime_client import Outbox, RecentIds, session_update, DEFAULTS
 
 class StabilityTests(unittest.TestCase):
     def test_playback_overflow_drops_oldest_aligned(self):
-        with patch('realtime_audio.choose_format', return_value=(24000,2)), patch('realtime_audio.PLAYBACK_SECONDS', .001):
+        with patch('fusionvrm.audio.realtime_audio.choose_format', return_value=(24000,2)), patch('fusionvrm.audio.realtime_audio.PLAYBACK_SECONDS', .001):
             # integer 24 frames, stereo; test small capacity without allocating 600s.
             a=AudioIO(capture=False)
             a.write(pcm(np.arange(20)))
@@ -20,7 +20,7 @@ class StabilityTests(unittest.TestCase):
             a.clear();a.reset_played();a.write(pcm(np.arange(24)));a.play_callback(bytearray(96),24,None,None)
             self.assertEqual(a.diagnostics()['played_ms'],1)
     def test_single_oversized_audio_chunk(self):
-        with patch('realtime_audio.choose_format',return_value=(24000,1)),patch('realtime_audio.PLAYBACK_SECONDS',.001):
+        with patch('fusionvrm.audio.realtime_audio.choose_format',return_value=(24000,1)),patch('fusionvrm.audio.realtime_audio.PLAYBACK_SECONDS',.001):
             a=AudioIO(capture=False);a.write(pcm(np.arange(100)))
             self.assertEqual(np.frombuffer(a.pending,dtype='<i2').tolist(),list(range(76,100)))
     def test_outbox_preserves_controls_and_order(self):

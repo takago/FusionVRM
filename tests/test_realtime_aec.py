@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from realtime_audio import AudioIO, Resampler
+from fusionvrm.audio.realtime_audio import AudioIO, Resampler
 
 class AECTests(unittest.TestCase):
     def test_reference_is_actual_playback_and_silence(self):

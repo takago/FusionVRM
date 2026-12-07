@@ -1,0 +1,82 @@
+"""Application-owned JSON state and user-owned TOML backend configuration."""
+import json
+import os
+import tempfile
+import tomllib
+from pathlib import Path
+from urllib.parse import urlsplit
+from fusionvrm.motion.text_motion import TextMotion
+
+from fusionvrm.core.paths import CONFIG_DIR, RESOURCES as ROOT
+CONFIG = CONFIG_DIR / 'config.json'
+
+
+def read_gui_config(path=CONFIG):
+    """Load existing GUI state without altering its schema or defaults."""
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+
+
+def write_config(path, data):
+    """Atomic private local config, including when replacing an existing file."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix='.config-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            os.fchmod(f.fileno(), 0o600)
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write('\n')
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+REASONING_EFFORTS = ('none','low','medium','high','auto')
+DEFAULTS = {
+    'autonomous': dict(enabled=False, emotion_enabled=True, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True, generate_motion=True),
+    'stt': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', language='ja', timeout=30.),
+    'llm': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', temperature=.2, reasoning_effort='auto', timeout=30.),
+    'text_to_vrma': dict(enabled=False, api_key='', url='http://127.0.0.1:8787/v1/motions', engine='openai', model='', refine=False, planner='none', duration=3., use_jev=False, timeout=120.),
+    'expression': dict(intensity=.7, fade_in=.4, fade_out=.8, duration=4.),
+    'mcp': dict(enabled=False, host='127.0.0.1', port=17869),
+    'websocket': dict(enabled=False),
+    'debug': dict(enabled=True),
+}
+
+def read_config(path=CONFIG_DIR/'config.toml'):
+    raw=tomllib.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    cfg={k:{**v,**raw.get(k,{})} for k,v in DEFAULTS.items()}
+    for section in ('stt','llm','text_to_vrma'):
+        key=cfg[section]['api_key']
+        if not isinstance(key,str) or any(ord(c)<32 or ord(c)>126 for c in key):
+            raise ValueError(section+'.api_key must be a printable ASCII string')
+    validate_reasoning_effort(cfg['llm']['reasoning_effort'])
+    for key in ('disposable','motion_cache','generate_motion'):
+        if not isinstance(cfg['autonomous'][key],bool): raise ValueError('autonomous.'+key+' must be boolean')
+    a=cfg['autonomous']
+    if a['motion_frequency'] not in ('low','normal','high'):raise ValueError('autonomous.motion_frequency must be low, normal or high')
+    for key,lo,hi in [('analysis_interval',.5,10),('motion_interval',1,60),('max_audio_seconds',3,30),('silence_seconds',.1,2),('stale_seconds',.2,10),('manual_override_seconds',0,120)]:
+        if not lo<=float(a[key])<=hi: raise ValueError('autonomous.'+key)
+    if a['max_audio_seconds']<a['analysis_interval']: raise ValueError('max_audio_seconds must be >= analysis_interval')
+    for key in ('stt','llm'):
+        s=cfg[key]; check_url(s['base_url'])
+        if not 1<=float(s['timeout'])<=300: raise ValueError(key+'.timeout')
+        if a['enabled'] and s['enabled'] and not s['model'].strip(): raise ValueError(key+'.model is required')
+    e=cfg['expression']
+    for key,hi in [('intensity',1),('fade_in',5),('fade_out',5),('duration',30)]:
+        if not 0<=float(e[key])<=hi: raise ValueError('expression.'+key)
+    m=cfg['mcp']
+    if m['host']!='127.0.0.1' or not 1<=int(m['port'])<=65535: raise ValueError('Only localhost MCP is supported')
+    TextMotion.validate(motion_config(cfg))
+    return cfg
+
+def motion_config(cfg):
+    m=cfg['text_to_vrma'];return dict(endpoint=m['url'],engine=m['engine'],model=m['model'],refine=m['refine'],planner=m['planner'],duration=m['duration'],use_jev=m['use_jev'],timeout=m['timeout'])
+
+def check_url(url):
+    u=urlsplit(url)
+    if u.scheme not in ('http','https') or not u.hostname or u.username or u.password or u.query or u.fragment: raise ValueError('Invalid HTTP endpoint')
+
+def validate_reasoning_effort(value):
+    if value not in REASONING_EFFORTS:
+        raise ValueError('llm.reasoning_effort must be one of: '+', '.join(REASONING_EFFORTS))
+    return value

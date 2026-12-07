@@ -1,5 +1,7 @@
 node_modules/
-dist/
+/dist/
+!/src/fusionvrm/resources/dist/
+!/src/fusionvrm/resources/dist/**
 .venv/
 __pycache__/
 config.json
@@ -11,10 +13,14 @@ config.toml
 text_motion.json
 
 models/
-characters/*
-!characters/README.txt
-motions/*
-!motions/README.txt
+characters/
+motions/
 *.onnx
 *.safetensors
 .config-*
+
+thinking-cache/
+
+*.egg-info/
+/build/
+*.whl

@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from autonomous import Autonomous, Segmenter, DEFAULTS
+from fusionvrm.motion.autonomous import Autonomous, Segmenter, DEFAULTS
 
 class RealtimeAutonomyTest(unittest.TestCase):
     def test_switch_and_invalidation(self):
@@ -27,7 +27,7 @@ class RealtimeAutonomyTest(unittest.TestCase):
         a.set_realtime(False); self.assertTrue(a.enabled); self.assertFalse(a.valid(epoch,stamp))
         a.feed_realtime_text('無視'); self.assertTrue(a.jobs.empty())
     def test_dialog_no_done_override(self):
-        tree=ast.parse((Path(__file__).resolve().parents[1]/'monitor_dialog.py').read_text())
+        tree=ast.parse((Path(__file__).resolve().parents[1]/'src/fusionvrm/ui/monitor_dialog.py').read_text())
         cls=next(n for n in tree.body if isinstance(n,ast.ClassDef))
         names={n.name for n in cls.body if isinstance(n,ast.FunctionDef)}
         self.assertNotIn('done',names); self.assertIn('on_downloaded',names)

@@ -4,8 +4,8 @@ import tempfile
 import unittest
 import json
 from unittest.mock import patch
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import asset_manager as a
+sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "src"))
+import fusionvrm.core.asset_manager as a
 
 class Assets(unittest.TestCase):
     def test_catalog(self):

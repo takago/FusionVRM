@@ -1,5 +1,5 @@
 import unittest
-from input_shape import scaled_rects
+from fusionvrm.character.input_shape import scaled_rects
 
 class InputShapeTests(unittest.TestCase):
     def test_fractional_scaling(self):

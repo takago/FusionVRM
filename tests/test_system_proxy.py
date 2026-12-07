@@ -2,7 +2,7 @@ import os
 import unittest
 from enum import Enum
 from unittest.mock import patch
-from system_proxy import resolve_proxy, _gnome_settings, _matches_ignore
+from fusionvrm.network.system_proxy import resolve_proxy, _gnome_settings, _matches_ignore
 
 class Types(Enum):
     NoProxy=0
@@ -23,7 +23,7 @@ class Proxy:
 class TestProxy(unittest.TestCase):
     url='wss://gateway.example:18765/v1/realtime?model=test'
     def resolve(self, *proxies, env=None):
-        with patch.dict(os.environ, env or {}, clear=True), patch('system_proxy._gnome_settings', return_value=None):
+        with patch.dict(os.environ, env or {}, clear=True), patch('fusionvrm.network.system_proxy._gnome_settings', return_value=None):
             return resolve_proxy(self.url, lambda _: (proxies, Types))
     def test_qt_direct_overrides_environment(self):
         arg, msg=self.resolve(Proxy(Types.NoProxy),env={'https_proxy':'http://other:8080'})
@@ -44,25 +44,25 @@ class TestProxy(unittest.TestCase):
         with self.assertRaises(ValueError): self.resolve(Proxy(Types.HttpCachingProxy))
         self.assertIsNone(self.resolve(Proxy(Types.HttpCachingProxy),Proxy(Types.NoProxy))[0])
     def test_transport_uses_qt_selection(self):
-        from realtime_client import Transport, DEFAULTS
-        with patch('realtime_client.resolve_proxy',return_value=(None,'Qt direct')) as resolve:
+        from fusionvrm.realtime.realtime_client import Transport, DEFAULTS
+        with patch('fusionvrm.realtime.realtime_client.resolve_proxy',return_value=(None,'Qt direct')) as resolve:
             t=Transport({**DEFAULTS,'url':self.url,'model':'test'},'key',lambda *a:None,lambda *a:None)
         self.assertIsNone(t.proxy);resolve.assert_called_once_with(t.url)
 
 class TestDesktopProxy(unittest.TestCase):
     def test_campus_bypass(self):
         url='wss://golem.info.kanazawa-it.ac.jp:18765/v1/realtime'
-        with patch('system_proxy._gnome_settings', return_value=('auto',['*.kanazawa-it.ac.jp'])), patch.dict(os.environ, {'https_proxy':'http://proxy:8080'},clear=True):
+        with patch('fusionvrm.network.system_proxy._gnome_settings', return_value=('auto',['*.kanazawa-it.ac.jp'])), patch.dict(os.environ, {'https_proxy':'http://proxy:8080'},clear=True):
             def unexpected(_):
                 self.fail('Qt must not be queried for excluded hosts')
             arg, msg=resolve_proxy(url, unexpected)
         self.assertIsNone(arg)
         self.assertIn('ignore-hosts',msg)
     def test_none_mode(self):
-        with patch('system_proxy._gnome_settings',return_value=('none',[])):
+        with patch('fusionvrm.network.system_proxy._gnome_settings',return_value=('none',[])):
             self.assertIsNone(resolve_proxy('wss://external.example')[0])
     def test_nonmatching_host_uses_qt(self):
-        with patch('system_proxy._gnome_settings',return_value=('auto',['*.kanazawa-it.ac.jp'])), patch.dict(os.environ,{},clear=True):
+        with patch('fusionvrm.network.system_proxy._gnome_settings',return_value=('auto',['*.kanazawa-it.ac.jp'])), patch.dict(os.environ,{},clear=True):
             self.assertEqual(resolve_proxy('wss://external.example',lambda _:([Proxy(Types.HttpProxy)],Types))[0],'http://proxy.example:8080')
     def test_patterns(self):
         self.assertTrue(_matches_ignore('192.168.2.3',['192.168.0.0/16']))
@@ -73,8 +73,8 @@ class TestDesktopProxy(unittest.TestCase):
     def test_gsettings_parse(self):
         from subprocess import CompletedProcess
         out="org.gnome.system.proxy mode 'auto'\norg.gnome.system.proxy ignore-hosts ['localhost', '*.kanazawa-it.ac.jp']\n"
-        with patch('system_proxy.sys.platform','linux'), patch('system_proxy.subprocess.run',return_value=CompletedProcess([],0,out,'')):
+        with patch('fusionvrm.network.system_proxy.sys.platform','linux'), patch('fusionvrm.network.system_proxy.subprocess.run',return_value=CompletedProcess([],0,out,'')):
             self.assertEqual(_gnome_settings(),('auto',['localhost','*.kanazawa-it.ac.jp']))
     def test_unavailable(self):
-        with patch('system_proxy.sys.platform','linux'), patch('system_proxy.subprocess.run',side_effect=FileNotFoundError):
+        with patch('fusionvrm.network.system_proxy.sys.platform','linux'), patch('fusionvrm.network.system_proxy.subprocess.run',side_effect=FileNotFoundError):
             self.assertIsNone(_gnome_settings())

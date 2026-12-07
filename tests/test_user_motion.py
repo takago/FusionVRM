@@ -2,8 +2,8 @@ import queue, threading, unittest
 from concurrent.futures import Future
 from types import SimpleNamespace
 from unittest.mock import patch
-from autonomous import Autonomous, DEFAULTS
-from user_motion import UserMotion, classify
+from fusionvrm.motion.autonomous import Autonomous, DEFAULTS
+from fusionvrm.motion.user_motion import UserMotion, classify
 
 class UserMotionTest(unittest.TestCase):
     def lane(self):
@@ -36,7 +36,7 @@ class UserMotionTest(unittest.TestCase):
         lane.accept(1,('motion','raise',3));self.assertTrue(lane.valid(1))
         lane.cancel();self.assertFalse(lane.valid(1))
     def test_llm_contract(self):
-        with patch('user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":"Raise right hand","duration":3}'}}]}):
+        with patch('fusionvrm.motion.user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":"Raise right hand","duration":3}'}}]}):
             self.assertEqual(classify('右手を上げて',DEFAULTS['llm']),('motion','Raise right hand',3.))
-        with patch('user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":""}'}}]}):
+        with patch('fusionvrm.motion.user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":""}'}}]}):
             with self.assertRaises(ValueError):classify('test',DEFAULTS['llm'])

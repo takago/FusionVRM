@@ -1,0 +1,21 @@
+# テスト・配布
+
+```bash
+source .venv/bin/activate
+PYTHONPATH=src python -m unittest discover -s tests -v
+node --test tests/*.mjs
+./build.sh
+```
+
+`build.sh` はnpm依存関係を導入し，レンダラーを生成してwheelを作成します．npm初回実行で作られた `package-lock.json` と `src/fusionvrm/resources/dist/` をGitに登録してください．依存ライブラリのライセンス文書もレンダラーに含めます．生成物のハッシュとソースのハッシュをビルド時に照合します．
+
+```bash
+git add package-lock.json src/fusionvrm/resources/dist/
+# 他の変更とともにコミット・pushする
+```
+
+配布前にはクリーンな環境で `pipx install git+https://github.com/takago/FusionVRM.git` を試し，Node.jsなしで起動できることを確認してください．VRM描画，四隅のリサイズ，Realtime音声・テキスト，ツール呼び出し，Kiwixの画像表示と学内プロキシ，旧データ移行を実機で確認してください．
+
+このソースアーカイブ作成時の環境ではnpmレジストリへの接続が失敗したため，レンダラー生成とwheel作成・pipx実機インストールは未完了です．`./build.sh` が成功してからリリースしてください．
+
+[開発者向け目次](README.md)

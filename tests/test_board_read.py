@@ -2,8 +2,8 @@ import json
 import subprocess
 import shutil
 import unittest
-from board_read import read_script, parse_read
-from realtime_tools import ALLOWED, LocalTools
+from fusionvrm.board.board_read import read_script, parse_read
+from fusionvrm.mcp.realtime_tools import ALLOWED, LocalTools
 from types import SimpleNamespace
 
 class BoardReadTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class BoardToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['text'],'Pythonの特徴');self.assertEqual(result['args']['limit'],100)
 
     async def test_read_hint_only_when_available(self):
-        from realtime_client import session_update, DEFAULTS
+        from fusionvrm.realtime.realtime_client import session_update, DEFAULTS
         cfg={**DEFAULTS,'instructions':'日本語で回答'}
         self.assertEqual(session_update(cfg)['session']['instructions'],'日本語で回答')
         definitions=[{'name':name} for name in ('board_get_state','board_get_text','board_get_html')]

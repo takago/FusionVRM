@@ -1,5 +1,5 @@
 import unittest
-from realtime_status import RealtimeStatus
+from fusionvrm.realtime.realtime_status import RealtimeStatus
 
 class StatusTests(unittest.TestCase):
     def setUp(self):
@@ -68,7 +68,7 @@ class StatusTests(unittest.TestCase):
         self.s.clear();self.assertEqual(self.s.phase,'')
     def test_ime_default_buttons_disabled(self):
         from pathlib import Path
-        src=(Path(__file__).resolve().parents[1]/'realtime_chat_test.py').read_text()
+        src=(Path(__file__).resolve().parents[1]/'src/fusionvrm/ui/realtime_chat_test.py').read_text()
         self.assertIn('button.setAutoDefault(False);button.setDefault(False)',src)
         self.assertIn('self.input.returnPressed.connect(self.send)',src)
         self.assertIn('Qt.Key.Key_Return, Qt.Key.Key_Enter',src)

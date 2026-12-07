@@ -1,8 +1,8 @@
 import unittest
 import json
 from concurrent.futures import ThreadPoolExecutor
-from tool_diagnostics import ToolLog, example, validate, LOG
-from realtime_tools import LocalTools
+from fusionvrm.mcp.tool_diagnostics import ToolLog, example, validate, LOG
+from fusionvrm.mcp.realtime_tools import LocalTools
 from test_realtime_tools import Registry, call
 
 class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):

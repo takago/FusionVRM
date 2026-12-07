@@ -1,5 +1,5 @@
 import unittest
-from character_profiles import migrate, active, new_profile, duplicate, session_config, common_config
+from fusionvrm.character.character_profiles import migrate, active, new_profile, duplicate, session_config, common_config
 
 class ProfileTests(unittest.TestCase):
     def test_migration_preserves_settings(self):

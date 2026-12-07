@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from realtime_audio import Resampler,pcm
+from fusionvrm.audio.realtime_audio import Resampler,pcm
 class AudioTests(unittest.TestCase):
     def test_chunks(self):
         x=np.sin(np.arange(10000)*.02)*10000

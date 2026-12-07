@@ -2,8 +2,8 @@ import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from audio_monitor import Gate, settings, resolve_source, FRAME
+sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "src"))
+from fusionvrm.audio.audio_monitor import Gate, settings, resolve_source, FRAME
 
 class MonitorTests(unittest.TestCase):
     def test_gate(self):
@@ -14,9 +14,9 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(g.update(.1,2.10))
         self.assertFalse(g.update(.4,3))
     def test_source(self):
-        with patch('audio_monitor.pactl',side_effect=['1 abc.monitor x\n2 mic x','abc']):
+        with patch('fusionvrm.audio.audio_monitor.pactl',side_effect=['1 abc.monitor x\n2 mic x','abc']):
             self.assertEqual(resolve_source('default'),'abc.monitor')
-        with patch('audio_monitor.pactl',return_value='1 mic x'):
+        with patch('fusionvrm.audio.audio_monitor.pactl',return_value='1 mic x'):
             with self.assertRaises(RuntimeError):resolve_source('mic')
     def test_settings(self):
         self.assertEqual(settings(None)['mode'],'monitor')

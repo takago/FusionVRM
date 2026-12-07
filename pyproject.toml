@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fusionvrm"
+version = "0.13.0"
+description = "VRM desktop character with realtime AI conversation"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+dynamic = ["dependencies"]
+
+[project.scripts]
+fusionvrm = "fusionvrm.cli:main"
+
+[project.urls]
+Repository = "https://github.com/takago/FusionVRM"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.package-data]
+fusionvrm = ["resources/VERSION", "resources/config.example.toml", "resources/assets/*", "resources/prompts/*", "resources/dist/*", "resources/dist/assets/*", "resources/dist/**/*", "resources/dist/licenses/*/*"]

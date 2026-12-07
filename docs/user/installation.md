@@ -1,0 +1,54 @@
+# インストール・更新・移行
+
+## Linux Mint / Ubuntu
+
+Python 3.12推奨．OS側の依存パッケージは次のように導入します（環境によって追加のQt関連ライブラリが必要になる場合があります）．
+
+```bash
+sudo apt-get update
+sudo apt-get install -y pipx git python3-venv pulseaudio-utils libportaudio2 libxcb-cursor0 libxcb-shape0 libxcb-xinerama0 libxcb-xinput0 libxkbcommon-x11-0 libegl1 libgl1 libopengl0
+pipx ensurepath
+```
+
+ビルド済みレンダラーが登録されたリポジトリからインストールします．必要に応じて端末を開き直してください．
+
+```bash
+pipx install git+https://github.com/takago/FusionVRM.git
+```
+
+## 旧版からの移行（初回起動前）
+
+旧版を終了してバックアップを取ります．以下のパスは実際の旧版の場所に読み替えてください．
+
+```bash
+fusionvrm --migrate ~/FusionVRM-v0.12.9/FusionVRM
+fusionvrm --paths
+```
+
+`config.json`，`config.toml`，`characters/`，`motions/` をコピーします．キャラクターの相対参照を修正し，移行したモデルへの参照を更新します．外部モデルの絶対パスはそのままです．元のファイルは残ります．移行先と衝突した場合は上書きせず，CONFLICTを表示して終了コード1を返します．同名の異なるモデルには参照を切り替えません．部分的にコピー済みのファイルが残ることがあります．衝突時は手動で内容を確認してください．既存のQtボード設定は初回アクセス時に新しい `board.ini` へ引き継ぎます．VADモデルは再取得可能です．
+
+## 起動・更新
+
+```bash
+fusionvrm
+pipx upgrade fusionvrm
+```
+
+最初に手持ちのVRMを選択します．選択したファイルは元の場所を参照し，自動コピーはしません．素材を一元管理したい場合は `~/.local/share/fusionvrm/characters/` に置いてから選択してください．音声連動でVADが必要な場合はGUIの取得ボタンまたは `fusionvrm --download-vad` を使用します．VRM・VRMAは自動取得しません．
+
+`pipx uninstall fusionvrm` でプログラムのみ削除できます．設定と素材は維持されます．
+
+## 保存先
+
+| データ | XDG既定パス |
+|---|---|
+| GUI設定・API接続・ボード | `~/.config/fusionvrm/` |
+| VRM・VRMA・VADモデル | `~/.local/share/fusionvrm/` |
+| 一時モーション | `~/.cache/fusionvrm/motions/` |
+| 状態ディレクトリ（将来の利用を含む） | `~/.local/state/fusionvrm/` |
+
+XDG環境変数の絶対パスを優先します．
+
+`fusionvrm --doctor` は依存関係の存在を確認します．GUI・音声デバイスの実機試験は別途必要です．
+
+[利用者向け目次](README.md)

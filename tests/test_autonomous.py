@@ -2,7 +2,7 @@ import json, os, tempfile, threading, unittest, time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
-from autonomous import Segmenter, DEFAULTS, transcribe, interpret, read_config, validate_decision
+from fusionvrm.motion.autonomous import Segmenter, DEFAULTS, transcribe, interpret, read_config, validate_decision
 
 class TestAutonomous(unittest.TestCase):
     def test_defaults(self):
@@ -30,7 +30,7 @@ class TestAutonomous(unittest.TestCase):
     def test_reasoning_effort_payload(self):
         result={'choices':[{'message':{'content':'{"expression":"neutral"}'}}]}
         for effort in ('none','low','medium','high','auto',None):
-            with self.subTest(effort=effort), patch('autonomous.request_json',return_value=result) as request:
+            with self.subTest(effort=effort), patch('fusionvrm.motion.autonomous.request_json',return_value=result) as request:
                 cfg={**DEFAULTS['llm'],'model':'test'}
                 if effort is None:cfg.pop('reasoning_effort')
                 else:cfg['reasoning_effort']=effort
@@ -69,7 +69,7 @@ class TestAutonomous(unittest.TestCase):
             finally:server.shutdown();t.join()
 
     def test_ardy_selection_and_duration(self):
-        from autonomous import select_motion
+        from fusionvrm.motion.autonomous import select_motion
         cfg={**DEFAULTS,'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True,'engine':'ardy'}}
         d=validate_decision({'motion_description':'A person nods.','expression':'happy','duration':99},['happy','neutral'])
         kind,prompt,duration=select_motion(d,cfg)
@@ -85,7 +85,7 @@ class TestAutonomous(unittest.TestCase):
         import queue
         from concurrent.futures import Future
         from types import SimpleNamespace
-        from autonomous import Autonomous
+        from fusionvrm.motion.autonomous import Autonomous
         for stale in (False,True):
             with self.subTest(stale=stale):
                 a=Autonomous.__new__(Autonomous);a.closed=False;a.lock=threading.RLock();a.motion_busy=False
@@ -105,7 +105,7 @@ class TestAutonomous(unittest.TestCase):
                 self.assertFalse(a.motion_busy)
 
     def test_motion_frequency(self):
-        from autonomous import motion_frequency_prompt
+        from fusionvrm.motion.autonomous import motion_frequency_prompt
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'config.toml'
             self.assertEqual(read_config(p)['autonomous']['motion_frequency'],'normal')

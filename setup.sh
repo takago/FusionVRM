@@ -16,7 +16,7 @@ if command -v dpkg-query >/dev/null 2>&1; then
 fi
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-npm install
+if [[ -f package-lock.json ]]; then npm ci; else npm install; fi
 npm run build
-.venv/bin/python setup_vad.py
+if [[ "${1:-}" != "--no-vad" ]]; then .venv/bin/python setup_vad.py; fi
 printf '\nセットアップ完了．以下で起動してください．\nsource .venv/bin/activate\npython main.py\n'

@@ -1,0 +1,5 @@
+include requirements.txt LICENSE THIRD_PARTY_NOTICES.md README.md
+recursive-include src/fusionvrm/resources *
+include package.json package-lock.json index.html
+recursive-include renderer *.js
+recursive-include tools *.py

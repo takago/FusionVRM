@@ -26,7 +26,7 @@ function resetBodyPose(){vrm.humanoid.resetNormalizedPose();bone('leftUpperArm',
 function animatedExpression(n){return Boolean(action?.isRunning()&&motionExpressions.has(n));}
 let framing="full", cameraZoom=1, cameraYaw=0, cameraPitch=0, maskEnabled=true, idleMode="natural", idleStrength=1, idleBlend=0, idlePhase=Math.random()*6.28, idleURL=null, idleAction=null, idleGeneration=0, bounds=null, framingBottom={}, lastMask=0;
 let cameraSway=0, desktopStage=false, anchorX=0, anchorY=0, avatarHeight=680;
-const statusHUD=createRealtimeStatus();let headTopOffset=.15;const headPoint=new THREE.Vector3();
+const statusHUD=createRealtimeStatus();let headTopOffset=.15;const headPoint=new THREE.Vector3(), headBase=new THREE.Vector3();
 const msg=document.getElementById('msg');const clock=new THREE.Clock();let time=0;
 function resize(){const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();fit();}
 let frameTransition=null, currentFrame=null;
@@ -121,9 +121,9 @@ if(desktopStage&&framing!=="full"){
 let statusAnchor=null;
 const head=vrm?.humanoid.getRawBoneNode('head');
 if(head&&!msg.textContent){
-    head.getWorldPosition(headPoint);headPoint.y+=headTopOffset;
+    head.getWorldPosition(headPoint);headBase.copy(headPoint).project(camera);headPoint.y+=headTopOffset;
     headPoint.project(camera);
-    if(headPoint.z>=-1&&headPoint.z<=1)statusAnchor={x:(headPoint.x+1)*innerWidth/2,y:(1-headPoint.y)*innerHeight/2};
+    if(headPoint.z>=-1&&headPoint.z<=1)statusAnchor={x:(headPoint.x+1)*innerWidth/2,y:(1-headPoint.y)*innerHeight/2,headPixels:Math.abs(headBase.y-headPoint.y)*innerHeight/2};
 }
 statusHUD.update(statusAnchor,dt);
 }

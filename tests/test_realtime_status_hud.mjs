@@ -31,3 +31,12 @@ test('thinking phrases stay stable, avoid consecutive repeats, and preserve spec
   view.set('answer',5);assert.equal(label.textContent,'回答を準備中');
   view.set('error');assert.equal(label.textContent,'応答エラー');
 });
+
+test('status font scales gently and remains readable',async()=>{
+  const {statusFontSize}=await import('../renderer/realtime_status.js');
+  assert.equal(statusFontSize(60),18);
+  assert.equal(statusFontSize(1),11);
+  assert.equal(statusFontSize(1000),28);
+  assert.ok(statusFontSize(30)<statusFontSize(60));
+  assert.ok(statusFontSize(120)>statusFontSize(60));
+});

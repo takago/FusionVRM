@@ -6,13 +6,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch, Mock
 from urllib.error import URLError
 from urllib.request import Request
-from backend_http import backend_opener, read_backend
-from system_proxy import resolve_proxy
+from fusionvrm.network.backend_http import backend_opener, read_backend
+from fusionvrm.network.system_proxy import resolve_proxy
 
 
 class TestBackendHTTP(unittest.TestCase):
     def test_desktop_bypass_all_protocols(self):
-        with patch('system_proxy._gnome_settings', return_value=('auto',['*.example.edu'])), patch.dict(os.environ, {'https_proxy':'http://proxy.invalid:8080'}, clear=True):
+        with patch('fusionvrm.network.system_proxy._gnome_settings', return_value=('auto',['*.example.edu'])), patch.dict(os.environ, {'https_proxy':'http://proxy.invalid:8080'}, clear=True):
             for scheme in ('https','http','wss','ws'):
                 with self.subTest(scheme=scheme):
                     self.assertIsNone(resolve_proxy(scheme+'://gateway.example.edu:18765/v1/test')[0])
@@ -34,29 +34,29 @@ class TestBackendHTTP(unittest.TestCase):
                 base=f'http://127.0.0.1:{server.server_port}'
                 def read(url):
                     return read_backend(Request(url,data=b'{}'),timeout=2,limit=10,label='test')
-                with patch('system_proxy._gnome_settings',return_value=('auto',['127.0.0.0/8'])), patch.dict(os.environ,{'http_proxy':'http://127.0.0.1:1'},clear=True):
+                with patch('fusionvrm.network.system_proxy._gnome_settings',return_value=('auto',['127.0.0.0/8'])), patch.dict(os.environ,{'http_proxy':'http://127.0.0.1:1'},clear=True):
                     self.assertEqual(read(base+'/direct'),b'ok')
                     with self.assertRaisesRegex(RuntimeError,'HTTP 307.*ignore-hosts'):
                         read(base+'/redirect')
-                with patch('backend_http.resolve_proxy',return_value=(base,'Qt proxy')), patch.dict(os.environ,{},clear=True):
+                with patch('fusionvrm.network.backend_http.resolve_proxy',return_value=(base,'Qt proxy')), patch.dict(os.environ,{},clear=True):
                     self.assertEqual(read('http://backend.invalid/v1/test'),b'ok')
                 self.assertEqual(calls,['/direct','/redirect','http://backend.invalid/v1/test'])
             finally:
                 server.shutdown();thread.join()
 
     def test_fallback_and_unsupported(self):
-        with patch('backend_http.resolve_proxy',return_value=(True,'auto')), patch.dict(os.environ,{'https_proxy':'http://proxy.invalid:8080'},clear=True):
+        with patch('fusionvrm.network.backend_http.resolve_proxy',return_value=(True,'auto')), patch.dict(os.environ,{'https_proxy':'http://proxy.invalid:8080'},clear=True):
             opener, msg=backend_opener('https://example.org')
             from urllib.request import ProxyHandler
             handler=next(h for h in opener.handlers if isinstance(h,ProxyHandler))
             self.assertEqual(handler.proxies,{'https':'http://proxy.invalid:8080'})
         for proxy in ('socks5h://user:secret@proxy.invalid:1080','https://proxy.invalid:443'):
-            with patch('backend_http.resolve_proxy',return_value=(proxy,'Qt proxy')):
+            with patch('fusionvrm.network.backend_http.resolve_proxy',return_value=(proxy,'Qt proxy')):
                 with self.assertRaises(RuntimeError) as error:backend_opener('https://example.org')
                 self.assertNotIn('secret',str(error.exception))
 
     def test_tls_diagnostic(self):
-        with patch('backend_http.backend_opener') as make:
+        with patch('fusionvrm.network.backend_http.backend_opener') as make:
             opener=make.return_value=(Mock(),'direct')
             opener[0].open.side_effect=URLError(ssl.SSLError('sensitive details'))
             with self.assertRaisesRegex(RuntimeError,'SSLError.*direct') as error:

@@ -4,7 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from config_store import read_gui_config, write_config, read_config, motion_config
+from fusionvrm.core.config_store import read_gui_config, write_config, read_config, motion_config
 
 
 class ConfigStoreTests(unittest.TestCase):
@@ -47,8 +47,8 @@ class ConfigStoreTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding='utf-8'), text)
 
     def test_legacy_config_imports(self):
-        import autonomous
-        import realtime_preferences
+        import fusionvrm.motion.autonomous as autonomous
+        import fusionvrm.realtime.realtime_preferences as realtime_preferences
         self.assertIs(autonomous.read_config, read_config)
         self.assertIs(autonomous.motion_config, motion_config)
         self.assertIs(realtime_preferences.write_config, write_config)

@@ -1,5 +1,5 @@
 import unittest
-from view_geometry import width_for, centered_x, DEFAULT_ASPECTS
+from fusionvrm.character.view_geometry import width_for, centered_x, DEFAULT_ASPECTS
 
 class ViewGeometryTest(unittest.TestCase):
     def test_width_for_framing(self):

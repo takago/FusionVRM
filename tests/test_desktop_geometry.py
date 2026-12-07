@@ -1,5 +1,5 @@
 import unittest
-from view_geometry import stage_anchor, stage_height
+from fusionvrm.character.view_geometry import stage_anchor, stage_height
 class DesktopGeometry(unittest.TestCase):
     def test_anchor(self):
         self.assertEqual(stage_anchor(-999,200,-1920,0,1920,1080),(-999,200))

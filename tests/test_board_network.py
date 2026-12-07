@@ -5,8 +5,8 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
-from board_network import BoardRelay, select_route
-from system_proxy import resolve_proxy
+from fusionvrm.board.board_network import BoardRelay, select_route
+from fusionvrm.network.system_proxy import resolve_proxy
 
 
 class Origin(BaseHTTPRequestHandler):
@@ -46,7 +46,7 @@ class BoardNetworkTests(unittest.TestCase):
     def test_gsettings_cidr_direct_and_image(self):
         def resolver(url):
             return resolve_proxy(url,lambda _:self.fail('excluded address must not query Qt'))
-        with patch('system_proxy._gnome_settings',return_value=('auto',['127.0.0.0/8','192.168.0.0/16'])),patch.dict(os.environ,{'http_proxy':'http://127.0.0.1:1'},clear=True):
+        with patch('fusionvrm.network.system_proxy._gnome_settings',return_value=('auto',['127.0.0.0/8','192.168.0.0/16'])),patch.dict(os.environ,{'http_proxy':'http://127.0.0.1:1'},clear=True):
             self.start(resolver)
             self.assertEqual(self.request('GET',self.url+'/image.png'),(200,b'PNG-test'))
             self.assertEqual(self.request('POST',self.url+'/post',data=b'abc'),(200,b'abc'))
@@ -83,18 +83,18 @@ class BoardNetworkTests(unittest.TestCase):
                 c.connect();c.sock.sendall(b'opaque TLS bytes');self.assertEqual(c.sock.recv(4096),b'opaque TLS bytes')
             finally:c.close();thread.join(timeout=3)
     def test_unresolved_active_desktop_does_not_bypass(self):
-        with patch('board_network._gnome_settings',return_value=('auto',['192.168.0.0/16'])),patch.dict(os.environ,{},clear=True):
+        with patch('fusionvrm.board.board_network._gnome_settings',return_value=('auto',['192.168.0.0/16'])),patch.dict(os.environ,{},clear=True):
             with self.assertRaises(RuntimeError):select_route('https://example.invalid',lambda _:(True,'auto'))
     def test_unsupported_proxy_fails_closed(self):
         with self.assertRaises(ValueError):select_route('https://example.invalid',lambda _:('socks5h://127.0.0.1:1080','test'))
 
 class ChromiumStartupTests(unittest.TestCase):
     def test_native_cidr_and_host_rules(self):
-        from board_network import chromium_bypass_rules
+        from fusionvrm.board.board_network import chromium_bypass_rules
         self.assertEqual(chromium_bypass_rules(['192.168.0.0/16','*.example.org','localhost','::1','weird?host','x;*']),['192.168.0.0/16','*.example.org','localhost','[::1]'])
     def test_flags_before_webengine(self):
-        from board_network import configure_board_proxy
-        with patch('board_network._gnome_settings',return_value=('auto',['192.168.0.0/16'])),patch.dict(os.environ,{},clear=True):
+        from fusionvrm.board.board_network import configure_board_proxy
+        with patch('fusionvrm.board.board_network._gnome_settings',return_value=('auto',['192.168.0.0/16'])),patch.dict(os.environ,{},clear=True):
             relay=configure_board_proxy()
             try:
                 flags=os.environ['QTWEBENGINE_CHROMIUM_FLAGS']
@@ -104,8 +104,8 @@ class ChromiumStartupTests(unittest.TestCase):
                 self.assertNotIn(relay.password,flags)
             finally:relay.close()
     def test_explicit_override_and_none(self):
-        from board_network import configure_board_proxy
+        from fusionvrm.board.board_network import configure_board_proxy
         with patch.dict(os.environ,{'QTWEBENGINE_CHROMIUM_FLAGS':'--no-proxy-server'},clear=True):
             self.assertIsNone(configure_board_proxy());self.assertEqual(os.environ['QTWEBENGINE_CHROMIUM_FLAGS'],'--no-proxy-server')
-        with patch('board_network._gnome_settings',return_value=('none',[])),patch.dict(os.environ,{},clear=True):
+        with patch('fusionvrm.board.board_network._gnome_settings',return_value=('none',[])),patch.dict(os.environ,{},clear=True):
             self.assertIsNone(configure_board_proxy());self.assertEqual(os.environ['QTWEBENGINE_CHROMIUM_FLAGS'],'--no-proxy-server')

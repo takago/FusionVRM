@@ -1,7 +1,7 @@
 import unittest, tempfile, json, stat
 from pathlib import Path
-from realtime_preferences import preferences, write_config, gaze_command, OLD_PROMPT, DEFAULT_PROMPT
-from realtime_client import DEFAULTS, session_update
+from fusionvrm.realtime.realtime_preferences import preferences, write_config, gaze_command, OLD_PROMPT, DEFAULT_PROMPT
+from fusionvrm.realtime.realtime_client import DEFAULTS, session_update
 
 class PreferencesTest(unittest.TestCase):
     def test_prompt_migration(self):
