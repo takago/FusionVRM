@@ -37,4 +37,14 @@ Realtime接続時にターミナルへ `Realtime proxy:` と接続方式が表�
 
 ## AIモーションのLLM・STT・Text-to-VRMAの接続エラー
 
-v0.10.10から，これらのHTTP APIもRealtimeと同じプロキシ判定を利用します．Linuxの `gsettings` の除外設定に一致する接続先には，環境変数のプロキシが設定されていても直接接続します．エラーには接続方式を付記します．`UNEXPECTED_EOF_WHILE_READING` が続く場合は，接続先のTLS設定・サーバログも確認してください．SSL証明書の検証を無効化したり，プロキシ拒否後に直接接続を再試行したりしません．HTTP APIはHTTPプロキシ（HTTPS接続先へのCONNECTを含む）に対応し，SOCKSやTLSで接続するHTTPSプロキシは明示的にエラーとします．ボード内ブラウザとSilero VADのダウンロード処理は変更していません．
+v0.10.10から，これらのHTTP APIもRealtimeと同じプロキシ判定を利用します．Linuxの `gsettings` の除外設定に一致する接続先には，環境変数のプロキシが設定されていても直接接続します．エラーには接続方式を付記します．`UNEXPECTED_EOF_WHILE_READING` が続く場合は，接続先のTLS設定・サーバログも確認してください．SSL証明書の検証を無効化したり，プロキシ拒否後に直接接続を再試行したりしません．HTTP APIはHTTPプロキシ（HTTPS接続先へのCONNECTを含む）に対応し，SOCKSやTLSで接続するHTTPSプロキシは明示的にエラーとします．Silero VADのダウンロード処理は変更していません．ボードのプロキシ除外はv0.12.5でChromiumの起動時にも明示する方式に変更しました．[ボード表示](board.md)を参照してください．
+
+
+## Kiwixなどの画像が通常のブラウザでは表示されるがボードでは表示されない
+
+1. `gsettings get org.gnome.system.proxy mode` と `gsettings get org.gnome.system.proxy ignore-hosts` でOS側の除外設定を確認します．
+2. FusionVRMを完全に終了し，通常どおり `python main.py` で再起動します．ボードの読み込み時に `Board proxy:` のログを確認します．
+3. ボード表示テストでURL直接表示とHTML内の画像表示を比較します．詳細診断のブラウザログに読み込みエラーやTLSエラーがないか確認します．
+4. `QTWEBENGINE_CHROMIUM_FLAGS="--no-proxy-server" python main.py` は原因切り分け用です．すべてのブラウザ通信が直接接続になるため，通常運用では指定しないでください．
+
+頭上の処理状況表示が出ない場合は，メニューの「頭上の処理状況を表示」がONか，`npm run build` を実行したかを確認します．Realtime Chatテストでは送信から1秒以上処理が継続すると表示します．音声会話ではサーバの音声終了イベントなどに基づいて表示します．

@@ -2,8 +2,8 @@
 import re
 from collections import deque
 from PySide6.QtCore import Qt, QUrl, QTimer, QPoint, QEvent, QSettings, QRect
-from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence
-from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QHBoxLayout, QLabel, QWidget, QSizeGrip, QFrame, QCheckBox, QSlider
+from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QHBoxLayout, QLabel, QWidget, QFrame, QMenu, QCheckBox, QSlider
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -32,12 +32,48 @@ class BoardPage(QWebEnginePage):
         # Keep diagnostics local and bounded; do not include source URLs.
         self.console_log.append(f'{level.name}: {message[:1000]} (line {line})')
 
+    def log_loading(self, info):
+        if info.status().name == "LoadFailedStatus":
+            self.console_log.append(f"Load failed: {info.errorDomain().name} ({info.errorCode()}) {info.errorString()[:300]}")
+
+    def log_certificate(self, error):
+        self.console_log.append(f"TLS certificate rejected: {error.type().name}")
+        error.rejectCertificate()
+
     def acceptNavigationRequest(self, url, kind, main):
         return url.scheme() in ('http', 'https', 'data', 'blob', 'about')
 
     def createWindow(self, kind):
         return None
 
+
+class CornerGrip(QWidget):
+    def __init__(self, board, left, top):
+        super().__init__(board);self.board=board;self.left=left;self.top=top;self.start=None
+        self.setFixedSize(18,18);self.setCursor(Qt.CursorShape.SizeFDiagCursor if left==top else Qt.CursorShape.SizeBDiagCursor)
+        self.setMouseTracking(True)
+    def enterEvent(self,event):self.update();super().enterEvent(event)
+    def leaveEvent(self,event):self.update();super().leaveEvent(event)
+    def paintEvent(self,event):
+        painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(0 if self.left else self.width(),0 if self.top else self.height())
+        painter.scale(1 if self.left else -1,1 if self.top else -1)
+        pen=QPen(QColor(220,240,250,220 if self.underMouse() else 110),1.25)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap);painter.setPen(pen)
+        for n in (9,13,17):painter.drawLine(3,n,n,3)
+    def mousePressEvent(self,event):
+        if event.button()!=Qt.MouseButton.LeftButton:return
+        edges=(Qt.Edge.LeftEdge if self.left else Qt.Edge.RightEdge)|(Qt.Edge.TopEdge if self.top else Qt.Edge.BottomEdge)
+        handle=self.board.windowHandle()
+        if handle and handle.startSystemResize(edges):event.accept();return
+        self.start=(event.globalPosition().toPoint(),self.board.geometry());event.accept()
+    def mouseMoveEvent(self,event):
+        if self.start is None or not event.buttons() & Qt.MouseButton.LeftButton:return
+        point,r=self.start;delta=event.globalPosition().toPoint()-point
+        w=max(self.board.minimumWidth(),r.width()+(-delta.x() if self.left else delta.x()))
+        h=max(self.board.minimumHeight(),r.height()+(-delta.y() if self.top else delta.y()))
+        self.board.setGeometry(r.x()+r.width()-w if self.left else r.x(),r.y()+r.height()-h if self.top else r.y(),w,h);event.accept()
+    def mouseReleaseEvent(self,event):self.start=None;event.accept()
 
 class MiniBrowser(QWidget):
     """Native floating browser. No screen capture or synthetic browser input."""
@@ -59,10 +95,10 @@ class MiniBrowser(QWidget):
         panel = QFrame(self)
         self.panel = panel
         panel.setObjectName('glassPanel')
-        panel.setStyleSheet('QFrame#glassPanel { background: rgba(24, 43, 58, 185); border: 1px solid rgba(140, 215, 245, 190); border-radius: 9px; } QLabel { color: #e5f4ff; } QPushButton { color: #e5f4ff; background: transparent; border: 0; padding: 3px 9px; } QPushButton:hover { background: rgba(140, 215, 245, 55); border-radius: 4px; }')
+        panel.setStyleSheet('QFrame#glassPanel { background: rgba(24, 43, 58, 185); border: 1px solid rgba(140, 215, 245, 105); border-radius: 9px; } QLabel { color: #e5f4ff; } QPushButton { color: #e5f4ff; background: transparent; border: 0; padding: 3px 9px; } QPushButton:hover { background: rgba(140, 215, 245, 55); border-radius: 4px; }')
         layout.addWidget(panel)
         content = QVBoxLayout(panel)
-        content.setContentsMargins(8, 5, 8, 3)
+        content.setContentsMargins(18, 5, 18, 18)
         content.setSpacing(3)
         header = QHBoxLayout()
         self.handle = QLabel('FusionVRM  ·  Board', panel)
@@ -70,21 +106,15 @@ class MiniBrowser(QWidget):
         self.handle.setToolTip('左ドラッグで移動／ダブルクリックで位置リセット')
         self.handle.setCursor(Qt.CursorShape.SizeAllCursor)
         header.addWidget(self.handle, 1)
-        close = QPushButton('×', panel)
-        close.setToolTip('ボードを非表示')
-        close.clicked.connect(self.hide_board)
-        header.addWidget(close)
         content.addLayout(header)
         self.view = QWebEngineView(panel)
         if glass:self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         content.addWidget(self.view, 1)
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        self.grip = QSizeGrip(panel)
-        footer.addWidget(self.grip)
-        self.close_button = close
         self.content_layout = content
-        content.addLayout(footer)
+        self.grips=[CornerGrip(self,left,top) for left,top in ((True,True),(False,True),(True,False),(False,False))]
+        self.handle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.handle.customContextMenuRequested.connect(self.board_menu)
+        self.position_grips()
         self.profile = QWebEngineProfile(self)
         # Preserve the actual Chromium version; remove only the Qt marker.
         self.original_user_agent = self.profile.httpUserAgent()
@@ -95,9 +125,10 @@ class MiniBrowser(QWidget):
         self.view.setPage(BoardPage(self.profile, self.view))
         self.page().setBackgroundColor(QColor(0, 0, 0, 0) if glass else QColor(24,43,58))
         s = self.view.settings()
-        for name in ('LocalContentCanAccessFileUrls', 'LocalContentCanAccessRemoteUrls', 'JavascriptCanOpenWindows', 'AllowRunningInsecureContent', 'ScreenCaptureEnabled', 'PluginsEnabled'):
+        for name in ('LocalContentCanAccessFileUrls', 'JavascriptCanOpenWindows', 'AllowRunningInsecureContent', 'ScreenCaptureEnabled', 'PluginsEnabled'):
             attr = getattr(QWebEngineSettings.WebAttribute, name, None)
             if attr is not None: s.setAttribute(attr, False)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
         s.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
         self.page().fullScreenRequested.connect(self.on_fullscreen_request)
         self.fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
@@ -107,6 +138,9 @@ class MiniBrowser(QWidget):
         self.escape_shortcut.activated.connect(self.exit_fullscreen)
         self.page().featurePermissionRequested.connect(lambda origin, feature: self.page().setFeaturePermission(origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser))
         self.view.loadFinished.connect(self.on_loaded)
+        self.view.loadStarted.connect(self.on_load_started)
+        self.page().loadingChanged.connect(self.page().log_loading)
+        self.page().certificateError.connect(self.page().log_certificate)
         from PySide6.QtWebEngineCore import QWebEngineScript
         script = QWebEngineScript()
         script.setName('fusionvrm-media-diagnostics')
@@ -115,14 +149,17 @@ class MiniBrowser(QWidget):
         script.setRunsOnSubFrames(True)
         script.setSourceCode("""document.addEventListener('error', e => {
           const m = e.target;
+          if (m instanceof HTMLImageElement) console.warn('[FusionVRM image] image load failed');
           if (m instanceof HTMLMediaElement) console.warn('[FusionVRM media] ' + JSON.stringify({code:m.error?.code, message:m.error?.message, networkState:m.networkState, readyState:m.readyState}));
         }, true);""")
         self.page().scripts().insert(script)
         self.status = '未表示'
+        self.revision = 0
+        self.source_kind = 'empty'
         self.handle.installEventFilter(self)
         self.geometry_settings=QSettings('FusionVRM','Board')
         self.geometry_timer=QTimer(self);self.geometry_timer.setSingleShot(True);self.geometry_timer.setInterval(300);self.geometry_timer.timeout.connect(self.save_board_geometry)
-        self.appearance(self.geometry_settings.value('opacity',25,type=int),self.geometry_settings.value('frame',False,type=bool))
+        self.appearance(self.geometry_settings.value('opacity',25,type=int),self.geometry_settings.value('frame',True,type=bool))
         saved=self.geometry_settings.value('geometry')
         if isinstance(saved,QRect) and saved.width()>=320 and saved.height()>=210 and any(screen.availableGeometry().intersected(saved).width()>=80 and screen.availableGeometry().intersected(saved).height()>=40 for screen in QApplication.screens()):
             self.setGeometry(saved);self._positioned=True
@@ -130,17 +167,21 @@ class MiniBrowser(QWidget):
     def appearance(self, opacity, frame):
         opacity=max(0,min(100,int(opacity)))
         frame=bool(frame)
+        self._opacity=opacity;self._frame=frame
         alpha=round(255*opacity/100) if self.glass else 255
-        border='1px solid rgba(140,215,245,190)' if frame else 'none'
+        border='1px solid rgba(140,215,245,105)' if frame else 'none'
         self.panel.setStyleSheet(f'QFrame#glassPanel {{ background: rgba(24,43,58,{alpha}); border: {border}; border-radius: {9 if frame else 0}px; }} QLabel {{ color: #e5f4ff; }} QPushButton {{ color: #e5f4ff; background: transparent; border: 0; padding: 3px 9px; }}')
         self.handle.setText('FusionVRM  ·  Board' if frame else '')
-        self.close_button.setVisible(frame)
-        self.grip.setFixedSize(18,18)
-        self.grip.setStyleSheet('' if frame else 'QSizeGrip { background: transparent; image: none; }')
+        for grip in self.grips:grip.raise_()
         self.geometry_settings.setValue('opacity',opacity)
         self.geometry_settings.setValue('frame',frame)
         self.geometry_settings.sync()
 
+    def position_grips(self):
+        for grip in getattr(self,'grips',[]):
+            grip.move(0 if grip.left else self.width()-grip.width(),0 if grip.top else self.height()-grip.height());grip.raise_()
+    def board_menu(self,pos):
+        menu=QMenu(self);menu.addAction('ボードを非表示',self.hide_board);menu.addAction('位置リセット',self.reset_position);menu.exec(self.handle.mapToGlobal(pos))
     def save_board_geometry(self):
         if self._positioned:
             self.geometry_settings.setValue('geometry',self.geometry());self.geometry_settings.sync()
@@ -151,6 +192,7 @@ class MiniBrowser(QWidget):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
+        self.position_grips()
         if hasattr(self,'geometry_timer'):self.geometry_timer.start()
 
     def on_fullscreen_request(self, request):
@@ -177,7 +219,13 @@ class MiniBrowser(QWidget):
                 if (target.requestFullscreen) target.requestFullscreen().catch(e => console.warn(String(e)));
             })()""")
 
+    def on_load_started(self):
+        self.revision += 1
+        self.status = '読込中'
+
     def on_loaded(self, ok):
+        if self.page().url().scheme() in ('http','https') and self.source_kind!='url':
+            self.source_kind='url';self.appearance(self._opacity,self._frame)
         self.status = '読込完了' if ok else '読込失敗（URL・埋め込み制限等を確認）'
 
     def page(self):
@@ -223,6 +271,9 @@ class MiniBrowser(QWidget):
         self.exit_fullscreen()
         self.status = '読込中'
         self.page().console_log.clear()
+        self.revision += 1
+        self.source_kind = 'url'
+        self.appearance(self._opacity,self._frame)
         self.view.setUrl(u)
         self.show_board()
 
@@ -231,6 +282,9 @@ class MiniBrowser(QWidget):
         self.exit_fullscreen()
         self.status = '読込中'
         self.page().console_log.clear()
+        self.revision += 1
+        self.source_kind = 'html'
+        self.appearance(self._opacity,self._frame)
         self.view.setHtml(source)
         self.show_board()
 
@@ -292,10 +346,10 @@ class BrowserTest(QDialog):
         self.status=QLabel();root.addWidget(self.status)
         settings=QSettings('FusionVRM','Board')
         row=QHBoxLayout();root.addLayout(row)
-        row.addWidget(QLabel('背景の不透明度'))
+        row.addWidget(QLabel('Webページ用の背景不透明度'))
         opacity=QSlider(Qt.Orientation.Horizontal);opacity.setRange(0,100);opacity.setValue(settings.value('opacity',25,type=int));row.addWidget(opacity)
         percent=QLabel(f'{opacity.value()}%');row.addWidget(percent)
-        frame=QCheckBox('フレームを表示');frame.setChecked(settings.value('frame',False,type=bool));root.addWidget(frame)
+        frame=QCheckBox('フレームを表示');frame.setChecked(settings.value('frame',True,type=bool));root.addWidget(frame)
         def appearance(*args):
             percent.setText(f'{opacity.value()}%');owner.board.appearance(opacity.value(),frame.isChecked())
         opacity.valueChanged.connect(appearance);frame.toggled.connect(appearance)

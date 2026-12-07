@@ -6,7 +6,7 @@ import time
 import uuid
 from concurrent.futures import Future
 
-from PySide6.QtCore import QObject, Signal, Slot, Qt
+from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer
 from config_store import motion_config
 from text_motion import TextMotion
 
@@ -38,6 +38,14 @@ class Controller(QObject):
         super().__init__(); self.bridge=Bridge(); self.bridge.received.connect(self.report); self.bridge.initialized.connect(self.ready)
         self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
         self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
+        self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
+    def expire_pending(self):
+        now=time.monotonic()
+        with self.lock:
+            for ident,deadline in list(self.pending_deadlines.items()):
+                if deadline<=now:
+                    self.pending_deadlines.pop(ident,None);item=self.pending.pop(ident,None)
+                    if item and not item[0].done():item[0].cancel()
     def set_local_lipsync(self, enabled):
         with self.lock:
             self.local_lipsync=enabled
@@ -59,7 +67,7 @@ class Controller(QObject):
         with self.lock: return dict(self.state)
     def ready(self):
         with self.lock: self.state['ready']=True
-        if self.view_window: self.view_window.send_view();self.view_window.send_idle()
+        if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
         if op in ('load','motion','stop','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs:
@@ -67,10 +75,15 @@ class Controller(QObject):
             self.manual_until=time.monotonic()+self.manual_seconds
             self.dispatch.emit({'op':'emotion_clear'})
         f=Future(); ident=uuid.uuid4().hex
-        with self.lock: self.pending[ident]=(f,op,kwargs)
+        with self.lock: self.pending[ident]=(f,op,kwargs);self.pending_deadlines[ident]=time.monotonic()+65
         self.dispatch.emit(dict(op=op,id=ident,**kwargs)); return f
     @Slot(object)
     def send(self,c):
+        ident=c.get('id')
+        if ident:
+            with self.lock:
+                item=self.pending.get(ident)
+                if item is None or item[0].cancelled():return
         a=self.autonomous
         if ("user_motion_token" in c and (not a or not a.user_motion.valid(c["user_motion_token"]))) or (c.get("autonomous") and c.get("op")=="motion" and a and a.motion_blocked()):
             if c.get("id"):self.report(json.dumps(dict(event="result",id=c["id"],ok=False,error="user motion priority")))
@@ -82,14 +95,35 @@ class Controller(QObject):
             self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'stale or busy'}));return
         if not self.snapshot()['ready']:
             self.report(json.dumps({'event':'result','id':c.get('id'),'ok':False,'error':'renderer not ready'})); return
+        if c.get('op') in ('board_get_state','board_get_text','board_get_html'):
+            op=c['op']; ident=c.get('id')
+            def complete(result):
+                if not isinstance(result,dict):result={'ok':False,'error':'board read timeout or browser stopped'}
+                self.report(json.dumps({**result,'event':'result','id':ident},ensure_ascii=True))
+            try:
+                board=self.view_window.board if self.view_window else None
+                if board is None:
+                    complete({'ok':op=='board_get_state','visible':False,'status':'未表示'})
+                else:
+                    args={k:c[k] for k in ('offset','limit') if k in c}
+                    board.report(op,complete,**args)
+            except Exception:complete({'ok':False,'error':'board read failed'})
+            return
         if c.get('op') in ('board_show_url','board_show_html','board_show','board_hide'):
             try:
                 op=c['op']
                 board=self.view_window.board if op=='board_hide' else self.view_window.ensure_board()
                 if board is None:
                     self.report(json.dumps(dict(event='result',id=c.get('id'),ok=True)));return
-                if op=='board_show_url':board.navigate(c['url'])
-                elif op=='board_show_html':board.html(c['html'])
+                if op in ('board_show_url','board_show_html'):
+                    def complete(result):
+                        if not isinstance(result,dict):result={'ok':False,'error':'board load timeout or browser stopped'}
+                        self.report(json.dumps({**result,'event':'result','id':c.get('id')},ensure_ascii=True))
+                    if op=='board_show_url':
+                        from board import validate_url
+                        validate_url(c['url']);board.report('navigate',complete,url=c['url'])
+                    else:board.report('html',complete,html=c['html'])
+                    return
                 elif op=='board_show':board.show_board()
                 else:board.hide_board()
                 with self.lock:self.state['board_visible']=board.active
@@ -108,7 +142,7 @@ class Controller(QObject):
                 name=self.state['motion'];self.state['motion']=None
                 if self.autonomous:self.autonomous.user_motion.motion_done(name)
             elif event=='result':
-                item=self.pending.pop(d.get('id'),None)
+                self.pending_deadlines.pop(d.get('id'),None);item=self.pending.pop(d.get('id'),None)
                 if not item:return
                 f,op,k=item
                 if d.get('ok'):
@@ -117,11 +151,14 @@ class Controller(QObject):
                     elif op=='stop': self.state['motion']=None
                     elif op=='scale': self.state['scale']=k['value']
                     elif op=='auto': self.state['auto']=k['value']
-                if not f.done(): f.set_result(d)
+                if not f.done():
+                    from concurrent.futures import InvalidStateError
+                    try:f.set_result(d)
+                    except InvalidStateError:pass
     async def call(self,op,**kwargs):
         f=self.submit(op,**kwargs)
         try:return await asyncio.wait_for(asyncio.wrap_future(f),60)
         finally:
             with self.lock:
                 for k,v in list(self.pending.items()):
-                    if v[0] is f:self.pending.pop(k,None)
+                    if v[0] is f:self.pending.pop(k,None);self.pending_deadlines.pop(k,None)

@@ -1,18 +1,21 @@
 """Independent Realtime test session; never opens a microphone."""
 import base64
 import time
-from PySide6.QtCore import Signal, QTimer
+import queue
+from PySide6.QtCore import Signal, QTimer, Qt
 from PySide6.QtWidgets import QWidget,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QPlainTextEdit,QLineEdit,QCheckBox,QMessageBox
 from realtime_client import Transport, endpoint, text_turn
 from realtime_audio import AudioIO
 from realtime_character import RealtimeCharacter
+from realtime_status import RealtimeStatus
 
 class BoardChat(QWidget):
     received=Signal(object,object)
     finished=Signal(object,str)
     def __init__(self,owner):
         super().__init__();self.owner=owner;self.transport=None;self.audio=None;self.ready=False;self.busy=False;self.deadline=0
-        self.character=RealtimeCharacter(owner);self.response=None
+        self.character=RealtimeCharacter(owner);self.response=None;self.last_diag=0
+        self.progress=RealtimeStatus(owner.show_realtime_status)
         layout=QVBoxLayout(self);row=QHBoxLayout();layout.addLayout(row)
         self.connect_button=QPushButton('接続');row.addWidget(self.connect_button);self.connect_button.clicked.connect(self.toggle)
         self.status=QLabel('未接続');row.addWidget(self.status,1)
@@ -23,6 +26,8 @@ class BoardChat(QWidget):
         row=QHBoxLayout();layout.addLayout(row)
         reset=QPushButton('会話をリセット');row.addWidget(reset);reset.clicked.connect(self.reset_session)
         clear=QPushButton('ログをクリア');row.addWidget(clear);clear.clicked.connect(self.log.clear)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False);button.setDefault(False)
         self.received.connect(self.on_realtime_event);self.finished.connect(self.on_finished)
         self.timer=QTimer(self);self.timer.setInterval(20);self.timer.timeout.connect(self.tick);self.refresh()
     def refresh(self):
@@ -34,8 +39,13 @@ class BoardChat(QWidget):
         try:
             if not cfg['api_key']:raise ValueError('リアルタイムチャット設定でAPIキーを入力してください')
             if endpoint(cfg['url'],cfg['model']).startswith('ws://') and QMessageBox.question(self,'暗号化なし','APIキーとテキストを暗号化せず送信します．接続しますか？')!=QMessageBox.StandardButton.Yes:return
-            transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit)
-            self.owner.set_mode('idle');self.character.start();self.response=None
+            tools=None
+            if cfg.get('function_calling'):
+                from control_server import create_mcp
+                from realtime_tools import LocalTools
+                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True))
+            transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit,tools=tools)
+            self.owner.set_mode('idle');self.character.start();self.response=None;self.progress.clear()
             self.transport=transport;self.deadline=time.monotonic()+15;self.status.setText('接続中');self.log.clear();self.transport.start();self.timer.start();self.refresh()
         except Exception as e:self.disconnect(str(e))
     def reset_session(self):
@@ -44,7 +54,7 @@ class BoardChat(QWidget):
         else:self.log.clear()
     def disconnect(self,message='未接続'):
         t=self.transport;self.transport=None
-        if t:t.stop()
+        if t:t.stop();self.progress.clear()
         self.timer.stop();self.ready=False;self.busy=False;self.response=None
         if self.audio:
             try:self.audio.close()
@@ -60,12 +70,14 @@ class BoardChat(QWidget):
                 d=self.owner.realtime_instance()
                 if d.transport:raise ValueError('音声会話を停止してから音声応答を有効にしてください')
                 self.audio=AudioIO(speaker=d.devices['speaker'].currentData(),capture=False);self.audio.start()
+            self.progress.begin(self.voice.isChecked())
             for e in text_turn(text,self.voice.isChecked()):self.transport.send(e)
-            self.character.user(text,source='Text test');self.log.appendPlainText('User：'+text);self.input.clear();self.busy=True;self.deadline=time.monotonic()+120;self.status.setText('応答待ち');self.refresh()
+            self.character.user(text,source='Text test',explicit_motion=not bool(self.transport.tools));self.log.appendPlainText('User：'+text);self.input.clear();self.busy=True;self.deadline=time.monotonic()+120;self.status.setText('応答待ち');self.refresh()
         except Exception as e:self.disconnect(str(e))
     def on_realtime_event(self,t,e):
         if t is not self.transport:return
         kind=e.get('type')
+        self.progress.event(e)
         if kind=='session.updated':self.ready=True;self.status.setText('接続中')
         elif kind=='response.created':
             self.character.boundary();self.response=e.get('response',{}).get('id');self.log.appendPlainText('AI：')
@@ -79,7 +91,7 @@ class BoardChat(QWidget):
                 raw=base64.b64decode(e['delta'],validate=True)
                 if len(raw)%2 or len(raw)>48000*120:raise ValueError('音声データエラー')
                 self.audio.write(raw)
-            except Exception as ex:self.disconnect(str(ex));return
+            except Exception as ex:self.log.appendPlainText("音声チャンク破棄: "+type(ex).__name__);return
         elif kind=='response.done':
             r=e.get('response',{})
             if r.get('id')!=self.response:return
@@ -87,19 +99,32 @@ class BoardChat(QWidget):
                 self.character.boundary()
                 if self.audio:self.audio.clear()
             else:self.character.flush()
-            self.busy=False;self.status.setText('応答終了：'+r.get('status',''))
+            self.busy=bool(e.get('local_tools_pending'));self.deadline=time.monotonic()+180;self.status.setText('ツール実行中' if self.busy else '応答終了：'+r.get('status',''))
         elif kind=='response.function_call_arguments.done':self.log.appendPlainText('ツール呼び出し：'+str(e.get('name','')))
         elif kind=='error':
-            self.log.appendPlainText('エラー：'+str(e.get('error',{}).get('message','')));self.disconnect('エラー');return
+            self.log.appendPlainText('エラー：'+str(e.get('error',{}).get('message','')))
+            if not self.ready:self.disconnect('エラー')
+            else:
+                self.busy=False;self.response=None;self.character.boundary()
+                if self.audio:self.audio.clear()
+                self.status.setText('エラー（接続維持）');self.refresh()
+            self.progress.set('error',new=True);return
         self.refresh()
     def on_finished(self,t,msg):
-        if t is self.transport:self.disconnect(msg)
+        if t is self.transport:self.disconnect(msg);self.progress.set('error',new=True)
     def tick(self):
-        if (not self.ready or self.busy) and time.monotonic()>self.deadline:self.disconnect('タイムアウト')
+        if (not self.ready or self.busy) and time.monotonic()>self.deadline:self.disconnect('タイムアウト');self.progress.set('error',new=True)
         elif self.audio:
             try:
                 self.audio.check()
+                while True:
+                    try:self.log.appendPlainText(self.audio.notes.get_nowait())
+                    except queue.Empty:break
+                if time.monotonic()-self.last_diag>=5:
+                    self.last_diag=time.monotonic();d=self.audio.diagnostics()
+                    if d['queued_seconds']>=1 or d['dropped_seconds']:self.log.appendPlainText(f"音声キュー: 再生 {d['queued_seconds']:.1f}秒 / 破棄 {d['dropped_seconds']:.1f}秒")
                 playing,level=self.audio.state();self.character.mouth(level if playing else 0)
+                if playing:self.progress.playing()
                 if not self.busy and not playing:self.audio.close();self.audio=None;self.character.mouth(0)
                 self.refresh()
             except Exception as e:self.disconnect(str(e))
@@ -114,6 +139,13 @@ class RealtimeChatTest(QDialog):
         layout = QVBoxLayout(self)
         self.chat = BoardChat(owner)
         layout.addWidget(self.chat)
+
+    def keyPressEvent(self, event):
+        # QLineEdit handles committed Enter itself; unhandled Enter must never
+        # activate a dialog button (including during IME conversion).
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept();return
+        super().keyPressEvent(event)
 
     def done(self, result):
         self.chat.disconnect()

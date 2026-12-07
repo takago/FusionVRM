@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from urllib.parse import quote, urlsplit, urlunsplit
-from urllib.request import proxy_bypass
+from urllib.request import proxy_bypass, getproxies
 
 
 def _gnome_settings():
@@ -85,7 +85,7 @@ def resolve_proxy(url, query=None):
             return None, '直接接続 (gsettings: mode=none)'
         if _matches_ignore(p.hostname, hosts):
             return None, '直接接続 (gsettings: ignore-hosts)'
-    if proxy_bypass(p.netloc):
+    if proxy_bypass(p.netloc) or _matches_ignore(p.hostname, [rule.strip() for rule in getproxies().get('no', '').split(',') if '/' in rule]):
         return None, '直接接続 (no_proxy / システム除外)'
     try:
         result = (query or _qt_query)(url)

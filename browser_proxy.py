@@ -3,7 +3,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QSettings
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QSettings, QTimer
 from board import validate_url, MAX_HTML
 
 class BrowserProxy(QObject):
@@ -36,9 +36,15 @@ class BrowserProxy(QObject):
     def stderr(self):
         print(bytes(self.process.readAllStandardError()).decode(errors='replace'),end='',file=sys.stderr,flush=True)
     def finished(self,code,status):
-        self.active=False; self.owner.board_layout(False); self.callbacks.clear(); self.status=f'ブラウザ終了 (exit={code})'; print(self.status,flush=True)
+        self.active=False; self.owner.board_layout(False); self.status=f'ブラウザ終了 (exit={code})'; print(self.status,flush=True)
+        callbacks,self.callbacks=self.callbacks,{}
+        for cb in callbacks.values():cb(None)
     def error(self,error):
         self.status='ブラウザプロセス: '+self.process.errorString(); print(self.status,flush=True)
+        if self.process.state()==QProcess.ProcessState.NotRunning:
+            self.active=False;self.owner.board_layout(False)
+            callbacks,self.callbacks=self.callbacks,{}
+            for cb in callbacks.values():cb(None)
     def navigate(self,url):validate_url(url); self.status='読込要求'; self.send('navigate',url=url)
     def html(self,source):
         if len(source.encode())>MAX_HTML:raise ValueError('HTML exceeds 512 KiB')
@@ -51,7 +57,14 @@ class BrowserProxy(QObject):
         settings=QSettings('FusionVRM','Board');settings.setValue('opacity',opacity);settings.setValue('frame',frame);settings.sync()
         if self.process.state()!=QProcess.ProcessState.NotRunning:self.send('appearance',opacity=opacity,frame=frame)
     def report(self,op,callback,**kw):
-        self.counter+=1; self.callbacks[self.counter]=callback; self.send(op,request=self.counter,**kw)
+        if op.startswith('board_get_') and self.process.state()==QProcess.ProcessState.NotRunning:
+            callback({'ok':op=='board_get_state','visible':False,'status':'未表示'});return
+        self.counter+=1; request=self.counter; self.callbacks[request]=callback
+        def expire():
+            cb=self.callbacks.pop(request,None)
+            if cb:cb(None)
+        QTimer.singleShot(35000 if op in ('navigate','html') else 10000,expire)
+        self.send(op,request=request,**kw)
     def shutdown(self):
         if self.process.state()!=QProcess.ProcessState.NotRunning:
             self.send('quit'); self.process.waitForBytesWritten(300)

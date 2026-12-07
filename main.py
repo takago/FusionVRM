@@ -33,6 +33,7 @@ from character_controller import Controller, Bridge
 from character_profiles import active, migrate, model_path
 from character_manager import CharacterManager
 from control_server import create_app
+from tool_test import ToolTest, ToolMonitor
 
 class Window(QWebEngineView):
     monitor_status_signal = Signal(str)
@@ -97,7 +98,9 @@ class Window(QWebEngineView):
         self.save_timer=QTimer(self);self.save_timer.setSingleShot(True);self.save_timer.timeout.connect(self.save_view)
         self.shortcut=QShortcut(QKeySequence('Ctrl+Q'),self);self.shortcut.activated.connect(self.quit_app)
 
-        self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
+        self.tool_test=None;self.tool_monitor=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
+        self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
+        self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
         self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
         self.realtime_dialog=None;self.debug_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
         self.audio_dialog=None;self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
@@ -117,6 +120,7 @@ class Window(QWebEngineView):
             a=m.addAction(title);a.setCheckable(True);group.addAction(a);a.setChecked(self.mode==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_mode(v))
         m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.triggered.connect(self.toggle_autonomy)
         a=m.addAction('モーションを毎回生成する');a.setCheckable(True);a.setChecked(self.auto_cfg['autonomous']['generate_motion']);a.triggered.connect(self.toggle_generation)
+        a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
         m.addSeparator();fr=m.addMenu('表示範囲');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
             a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
@@ -127,9 +131,9 @@ class Window(QWebEngineView):
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
         m.addAction('ボードを非表示' if self.board and self.board.active else 'ボードを表示',self.toggle_board)
-        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test)
+        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime)
-        m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('FusionVRMについて…',lambda:QMessageBox.information(self,'FusionVRM','FusionVRM v'+(ROOT/'VERSION').read_text().strip()));m.addSeparator();m.addAction('終了',self.quit_app)
+        m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',lambda:QMessageBox.information(self,'FusionVRM','FusionVRM v'+(ROOT/'VERSION').read_text().strip()));m.addSeparator();m.addAction('終了',self.quit_app)
     def ensure_board(self):
         if self.board is None:
             print('Creating independent browser window',flush=True)
@@ -145,6 +149,12 @@ class Window(QWebEngineView):
     def open_realtime_chat_test(self):
         if self.realtime_chat_test is None:self.realtime_chat_test=RealtimeChatTest(self)
         self.realtime_chat_test.show();self.realtime_chat_test.raise_();self.realtime_chat_test.activateWindow()
+    def open_tool_test(self):
+        if self.tool_test is None:self.tool_test=ToolTest(self)
+        self.tool_test.show();self.tool_test.raise_();self.tool_test.activateWindow()
+    def open_tool_monitor(self):
+        if self.tool_monitor is None:self.tool_monitor=ToolMonitor(self)
+        self.tool_monitor.show();self.tool_monitor.raise_();self.tool_monitor.activateWindow()
     def board_layout(self,visible):
         with self.ctl.lock:self.ctl.state['board_visible']=visible
     def refresh_tray_menu(self):
@@ -179,6 +189,15 @@ class Window(QWebEngineView):
         self.monitor.stop();self.autonomy.monitor_reset();self.ctl.set_audio_mode('off');self.update_mode('idle')
     def realtime_stopped(self):
         if self.mode=='chat' and not self.quitting:self.update_mode('idle')
+    def show_realtime_status(self,phase,elapsed):
+        self.realtime_status_state=(phase,elapsed);self.realtime_status_stamp=time.monotonic()
+        self.send_realtime_status()
+    def send_realtime_status(self):
+        phase,elapsed=self.realtime_status_state
+        self.ctl.dispatch.emit(dict(op='realtime_status',phase=phase if self.realtime_status_enabled else '',elapsed=elapsed+time.monotonic()-self.realtime_status_stamp))
+    def toggle_realtime_status(self,checked):
+        self.realtime_status_enabled=bool(checked);self.config['realtime_status_enabled']=bool(checked)
+        self.send_realtime_status();self.save_view()
     def toggle_generation(self, checked):
         self.auto_cfg['autonomous']['generate_motion']=bool(checked);self.config['generate_motion']=bool(checked);self.save_view();self.autonomy.log('毎回生成: '+('ON' if checked else 'OFF'))
     def toggle_autonomy(self):

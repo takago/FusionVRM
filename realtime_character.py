@@ -30,13 +30,13 @@ class RealtimeCharacter:
             self.text = self.submitted = ''
             self.window.autonomy.realtime_boundary()
 
-    def user(self, text, *, interrupt=True, source='STT'):
+    def user(self, text, *, interrupt=True, source='STT', explicit_motion=True):
         if not self.active or not text.strip():
             return
         self.window.autonomy.log(f'{source} (Realtime / User): {text}')
         if interrupt:
             self.boundary()
-        self.window.autonomy.user_motion.feed(text)
+        if explicit_motion:self.window.autonomy.user_motion.feed(text)
 
     def delta(self, text):
         if not self.active or not text:

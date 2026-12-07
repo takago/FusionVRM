@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createRealtimeStatus} from '../renderer/realtime_status.js';
+
+test('head-up display retains the full label during fade-out and remains visible during a long turn',()=>{
+  class Element {
+    constructor(){this.children=[];this.style={};this.dataset={};this.textContent='';this.offsetWidth=160;this.offsetHeight=40;
+      const values=new Set();this.classList={add:k=>values.add(k),remove:k=>values.delete(k),contains:k=>values.has(k)};}
+    append(...children){this.children.push(...children);} setAttribute(){}
+  }
+  globalThis.document={createElement:()=>new Element(),body:new Element()};
+  globalThis.innerWidth=800;globalThis.innerHeight=600;
+  const view=createRealtimeStatus(), hud=document.body.children[0], label=hud.children[0].children[0];
+  assert.equal(hud.children.length,1); // no elapsed-time element
+  view.set('board',2);view.update({x:400,y:200},.016);
+  assert.equal(label.textContent,'ボードの内容を作成中');assert.ok(hud.classList.contains('visible'));
+  view.set('board',300);view.update({x:400,y:200},.016);assert.ok(hud.classList.contains('visible'));
+  view.set('');assert.ok(!hud.classList.contains('visible'));assert.equal(label.textContent,'ボードの内容を作成中');
+  view.update({x:400,y:200},.016);assert.equal(label.textContent,'ボードの内容を作成中');
+  view.set('think',0);view.update({x:400,y:200},.016);assert.ok(!hud.classList.contains('visible'));
+});
+
+test('thinking phrases stay stable, avoid consecutive repeats, and preserve specific status labels',()=>{
+  const view=createRealtimeStatus(()=>0),hud=document.body.children.at(-1),label=hud.children[0].children[0];
+  view.set('think',2);assert.equal(label.textContent,'うーん');
+  view.set('think',30);assert.equal(label.textContent,'うーん');
+  view.set('');assert.equal(label.textContent,'うーん');
+  view.set('think',2);assert.equal(label.textContent,'えーと');
+  view.set('board_read',3);assert.equal(label.textContent,'ボードの内容を確認中');
+  view.set('motion',4);assert.equal(label.textContent,'モーションを生成中');
+  view.set('answer',5);assert.equal(label.textContent,'回答を準備中');
+  view.set('error');assert.equal(label.textContent,'応答エラー');
+});

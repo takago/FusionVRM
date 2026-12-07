@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 RATE = 24000
+PLAYBACK_SECONDS = 600
 
 def devices(capture):
     import sounddevice as sd
@@ -53,6 +54,7 @@ class AudioIO:
     def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0):
         self.aec=None;self.duplex=None;self.aec_delay=aec_delay
         self.lock=threading.Lock();self.input=queue.Queue(128);self.notes=queue.Queue(64);self.pending=bytearray();self.level=0.;self.playing=False;self.source=None;self.sink=None
+        self.dropped_bytes=0; self.played_bytes=0; self.high_water=0; self.played_valid=True
         self.in_fmt=choose_format(mic,True,mode) if capture else None
         self.out_fmt=choose_format(speaker,False,mode) if playback else None
         self.down=Resampler(self.in_fmt[0],RATE) if capture else None
@@ -96,11 +98,17 @@ class AudioIO:
     def capture_callback(self,data,frames,t,status):
         if status:self.note('マイク: '+str(status))
         try:self.input.put_nowait(bytes(data))
-        except queue.Full:self.note('マイク入力キュー満杯')
+        except queue.Full:
+            try:self.input.get_nowait()
+            except queue.Empty:pass
+            try:self.input.put_nowait(bytes(data))
+            except queue.Full:pass
+            self.note('マイク入力キュー満杯: 古い音声を破棄')
     def play_callback(self,data,frames,t,status):
         if status:self.note('スピーカー: '+str(status))
         with self.lock:
             n=min(len(data),len(self.pending));raw=bytes(self.pending[:n]);del self.pending[:n];data[:]=raw+bytes(len(data)-n)
+            self.played_bytes+=n
             self.playing=bool(n);self.level=float(np.sqrt(np.mean(np.frombuffer(raw,dtype='<i2').astype(np.float32)**2)))/32768 if n else 0.
     def duplex_callback(self,indata,outdata,frames,t,status):
         # Use the actual output buffer, including silence, rather than queued TTS.
@@ -109,7 +117,12 @@ class AudioIO:
         if frames!=self.in_fmt[0]//100:
             self.note('AEC3: unexpected frame size');return
         try:self.input.put_nowait((bytes(indata),bytes(outdata),delay))
-        except queue.Full:self.note('AEC3: input queue full')
+        except queue.Full:
+            try:self.input.get_nowait()
+            except queue.Empty:pass
+            try:self.input.put_nowait((bytes(indata),bytes(outdata),delay))
+            except queue.Full:pass
+            self.note('AEC3: 古い音声を破棄')
     def read(self):
         chunks=[]
         while True:
@@ -127,10 +140,22 @@ class AudioIO:
         x=np.frombuffer(b''.join(chunks),dtype='<i2').reshape(-1,self.in_fmt[1]).astype(np.float32).mean(axis=1)
         return pcm(self.down.process(x))
     def write(self,raw):
-        x=self.up.process(np.frombuffer(raw,dtype='<i2'));data=pcm(np.repeat(x,self.out_fmt[1]))
         with self.lock:
-            if len(self.pending)+len(data)>self.out_fmt[0]*self.out_fmt[1]*2*120:raise RuntimeError('音声再生キュー満杯')
-            self.pending.extend(data)
+            x=self.up.process(np.frombuffer(raw,dtype='<i2'));data=pcm(np.repeat(x,self.out_fmt[1]))
+            capacity=int(self.out_fmt[0]*PLAYBACK_SECONDS)*self.out_fmt[1]*2
+            excess=max(0,len(self.pending)+len(data)-capacity)
+            if excess:
+                old=min(excess,len(self.pending));del self.pending[:old];data=data[excess-old:]
+                self.dropped_bytes+=excess; self.played_valid=False
+                self.note(f'音声再生キュー満杯: 古い音声 {excess/(self.out_fmt[0]*self.out_fmt[1]*2):.2f}秒を破棄')
+            self.pending.extend(data);self.high_water=max(self.high_water,len(self.pending))
+    def diagnostics(self):
+        with self.lock:
+            scale=self.out_fmt[0]*self.out_fmt[1]*2 if self.out_fmt else 1
+            return dict(queued_seconds=len(self.pending)/scale, dropped_seconds=self.dropped_bytes/scale, played_ms=self.played_bytes*1000//scale if self.played_valid else None, peak_seconds=self.high_water/scale)
+    def reset_played(self):
+        with self.lock:
+            self.played_valid=not bool(self.pending);self.played_bytes=0
     def state(self):
         with self.lock:return bool(self.pending or self.playing),self.level
     def clear(self):

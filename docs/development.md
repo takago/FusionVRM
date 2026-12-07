@@ -8,19 +8,21 @@ v0.10.11では，既存のUI・設定形式・API仕様を維持したまま，�
 | `character_controller.py` | Qt WebChannelブリッジ，描画コマンドの発行・結果通知，手動制御とAI制御の優先順位 |
 | `control_server.py` | localhost向けMCPツールとPCM WebSocketエンドポイント |
 | `config_store.py` | GUI状態のJSON読み書き，TOML設定の読み込み・検証，バックエンドの既定値 |
-| `system_proxy.py` | HTTP APIとRealtime WebSocketに共通のプロキシ判定 |
+| `system_proxy.py` | HTTP API・Realtime WebSocket・ボードに共通のプロキシ判定 |
 | `backend_http.py` | バックエンドHTTP通信 |
 | `realtime_client.py` | Realtime WebSocketクライアント |
 | `realtime_dialog.py` / `realtime_chat_test.py` | 音声対話 / テキスト会話テスト |
 | `realtime_character.py` | 両Realtimeモードの共通キャラクター制御 |
 | `autonomous.py` / `user_motion.py` / `motion_policy.py` | 自律解析，明示的な動作要求，生成・登録済みモーションの選択 |
 | `board.py` / `browser_proxy.py` / `browser_process.py` | ボードUI，プロセス間通信，独立ブラウザプロセス |
+| `board_network.py` | ボードプロセスのプロキシ設定・認証付きローカルHTTP中継 |
+| `realtime_status.py` / `renderer/realtime_status.js` | Realtimeイベントからの状態管理・頭上の表示 |
 
 ## 更新時の注意
 
 旧 `board_chat.py`，`mini_browser.py`，`realtime_proxy.py` はそれぞれ `realtime_chat_test.py`，`board.py`，`system_proxy.py` に改名しました．上書き更新では旧ファイルが残るため，新しいディレクトリへの展開を推奨します．上書きする場合，旧モジュールと `tests/test_board_chat.py`，`tests/test_realtime_proxy.py` は不要です．ユーザの設定・素材は削除しないでください．
 
-`config.json` はアプリケーションが管理し，`config.toml` は利用者が管理します．このバージョンでは設定スキーマを変更していません．キャラクタープロファイルは未実装です．
+`config.json` はアプリケーションが管理し，`config.toml` は利用者が管理します．このバージョンでは設定スキーマを変更していません．キャラクタープロファイルは既存の `config.json` に保存します．
 
 ## 回帰テスト
 
