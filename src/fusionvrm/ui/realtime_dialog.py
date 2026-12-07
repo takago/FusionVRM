@@ -18,7 +18,7 @@ class RealtimeDialog(QDialog):
     transport_finished=Signal(object,str)
     def __init__(self,window):
         super().__init__(window);self.window=window;self.ctl=window.ctl;self.setWindowTitle('リアルタイムチャット設定');self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);self.resize(650,780)
-        self.transport=None;self.audio=None;self.ready=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.capture_buf=bytearray();self.owns_audio=False
+        self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.capture_buf=bytearray();self.owns_audio=False
         self.character=RealtimeCharacter(window)
         self.progress=RealtimeStatus(window.show_realtime_status)
         cfg=preferences(DEFAULTS,window.config.get('realtime',{}));layout=QVBoxLayout(self);form=QFormLayout();layout.addLayout(form);self.fields={}
@@ -89,9 +89,15 @@ class RealtimeDialog(QDialog):
     def clear_audio(self):
         self.was_playing=False;self.ctl.local_mouth(0)
         if self.audio:self.audio.clear()
+    def interrupt_audio(self,t):
+        self.was_playing=False;self.ctl.local_mouth(0)
+        if self.audio:
+            for event in self.audio.interrupt(self.response):
+                try:t.send(event)
+                except queue.Full:self.log.appendPlainText('制御送信キュー満杯')
     def stop(self):
         if self.transport:self.transport.stop();self.transport=None;self.progress.clear()
-        self.timer.stop();self.ready=False
+        self.timer.stop();self.ready=False;self.listening=False
         if self.audio:
             try:self.audio.close()
             except Exception as e:self.log.appendPlainText("音声終了エラー: "+str(e))
@@ -115,24 +121,26 @@ class RealtimeDialog(QDialog):
         if not self.isVisible() and not self.window.quitting:self.window.tray.showMessage('FusionVRM',msg)
     def on_finished(self,t,msg):
         if t is self.transport:self.stop();self.report_error(msg)
+    def cancel_response(self):
+        if not self.transport:return
+        try:self.transport.cancel_response()
+        except queue.Full:self.log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
     def on_event(self,t,e):
         if t is not self.transport:return
         kind=e.get('type');rid=e.get('response_id')
-        if rid not in self.blocked:self.progress.event(e)
+        if kind=='local.response_cancelled':
+            if rid:self.blocked.add(rid)
+            if self.response:self.blocked.add(self.response)
+            self.character.boundary();self.interrupt_audio(t);self.progress.clear();self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice();return
+        if rid not in self.blocked and not (kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped') and not self.cfg['interrupt'] and self.progress.response):self.progress.event(e)
         if kind=='session.updated':self.ready=True;self.status.setText('会話中')
         elif kind=='input_audio_buffer.speech_started':
-            self.status.setText('発話中')
+            self.listening=True;self.status.setText('発話中')
             if self.cfg['interrupt']:
                 if self.response:self.blocked.add(self.response)
                 self.character.boundary()
-                if self.item and self.audio and (self.audio.state()[0] or self.was_playing):
-                    ms=self.audio.diagnostics()['played_ms']
-                    if ms is not None:
-                        try:t.send(dict(type='conversation.item.truncate',item_id=self.item,content_index=getattr(self,'audio_index',0),audio_end_ms=ms))
-                        except queue.Full:self.log.appendPlainText('制御送信キュー満杯')
-                    else:self.log.appendPlainText('再生音声の連続性を確認できないため履歴の切り詰めを省略')
-                self.clear_audio()
-        elif kind=='input_audio_buffer.speech_stopped':self.status.setText('認識中')
+                self.interrupt_audio(t)
+        elif kind=='input_audio_buffer.speech_stopped':self.listening=False;self.status.setText('認識中')
         elif kind=='conversation.item.deleted':self.status.setText('会話中')
         elif kind=='conversation.item.input_audio_transcription.completed':
             text=(e.get('transcript') or '').strip()
@@ -140,19 +148,17 @@ class RealtimeDialog(QDialog):
             self.character.user(text,interrupt=self.cfg['interrupt'],explicit_motion=not bool(t.tools))
             self.log.appendPlainText('User：'+text);self.status.setText('応答生成中')
         elif kind=='response.created':
-            if self.audio:self.audio.reset_played()
             self.character.boundary();self.response=e['response']['id'];self.response_done=False;self.item=None;self.audio_index=0;self.log.appendPlainText('AI：');self.status.setText('応答生成中')
         elif kind=='response.output_item.added' and rid==self.response and e.get('item',{}).get('type')=='message':
-            if self.item and self.item!=e['item']['id']:self.audio.reset_played()
             self.item=e['item']['id']
         elif kind=='response.output_audio.delta' and rid not in self.blocked:
             try:
                 raw=base64.b64decode(e['delta'],validate=True)
                 if len(raw)%2 or len(raw)>48000*120:raise ValueError('invalid or excessive audio')
                 if rid==self.response and e.get('item_id') and e['item_id']!=self.item:
-                    self.audio.reset_played();self.item=e['item_id']
+                    self.item=e['item_id']
                 if rid==self.response:self.audio_index=e.get('content_index',0)
-                self.audio.write(raw)
+                self.audio.write(raw,response_id=rid,item_id=e.get('item_id'),content_index=e.get('content_index',0))
             except Exception:self.log.appendPlainText('音声データエラー: 該当チャンクを破棄')
         elif kind in ('response.output_audio_transcript.delta','response.output_text.delta') and rid not in self.blocked:
             if rid==self.response:self.character.delta(e.get('delta') or '')
@@ -164,7 +170,7 @@ class RealtimeDialog(QDialog):
                 self.response_done=True
                 if r.get('status') in ('cancelled','failed'):
                     self.character.boundary()
-                    if self.cfg['interrupt']:self.clear_audio()
+                    if self.cfg['interrupt']:self.interrupt_audio(t)
                 elif r['id'] not in self.blocked:self.character.flush()
                 self.status.setText('ツール実行中' if e.get('local_tools_pending') else '会話中')
         elif kind in ('error','conversation.item.input_audio_transcription.failed'):

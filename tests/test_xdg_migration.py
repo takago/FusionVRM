@@ -28,7 +28,7 @@ class TestMigration(unittest.TestCase):
         p=subprocess.run([sys.executable,'-m','fusionvrm',*map(str,args)],cwd=self.root,env=self.env,text=True,capture_output=True)
         self.assertEqual(p.returncode,code,p.stdout+p.stderr);return p.stdout
     def test_paths_and_version_from_another_directory(self):
-        self.assertIn(str(self.cfg),self.cli('--paths'));self.assertIn('0.13.0',self.cli('--version'))
+        self.assertIn(str(self.cfg),self.cli('--paths'));self.assertEqual((ROOT/'VERSION').read_text().strip(),self.cli('--version').strip())
         self.assertFalse(self.cfg.exists())
     def test_migration_and_idempotence(self):
         self.cli('--migrate',self.old)

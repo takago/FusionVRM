@@ -83,6 +83,8 @@ class MiniBrowser(QWidget):
         self.owner = owner
         self.glass = glass
         self.active = False
+        self.suppressed = False
+        self.desired_visible = False
         self._positioned = False
         self._drag_offset = None
         self._page_fullscreen = False
@@ -248,7 +250,19 @@ class MiniBrowser(QWidget):
         if self._positioned:
             self.move(self.pos() + delta)
 
+    def set_suppressed(self,value):
+        value=bool(value)
+        if self.suppressed==value:return
+        self.suppressed=value
+        if value:
+            desired=self.desired_visible
+            self.hide_board()
+            self.desired_visible=desired
+        elif self.desired_visible:self.show_board()
+
     def show_board(self):
+        self.desired_visible=True
+        if self.suppressed:return
         if not self._positioned:
             self.reset_position()
         self.active = True
@@ -259,6 +273,7 @@ class MiniBrowser(QWidget):
         self.owner.board_layout(True)
 
     def hide_board(self):
+        self.desired_visible=False
         self.save_board_geometry()
         self._drag_offset = None
         self.active = False

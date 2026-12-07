@@ -4,7 +4,7 @@ import time
 import queue
 from PySide6.QtCore import Signal, QTimer, Qt
 from PySide6.QtWidgets import QWidget,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QPlainTextEdit,QLineEdit,QCheckBox,QMessageBox
-from fusionvrm.realtime.realtime_client import Transport, endpoint, text_turn
+from fusionvrm.realtime.realtime_client import Transport, endpoint, text_turn, RecentIds
 from fusionvrm.audio.realtime_audio import AudioIO
 from fusionvrm.realtime.realtime_character import RealtimeCharacter
 from fusionvrm.realtime.realtime_status import RealtimeStatus
@@ -14,7 +14,7 @@ class BoardChat(QWidget):
     finished=Signal(object,str)
     def __init__(self,owner):
         super().__init__();self.owner=owner;self.transport=None;self.audio=None;self.ready=False;self.busy=False;self.deadline=0
-        self.character=RealtimeCharacter(owner);self.response=None;self.last_diag=0
+        self.character=RealtimeCharacter(owner);self.response=None;self.last_diag=0;self.blocked=RecentIds()
         self.progress=RealtimeStatus(owner.show_realtime_status)
         layout=QVBoxLayout(self);row=QHBoxLayout();layout.addLayout(row)
         self.connect_button=QPushButton('接続');row.addWidget(self.connect_button);self.connect_button.clicked.connect(self.toggle)
@@ -24,6 +24,7 @@ class BoardChat(QWidget):
         row=QHBoxLayout();layout.addLayout(row);self.input=QLineEdit();self.input.setPlaceholderText('Realtime Chatへの指示');row.addWidget(self.input,1)
         self.send_button=QPushButton('送信');row.addWidget(self.send_button);self.send_button.clicked.connect(self.send);self.input.returnPressed.connect(self.send)
         row=QHBoxLayout();layout.addLayout(row)
+        self.cancel_button=QPushButton('応答を中断');row.addWidget(self.cancel_button);self.cancel_button.clicked.connect(self.cancel_response)
         reset=QPushButton('会話をリセット');row.addWidget(reset);reset.clicked.connect(self.reset_session)
         clear=QPushButton('ログをクリア');row.addWidget(clear);clear.clicked.connect(self.log.clear)
         for button in self.findChildren(QPushButton):
@@ -31,7 +32,7 @@ class BoardChat(QWidget):
         self.received.connect(self.on_realtime_event);self.finished.connect(self.on_finished)
         self.timer=QTimer(self);self.timer.setInterval(20);self.timer.timeout.connect(self.tick);self.refresh()
     def refresh(self):
-        self.connect_button.setText('切断' if self.transport else '接続');self.send_button.setEnabled(self.ready and not self.busy and not (self.audio and self.audio.state()[0]));self.voice.setEnabled(not self.busy)
+        self.connect_button.setText('切断' if self.transport else '接続');self.send_button.setEnabled(self.ready and not self.busy and not (self.audio and self.audio.state()[0]));self.voice.setEnabled(not self.busy);self.cancel_button.setEnabled(bool(self.transport and self.busy))
     def toggle(self):
         if getattr(self.owner,'character_switching',False):return
         if self.transport:self.disconnect();return
@@ -45,7 +46,7 @@ class BoardChat(QWidget):
                 from fusionvrm.mcp.realtime_tools import LocalTools
                 tools=LocalTools(create_mcp(self.owner.ctl,realtime=True))
             transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit,tools=tools)
-            self.owner.set_mode('idle');self.character.start();self.response=None;self.progress.clear()
+            self.owner.set_mode('idle');self.character.start();self.response=None;self.blocked.clear();self.progress.clear()
             self.transport=transport;self.deadline=time.monotonic()+15;self.status.setText('接続中');self.log.clear();self.transport.start();self.timer.start();self.refresh()
         except Exception as e:self.disconnect(str(e))
     def reset_session(self):
@@ -74,9 +75,28 @@ class BoardChat(QWidget):
             for e in text_turn(text,self.voice.isChecked()):self.transport.send(e)
             self.character.user(text,source='Text test',explicit_motion=not bool(self.transport.tools));self.log.appendPlainText('User：'+text);self.input.clear();self.busy=True;self.deadline=time.monotonic()+120;self.status.setText('応答待ち');self.refresh()
         except Exception as e:self.disconnect(str(e))
+    def cancel_response(self):
+        if not self.transport:return
+        try:self.transport.cancel_response();self.status.setText('中断要求を送信中')
+        except queue.Full:self.log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
+    def interrupt_audio(self,t):
+        if self.audio:
+            for event in self.audio.interrupt(self.response):
+                try:t.send(event)
+                except queue.Full:self.log.appendPlainText('制御送信キュー満杯')
     def on_realtime_event(self,t,e):
         if t is not self.transport:return
         kind=e.get('type')
+        if kind=='local.response_cancelled':
+            if e.get('response_id'):self.blocked.add(e['response_id'])
+            if self.response:self.blocked.add(self.response)
+            self.busy=False;self.progress.clear();self.character.boundary()
+            self.interrupt_audio(t);self.response=None
+            self.status.setText('応答の中断要求を処理しました');self.owner.show_cancel_notice();self.refresh();return
+        rid=e.get('response_id') or (e.get('response') or {}).get('id')
+        if rid in self.blocked:return
+        if self.busy and kind.startswith('response.') and (rid is None or rid==self.response or kind=='response.created'):
+            self.deadline=time.monotonic()+180
         self.progress.event(e)
         if kind=='session.updated':self.ready=True;self.status.setText('接続中')
         elif kind=='response.created':
@@ -90,14 +110,14 @@ class BoardChat(QWidget):
             try:
                 raw=base64.b64decode(e['delta'],validate=True)
                 if len(raw)%2 or len(raw)>48000*120:raise ValueError('音声データエラー')
-                self.audio.write(raw)
+                self.audio.write(raw,response_id=rid,item_id=e.get('item_id'),content_index=e.get('content_index',0))
             except Exception as ex:self.log.appendPlainText("音声チャンク破棄: "+type(ex).__name__);return
         elif kind=='response.done':
             r=e.get('response',{})
             if r.get('id')!=self.response:return
             if r.get('status') in ('cancelled','failed'):
                 self.character.boundary()
-                if self.audio:self.audio.clear()
+                self.interrupt_audio(t)
             else:self.character.flush()
             self.busy=bool(e.get('local_tools_pending'));self.deadline=time.monotonic()+180;self.status.setText('ツール実行中' if self.busy else '応答終了：'+r.get('status',''))
         elif kind=='response.function_call_arguments.done':self.log.appendPlainText('ツール呼び出し：'+str(e.get('name','')))
@@ -106,7 +126,7 @@ class BoardChat(QWidget):
             if not self.ready:self.disconnect('エラー')
             else:
                 self.busy=False;self.response=None;self.character.boundary()
-                if self.audio:self.audio.clear()
+                self.interrupt_audio(t)
                 self.status.setText('エラー（接続維持）');self.refresh()
             self.progress.set('error',new=True);return
         self.refresh()

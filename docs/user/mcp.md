@@ -19,3 +19,7 @@
 `generate_motion(prompt, play=true, duration=null, save=false)` は通常一時生成して再生します．明示的な保存（`save=true`），または再生しない生成（`play=false`）では登録します．MCPの明示的な生成要求は自動生成設定に影響されず，生成失敗は呼び出し元に返します．
 
 [READMEへ戻る](README.md)
+
+### 頭上メッセージ
+
+`show_message(text, duration=5.0, style="normal")` は1～40文字のプレーンテキストを1～15秒間表示します．`style` は `normal`（通常），`summary`（要約），`comic`（漫画風）です．例：`{"text":"ガーン！","duration":5,"style":"comic"}`．新しいメッセージが前の表示を置き換えます．音声は生成しません．

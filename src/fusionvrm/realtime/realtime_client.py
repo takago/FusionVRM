@@ -66,6 +66,8 @@ def session_update(cfg, tools=None):
     if tools:
         if any(tool.get('name')=='board_show_html' for tool in tools):
             session['instructions'] += '\nボード用HTMLではhtmlとbodyの背景を原則透明にしてください．必要な個別要素には背景色を使えます．'
+        if any(tool.get('name')=='show_message' for tool in tools):
+            session['instructions'] += '\n頭上の show_message は短いリアクションや回答の要点，擬音（ガーン！など）を効果的な場合だけ表示するツールです．毎回使う必要はありません．最大40文字．style は normal / summary / comic．表示文を音声でそのまま読み上げる必要はありません．詳しい資料はボードを使ってください．'
         session.update(tools=tools,tool_choice='auto')
         if {'board_get_state','board_get_text','board_get_html'} <= {tool.get('name') for tool in tools}:
             session['instructions'] += ('\n\n現在のボードについて尋ねられたら推測せず，board_get_state または board_get_text で確認してください．'
@@ -102,6 +104,9 @@ class Transport:
     def stop(self):self.stop_event.set()
     def send(self,event):
         if not self.stop_event.is_set():self.out.put_nowait(event)
+    def cancel_response(self):
+        # Private queue command: never sent to the provider.
+        self.send({"type":"local.cancel_response"})
     def audio(self,pcm):self.send({'type':'input_audio_buffer.append','audio':base64.b64encode(pcm).decode('ascii')})
     def run(self):
         error='切断しました'
@@ -119,8 +124,10 @@ class Transport:
                 pending=None
                 source=('text' if self.cfg.get('text_test') else 'audio')+':'+uuid.uuid4().hex[:8]
                 interrupted=RecentIds(); current_response=None
+                pending_calls=[];sent_calls=set();continuation_requested=False
                 modality=['text'] if self.cfg.get('text_test') else ['audio']
                 async def complete(calls):
+                    nonlocal continuation_requested
                     start=time.monotonic()
                     for item in calls:LOG.add(source,'実行要求',name=item.get('name'),call_id=item.get('call_id'),arguments=item.get('arguments'))
                     async for output in turns.outputs(calls):
@@ -128,14 +135,27 @@ class Transport:
                         start=time.monotonic()
                         if self.stop_event.is_set():return
                         await ws.send(json.dumps(output))
+                        sent_calls.add(output['item']['call_id'])
                         LOG.add(source,'結果送信',call_id=output['item']['call_id'])
                     if not self.stop_event.is_set():
                         response={'output_modalities':modality}
                         if turns.rounds>=8:response['tool_choice']='none'
+                        continuation_requested=True
                         await ws.send(json.dumps({'type':'response.create','response':response}))
                         LOG.add(source,'応答継続要求')
+                async def abort_pending():
+                    nonlocal pending,pending_calls,sent_calls
+                    if pending is None or pending.done():return False
+                    task=pending;calls=pending_calls;sent=sent_calls
+                    pending=None;pending_calls=[];sent_calls=set()
+                    task.cancel();await asyncio.gather(task,return_exceptions=True)
+                    for item in calls:
+                        cid=item['call_id']
+                        if cid not in sent:
+                            await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user'})}}))
+                    return True
                 async def receive():
-                    nonlocal pending,current_response
+                    nonlocal pending,current_response,pending_calls,sent_calls,continuation_requested
                     async for raw in ws:
                         e=json.loads(raw)
                         if e.get('type')=='session.created':
@@ -154,12 +174,15 @@ class Transport:
                         if turns and kind=='response.done':LOG.add(source,'response.done',status=e.get('response',{}).get('status'))
                         if turns and kind=='conversation.item.input_audio_transcription.completed':
                             turns.reset()
-                        if turns and kind=='response.created':
+                        if kind=='response.created':
                             current_response=e.get('response',{}).get('id')
+                            continuation_requested=False
                             if pending and not pending.done():pending.cancel()
                         if kind=='input_audio_buffer.speech_started' and self.cfg.get('interrupt'):
                             if current_response:interrupted.add(current_response)
-                            if pending and not pending.done():pending.cancel()
+                            await abort_pending()
+                        if kind=='response.done' and e.get('response',{}).get('id')==current_response:
+                            current_response=None
                         if turns and kind=='response.done' and e.get('response',{}).get('id') not in interrupted:
                             calls=turns.collect(e)
                             if calls:
@@ -174,14 +197,29 @@ class Transport:
                                         LOG.add(source,'結果送信失敗',error_type=type(exc).__name__)
                                         await ws.close(code=1011,reason='local tool output failed')
                                         raise
+                                pending_calls=calls;sent_calls=set();continuation_requested=False
                                 pending=asyncio.create_task(guarded_complete(calls))
                                 continue
                         self.event(self,e)
                 async def send():
-                    nonlocal modality
+                    nonlocal modality,pending,pending_calls,sent_calls,current_response,continuation_requested
                     while True:
                         try:e=self.out.get_nowait()
                         except queue.Empty:await asyncio.sleep(.01);continue
+                        if e.get('type')=='local.cancel_response':
+                            # Cancel a running local batch and close outstanding function
+                            # calls with explicit error results, without requesting follow-up.
+                            rid=current_response
+                            if rid:interrupted.add(rid)
+                            aborted=await abort_pending()
+                            # A completed server response awaiting local tools needs
+                            # no server cancel unless a continuation was requested.
+                            if rid or not aborted or continuation_requested:
+                                cancel={'type':'response.cancel'}
+                                if rid:cancel['response_id']=rid
+                                await ws.send(json.dumps(cancel))
+                            self.event(self,{'type':'local.response_cancelled','response_id':rid})
+                            continue
                         if turns and e.get('type')=='conversation.item.create' and e.get('item',{}).get('role')=='user':
                             turns.reset()
                             if pending and not pending.done():pending.cancel()

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QTimer
-from PySide6.QtGui import QIcon, QColor, QCursor, QActionGroup, QShortcut, QKeySequence
+from PySide6.QtGui import QImage, QPixmap, QIcon, QColor, QCursor, QActionGroup, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox, QDialog, QVBoxLayout, QPlainTextEdit, QLabel
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -35,6 +35,7 @@ from fusionvrm.character.character_profiles import active, migrate, model_path
 from fusionvrm.ui.character_manager import CharacterManager
 from fusionvrm.mcp.control_server import create_app
 from fusionvrm.ui.tool_test import ToolTest, ToolMonitor
+from fusionvrm.realtime.receive_progress import tray_state, BUSY_PHASES
 
 class Window(QWebEngineView):
     monitor_status_signal = Signal(str)
@@ -47,7 +48,7 @@ class Window(QWebEngineView):
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,True)
         self.channel=QWebChannel(self.page());self.channel.registerObject('bridge',ctl.bridge);self.page().setWebChannel(self.channel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.menu)
-        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag)
+        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response)
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg={"framing":"full","zoom":1.,"yaw":0.,"pitch":0.,"idle":"natural","idle_strength":100,"idle_motion":"","input_shape":True,"auto_width":True,**config.get("view",{})}
         self.view_cfg['input_shape']=True
@@ -102,26 +103,31 @@ class Window(QWebEngineView):
         self.tool_test=None;self.tool_monitor=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
         self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
         self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
+        self.receive_progress_enabled=bool(config.get('receive_progress_enabled',True));self._receive_label=None;self._can_cancel=False;self._tray_key=None;self._tray_icons={}
         self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
         self.realtime_dialog=None;self.debug_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
         self.audio_dialog=None;self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
         self.mode='idle';self.character_switching=False
         if isinstance(config.get('generate_motion'),bool):self.auto_cfg['autonomous']['generate_motion']=config['generate_motion']
         if isinstance(config.get('ai_motion'),bool) and self.ai_available():self.autonomy.set_enabled(config['ai_motion'])
+        self._tray_hidden=False
         self.tray=QSystemTrayIcon(QIcon(str(ROOT/'assets/fusionvrm.png')),self);self.traymenu=QMenu();self.traymenu.aboutToShow.connect(self.refresh_tray_menu);self.tray.setContextMenu(self.traymenu);self.tray.show();self.tray.activated.connect(self.tray_activated);self.refresh_tray_menu()
+        self.feedback_timer=QTimer(self);self.feedback_timer.setInterval(200);self.feedback_timer.timeout.connect(self.refresh_feedback);self.feedback_timer.start()
         initial=config.get('operation_mode','idle' if self.audio_cfg['mode']=='off' else 'audio')
         if initial=='chat' and not config.get('realtime_auto_start',False):initial='idle'
         QTimer.singleShot(0,lambda:self.set_mode(initial if initial in ('audio','chat','idle') else 'idle'))
     def ai_available(self):
         return bool(self.auto_cfg['autonomous']['enabled'] and self.auto_cfg['llm']['enabled'] and self.auto_cfg['llm']['model'].strip())
     def populate_menu(self,m,tray=False):
-        if tray:m.addAction('表示',self.restore);m.addSeparator()
+        if tray:m.addAction('キャラクター・ボードを表示' if self._tray_hidden else 'キャラクター・ボードを非表示',self.toggle_tray_visibility);m.addSeparator()
         group=QActionGroup(m);group.setExclusive(True)
         for title,mode in [('音声連動モード','audio'),('リアルタイムチャットモード','chat'),('待機モード','idle')]:
             a=m.addAction(title);a.setCheckable(True);group.addAction(a);a.setChecked(self.mode==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_mode(v))
         m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.triggered.connect(self.toggle_autonomy)
         a=m.addAction('モーションを毎回生成する');a.setCheckable(True);a.setChecked(self.auto_cfg['autonomous']['generate_motion']);a.triggered.connect(self.toggle_generation)
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
+        a=m.addAction('下部に受信状況を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
+        m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self.active_realtime() and self.active_realtime().progress.phase in BUSY_PHASES))
         m.addSeparator();fr=m.addMenu('表示範囲');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
             a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
@@ -131,7 +137,7 @@ class Window(QWebEngineView):
         for profile in self.config['characters']:
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
-        m.addAction('ボードを非表示' if self.board and self.board.active else 'ボードを表示',self.toggle_board)
+        m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime)
         m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',lambda:QMessageBox.information(self,'FusionVRM','FusionVRM v'+(ROOT/'VERSION').read_text().strip()));m.addSeparator();m.addAction('終了',self.quit_app)
@@ -139,9 +145,10 @@ class Window(QWebEngineView):
         if self.board is None:
             print('Creating independent browser window',flush=True)
             self.board=BrowserProxy(self,glass=self.glass_browser)
+            self.board.set_suppressed(self._tray_hidden)
         return self.board
     def toggle_board(self):
-        if self.board and self.board.active:self.board.hide_board()
+        if self.board and self.board.desired_visible:self.board.hide_board()
         else:self.ensure_board().show_board()
     def open_board_test(self):
         self.ensure_board()
@@ -217,11 +224,58 @@ class Window(QWebEngineView):
             layout=QVBoxLayout(self.debug_dialog);layout.addWidget(QLabel('STT・LLM判定・モーション生成／再生のログ（直近100行）' if self.auto_cfg['debug']['enabled'] else 'ログ収集は無効です．config.toml の [debug] enabled を true にして再起動してください．'));self.debug_text=QPlainTextEdit();self.debug_text.setReadOnly(True);self.debug_text.setMaximumBlockCount(100);layout.addWidget(self.debug_text)
         self.debug_text.setPlainText('\n'.join(self.debug_lines));self.debug_dialog.show();self.debug_dialog.raise_();self.debug_dialog.activateWindow();self.debug_text.verticalScrollBar().setValue(self.debug_text.verticalScrollBar().maximum())
     def tray_activated(self, reason):
-        if reason==QSystemTrayIcon.ActivationReason.DoubleClick:
-            if self.isVisible():
-                if self.board:self.board.hide_board()
-                self.hide()
-            else: self.restore()
+        if reason==QSystemTrayIcon.ActivationReason.Trigger:self.toggle_tray_visibility()
+    def toggle_tray_visibility(self):
+        self._tray_hidden=not self._tray_hidden
+        if self.board:self.board.set_suppressed(self._tray_hidden)
+        if self._tray_hidden:self.hide()
+        else:self.restore()
+        self.refresh_feedback()
+    def active_realtime(self):
+        if self.realtime_dialog and self.realtime_dialog.transport:return self.realtime_dialog
+        if self.realtime_chat_test and self.realtime_chat_test.chat.transport:return self.realtime_chat_test.chat
+        return None
+    def cancel_realtime_response(self):
+        session=self.active_realtime()
+        if session and session.progress.phase in BUSY_PHASES:session.cancel_response()
+    def show_cancel_notice(self):
+        self.refresh_feedback()
+        if self.realtime_status_enabled:self.ctl.dispatch.emit(dict(op="show_message",text="中断しました",duration=2.0,style="normal"))
+    def toggle_receive_progress(self,checked):
+        self.receive_progress_enabled=bool(checked);self.config['receive_progress_enabled']=bool(checked)
+        self.refresh_feedback();self.save_view()
+    def send_receive_progress(self):
+        self.ctl.dispatch.emit(dict(op="receive_progress",text=self._receive_label or "",can_cancel=self._can_cancel))
+    def refresh_feedback(self):
+        session=self.active_realtime();phase=session.progress.phase if session else self.realtime_status_state[0]
+        if phase=='error' and time.monotonic()-self.realtime_status_stamp>4:phase=''
+        playing=bool(session and session.audio and session.audio.state()[0])
+        label=session.progress.receive_label() if session and self.receive_progress_enabled else ''
+        can_cancel=bool(session and phase in BUSY_PHASES)
+        if label!=self._receive_label or can_cancel!=self._can_cancel:
+            self._receive_label=label;self._can_cancel=can_cancel;self.send_receive_progress()
+        state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))
+        pulse=state=='busy' and int(time.monotonic()*2)%2==0
+        key=(state,self._tray_hidden,pulse)
+        if key!=self._tray_key:
+            self._tray_key=key
+            if key not in self._tray_icons:
+                from PySide6.QtGui import QPainter,QBrush,QPen
+                icon=QIcon(str(ROOT/'assets/fusionvrm.png'))
+                image=icon.pixmap(64,64).toImage().convertToFormat(QImage.Format.Format_ARGB32)
+                if self._tray_hidden:
+                    for y in range(image.height()):
+                        for x in range(image.width()):
+                            c=image.pixelColor(x,y);gray=round(.299*c.red()+.587*c.green()+.114*c.blue());image.setPixelColor(x,y,QColor(gray,gray,gray,c.alpha()))
+                color={'busy':'#ffe0a3' if pulse else '#887044','speaking':'#a4edc5','listening':'#b7eeff','error':'#ff9696','connected':'#77bfff'}.get(state)
+                if color:
+                    painter=QPainter(image);painter.setRenderHint(QPainter.RenderHint.Antialiasing);painter.setPen(QPen(QColor('#263849'),2));painter.setBrush(QBrush(QColor(color)));painter.drawEllipse(43,43,18,18);painter.end()
+                self._tray_icons[key]=QIcon(QPixmap.fromImage(image))
+            self.tray.setIcon(self._tray_icons[key])
+        tooltip='FusionVRM — '+{'busy':'処理中','speaking':'AI発話中','listening':'音声入力・認識中','error':'エラー','connected':'接続中','idle':'待機','hidden':'待機'}[state]
+        if self._tray_hidden:tooltip+='（非表示）'
+        if label:tooltip+='\n'+label
+        self.tray.setToolTip(tooltip)
     def quit_app(self):
         if self.quitting:return
         self.quitting=True

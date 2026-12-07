@@ -1,5 +1,6 @@
 """GUI-independent Realtime status state; never infer unreported progress."""
 import time
+from fusionvrm.realtime.receive_progress import ReceiveProgress
 
 
 def tool_phase(name):
@@ -21,6 +22,7 @@ class RealtimeStatus:
         self.response = None
         self.followup = False
         self.audio = True
+        self.received = ReceiveProgress(clock)
 
     def set(self, phase, *, new=False):
         if new or self.started is None:
@@ -35,6 +37,7 @@ class RealtimeStatus:
         self.started = None
         self.followup = False
         self.response = None
+        self.received.reset()
 
     def begin(self, audio=True):
         self.clear()
@@ -46,6 +49,7 @@ class RealtimeStatus:
         if kind == 'input_audio_buffer.speech_started':
             self.clear()
         elif kind == 'input_audio_buffer.speech_stopped':
+            self.received.reset()
             self.set('recognize', new=True)
         elif kind == 'conversation.item.input_audio_transcription.completed':
             if not self.response:
@@ -70,6 +74,7 @@ class RealtimeStatus:
             else:
                 self.clear()
         elif self.response and e.get('response_id') in (None, self.response):
+            self.received.event(e)
             if kind == 'response.output_item.added':
                 item = e.get('item') or {}
                 if item.get('type') == 'function_call':
@@ -81,6 +86,10 @@ class RealtimeStatus:
                     self.set('tool')
             elif kind == 'response.function_call_arguments.done':
                 self.set(tool_phase(e.get('name')))
+
+    def receive_label(self):
+        elapsed = 0 if self.started is None else self.clock()-self.started
+        return self.received.label(self.phase, elapsed, self.followup)
 
     def playing(self):
         # Playback can precede a function call or belong to a previous response.

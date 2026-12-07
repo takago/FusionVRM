@@ -13,12 +13,12 @@ def send(**data):
     print(json.dumps(data, ensure_ascii=True), flush=True)
 
 class Owner:
-    def __init__(self): self.geometry = [100,100,420,680]
+    def __init__(self): self.geometry = [100,100,420,680]; self.board=None
     def x(self): return self.geometry[0]
     def y(self): return self.geometry[1]
     def width(self): return self.geometry[2]
     def screen(self): return QApplication.screenAt(QPoint(self.x()+self.width()//2,self.y()+40)) or QApplication.primaryScreen()
-    def board_layout(self,visible): send(active=visible)
+    def board_layout(self,visible): send(active=visible,desired_visible=self.board.desired_visible if self.board else visible)
 
 class Commands(QObject):
     received = Signal(str)
@@ -39,6 +39,7 @@ class Commands(QObject):
                 from fusionvrm.board.board import MiniBrowser
                 print('browser: creating native surface',file=sys.stderr,flush=True)
                 self.board=MiniBrowser(self.owner,glass='--glass' in sys.argv)
+                self.owner.board=self.board
                 if self.relay:
                     def proxy_auth(url, auth, host):
                         if host in ('127.0.0.1', f'127.0.0.1:{self.relay.server_port}'):
@@ -47,6 +48,7 @@ class Commands(QObject):
                 print('browser: native surface created',file=sys.stderr,flush=True)
                 self.board.view.loadFinished.connect(self.loaded)
             b=self.board
+            b.set_suppressed(d.get('suppressed',False))
             if op in ('navigate','html'):
                 if b.status=='読込中':
                     if 'request' in d:send(request=d['request'],report={'ok':False,'accepted':False,'retryable':True,'error':'board loading; retry later','status':b.status})
@@ -61,6 +63,7 @@ class Commands(QObject):
                         if self.load_request==request:
                             self.load_request=None;send(request=request,report={'ok':False,'accepted':True,'error':'page load timeout','status':b.status});b.view.stop()
                     QTimer.singleShot(30000,expire)
+            elif op=='suppress':pass
             elif op=='show': b.show_board()
             elif op=='hide': b.hide_board()
             elif op=='appearance': b.appearance(d['opacity'],d['frame'])
@@ -69,7 +72,7 @@ class Commands(QObject):
             elif op=='diagnose': b.page().runJavaScript(d['script'],lambda result:send(report=result,request=d['request']))
             elif op=='logs': send(report='\n'.join(b.page().console_log),request=d['request'])
             else: raise ValueError('unknown browser command')
-            send(status=b.status,active=b.active)
+            send(status=b.status,active=b.active,desired_visible=b.desired_visible)
         except Exception as e:
             if 'request' in d:
                 if self.load_request==d['request']:self.load_request=None
@@ -94,12 +97,12 @@ class Commands(QObject):
                    url=url.toString()[:2048] if url.scheme() in ('http','https') else None,
                    title=b.page().title()[:512])
         if op=='board_get_state': reply(ok=True,**state); return
-        if not b.active or b.status!='読込完了':
+        if not (b.active or (b.suppressed and b.desired_visible)) or b.status!='読込完了':
             reply(ok=False,error='board hidden or page not ready',retryable=b.active and b.status=='読込中',**state); return
         script=read_script(op,d.get('offset',0),d.get('limit',4000))
         revision=b.revision
         def done(raw):
-            if not b.active or b.revision!=revision or b.status!='読込完了':
+            if not (b.active or (b.suppressed and b.desired_visible)) or b.revision!=revision or b.status!='読込完了':
                 reply(ok=False,error='board changed while reading'); return
             try: reply(ok=True,**state,**parse_read(raw,op))
             except Exception: reply(ok=False,error='DOM read failed')

@@ -1,20 +1,21 @@
 {
   "inputs": {
     "tools/renderer_manifest.py": "36b4bc0ab1f8cae1ef5ced014c78478549da743ead1143690d004fb846e77cb6",
-    "index.html": "4c57287b07b5f91366846721e028f50e91c3d607c33c9e2e19ecaafffd3e63e1",
-    "package.json": "10a4d636123420ce753309191d861ab46564e5ff2e3a82e8986fff5b23bedcb8",
-    "package-lock.json": "8bb1dace36a523e7ba7148db853eac6f2b373d35d1e1cc8f26f09923d764dd24",
-    "renderer/avatar.js": "9ab822c2447d1a700bb26fbb01521d20e004861c4ef198faea7d443a5a723be7",
+    "index.html": "8ebae088a8d411d8742e0e9571c10c532e0d250c9f3205a8d115bf91344d48ab",
+    "package.json": "a6cbcc3762e5ed2349d26b57309f6e648b04d084c21be65fbdcd4b0242372065",
+    "package-lock.json": "76b3edb28e75f63169399b6628c4e56ce6a2339703cd74bd67d79d3430713bb1",
+    "renderer/avatar.js": "6dd22365a264254dfaf480fb385594ea92e92b653a7e15995d2e6a28c2745e0f",
     "renderer/camera_sway.js": "19435472c653e09f2a0394c027a5f5b5637dccbd5765070458b87b4199b17a3d",
     "renderer/desktop_stage.js": "71a5b4087877ea352b800b02a4b7f79c673469992eb9cb5ac87817334f9bb63f",
     "renderer/framing.js": "1396646580a930a87430d4ed7e7e0e187a1e8bf6a1dcf166915f5dce892b51fb",
     "renderer/idle.js": "2f78d5d38154c5eb6d3b5d27b3239f6ac47471c42b49f2292c3af3c3bc23d305",
     "renderer/pose_transition.js": "5c83cd61c2c5f93deeb034bc01cf86e40c416558ca6a26751179074d9961d23f",
-    "renderer/realtime_status.js": "8b54516fe4d15c3060505370adad970c6a3f4317213549c1f755e03cbea7d7da"
+    "renderer/realtime_status.js": "70722ee19ab767145f91996aadcd44c67823d0d9dd873d8f1c220f051fb74245",
+    "renderer/receive_controls.js": "1c733032297080b7bff188aada288a268d426c3cf1b9b411171506a2591aa226"
   },
   "outputs": {
-    "assets/index-CPkW3vws.js": "6071c689485df04b56354d01a905af4430410997a6c3b4acfa41991679eb177d",
-    "index.html": "f905c62990c0b5b4edf42c708d6e4f83d1cdb113674a375462cb6de94f0ad78f",
+    "assets/index-BzQLO_j8.js": "622916ead4940147703b9fa7af9fcc25a16dcbc79fcf3f446ebfde6d23a794c3",
+    "index.html": "fa08b302484ec3f19aa6f77d4ab660dd4f79cf0a46c4aa9f1fc766ad9919ad71",
     "licenses/@pixiv__three-vrm-3.6.1/LICENSE": "279ec82987aec7e72ecb9850bb704a87e352d577bc7581454c30f3551a88ea92",
     "licenses/@pixiv__three-vrm-animation-3.6.1/LICENSE": "279ec82987aec7e72ecb9850bb704a87e352d577bc7581454c30f3551a88ea92",
     "licenses/@pixiv__three-vrm-core-3.6.1/LICENSE": "279ec82987aec7e72ecb9850bb704a87e352d577bc7581454c30f3551a88ea92",

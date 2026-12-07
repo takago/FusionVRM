@@ -3,6 +3,7 @@ import threading
 import queue
 import math
 import numpy as np
+from fusionvrm.audio.playback_ledger import PlaybackLedger
 
 RATE = 24000
 PLAYBACK_SECONDS = 600
@@ -54,7 +55,7 @@ class AudioIO:
     def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0):
         self.aec=None;self.duplex=None;self.aec_delay=aec_delay
         self.lock=threading.Lock();self.input=queue.Queue(128);self.notes=queue.Queue(64);self.pending=bytearray();self.level=0.;self.playing=False;self.source=None;self.sink=None
-        self.dropped_bytes=0; self.played_bytes=0; self.high_water=0; self.played_valid=True
+        self.ledger=PlaybackLedger();self.audio_key=None;self.dropped_bytes=0; self.played_bytes=0; self.high_water=0; self.played_valid=True
         self.in_fmt=choose_format(mic,True,mode) if capture else None
         self.out_fmt=choose_format(speaker,False,mode) if playback else None
         self.down=Resampler(self.in_fmt[0],RATE) if capture else None
@@ -109,6 +110,7 @@ class AudioIO:
         with self.lock:
             n=min(len(data),len(self.pending));raw=bytes(self.pending[:n]);del self.pending[:n];data[:]=raw+bytes(len(data)-n)
             self.played_bytes+=n
+            self.ledger.consume(n//(2*self.out_fmt[1]),True)
             self.playing=bool(n);self.level=float(np.sqrt(np.mean(np.frombuffer(raw,dtype='<i2').astype(np.float32)**2)))/32768 if n else 0.
     def duplex_callback(self,indata,outdata,frames,t,status):
         # Use the actual output buffer, including silence, rather than queued TTS.
@@ -139,13 +141,19 @@ class AudioIO:
             return pcm(self.down.process(np.concatenate(clean)))
         x=np.frombuffer(b''.join(chunks),dtype='<i2').reshape(-1,self.in_fmt[1]).astype(np.float32).mean(axis=1)
         return pcm(self.down.process(x))
-    def write(self,raw):
+    def write(self,raw,*,response_id=None,item_id=None,content_index=0):
+        key=(response_id,item_id,content_index) if response_id and item_id else None
         with self.lock:
+            if key!=self.audio_key:
+                self.up.reset();self.audio_key=key
             x=self.up.process(np.frombuffer(raw,dtype='<i2'));data=pcm(np.repeat(x,self.out_fmt[1]))
-            capacity=int(self.out_fmt[0]*PLAYBACK_SECONDS)*self.out_fmt[1]*2
+            frame_bytes=self.out_fmt[1]*2
+            self.ledger.append(key,len(data)//frame_bytes)
+            capacity=int(self.out_fmt[0]*PLAYBACK_SECONDS)*frame_bytes
             excess=max(0,len(self.pending)+len(data)-capacity)
             if excess:
                 old=min(excess,len(self.pending));del self.pending[:old];data=data[excess-old:]
+                self.ledger.consume(excess//frame_bytes,False)
                 self.dropped_bytes+=excess; self.played_valid=False
                 self.note(f'音声再生キュー満杯: 古い音声 {excess/(self.out_fmt[0]*self.out_fmt[1]*2):.2f}秒を破棄')
             self.pending.extend(data);self.high_water=max(self.high_water,len(self.pending))
@@ -153,13 +161,26 @@ class AudioIO:
         with self.lock:
             scale=self.out_fmt[0]*self.out_fmt[1]*2 if self.out_fmt else 1
             return dict(queued_seconds=len(self.pending)/scale, dropped_seconds=self.dropped_bytes/scale, played_ms=self.played_bytes*1000//scale if self.played_valid else None, peak_seconds=self.high_water/scale)
+    def item_diagnostics(self):
+        with self.lock:return self.ledger.snapshot(self.out_fmt[0])
+    def interrupt(self, active_response=None):
+        """Atomically snapshot unplayed items and discard the pending PCM."""
+        with self.lock:
+            active_key=self.audio_key if self.audio_key and self.audio_key[0]==active_response else None
+            events=self.ledger.truncations(self.out_fmt[0],active_key)
+            self._clear_locked()
+            self.ledger=PlaybackLedger()
+            return events
     def reset_played(self):
         with self.lock:
             self.played_valid=not bool(self.pending);self.played_bytes=0
     def state(self):
         with self.lock:return bool(self.pending or self.playing),self.level
     def clear(self):
-        with self.lock:self.pending.clear();self.playing=False;self.level=0.;self.up.reset()
+        with self.lock:self._clear_locked();self.ledger=PlaybackLedger()
+    def _clear_locked(self):
+        self.ledger.consume(len(self.pending)//(2*self.out_fmt[1]),False)
+        self.pending.clear();self.playing=False;self.level=0.;self.up.reset();self.audio_key=None
     def check(self):
         for name,s in [('マイク',self.source),('スピーカー',self.sink),('AEC3 duplex',self.duplex)]:
             if s is not None and not s.active:raise RuntimeError(name+'のストリームが停止しました')

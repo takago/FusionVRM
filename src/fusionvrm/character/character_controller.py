@@ -14,6 +14,9 @@ class Bridge(QObject):
     command = Signal(str)
     received = Signal(str)
     initialized = Signal()
+    cancel_requested = Signal()
+    @Slot()
+    def cancelResponse(self): self.cancel_requested.emit()
     mask_received = Signal(str)
     orbit_received = Signal(float,float)
     @Slot(float,float)
@@ -67,7 +70,7 @@ class Controller(QObject):
         with self.lock: return dict(self.state)
     def ready(self):
         with self.lock: self.state['ready']=True
-        if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status()
+        if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
         if op in ('load','motion','stop','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs:

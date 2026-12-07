@@ -40,3 +40,17 @@ test('status font scales gently and remains readable',async()=>{
   assert.ok(statusFontSize(30)<statusFontSize(60));
   assert.ok(statusFontSize(120)>statusFontSize(60));
 });
+
+test('comic message is plain text, survives status clear, expires, and recognition stays invisible',()=>{
+  let now=1000;
+  const view=createRealtimeStatus(()=>0,()=>now),hud=document.body.children.at(-1),label=hud.children[0].children[0];
+  const anchor={x:400,y:200,headPixels:60};
+  view.set('recognize',2);view.update(anchor,.016);assert.ok(!hud.classList.contains('visible'));
+  view.set('think',2);view.message('ガーン！',5,'comic');view.update(anchor,.016);
+  assert.equal(label.textContent,'ガーン！');assert.equal(hud.dataset.phase,'comic');assert.ok(hud.classList.contains('visible'));
+  view.set('');view.update(anchor,.016);assert.ok(hud.classList.contains('visible'));
+  now+=5000;view.update(anchor,.016);assert.ok(!hud.classList.contains('visible'));
+  view.message('<b>文字</b>',2,'summary');view.update(anchor,.016);assert.equal(label.textContent,'<b>文字</b>');
+  view.set('error');view.update(anchor,.016);assert.equal(hud.dataset.phase,'error');
+  assert.throws(()=>view.message('x'.repeat(41),5,'normal'));
+});

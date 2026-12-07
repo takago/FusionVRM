@@ -1,3 +1,4 @@
+import {buttonMaskRect} from './receive_controls.js';
 import {createRealtimeStatus} from './realtime_status.js';
 import {frameFor,frameAspect,interpolateFrame} from './framing.js';
 import {stageProjection} from './desktop_stage.js';
@@ -26,7 +27,10 @@ function resetBodyPose(){vrm.humanoid.resetNormalizedPose();bone('leftUpperArm',
 function animatedExpression(n){return Boolean(action?.isRunning()&&motionExpressions.has(n));}
 let framing="full", cameraZoom=1, cameraYaw=0, cameraPitch=0, maskEnabled=true, idleMode="natural", idleStrength=1, idleBlend=0, idlePhase=Math.random()*6.28, idleURL=null, idleAction=null, idleGeneration=0, bounds=null, framingBottom={}, lastMask=0;
 let cameraSway=0, desktopStage=false, anchorX=0, anchorY=0, avatarHeight=680;
-const statusHUD=createRealtimeStatus();let headTopOffset=.15;const headPoint=new THREE.Vector3(), headBase=new THREE.Vector3();
+const statusHUD=createRealtimeStatus();const receiveHUD=document.createElement("div");receiveHUD.id="receive-progress";const receiveText=document.createElement('span');receiveText.id='receive-text';
+const cancelButton=document.createElement('button');cancelButton.id='cancel-response';cancelButton.type='button';cancelButton.title='応答生成を中断';cancelButton.setAttribute('aria-label','応答生成を中断');cancelButton.hidden=true;
+cancelButton.addEventListener('click',e=>{e.stopPropagation();if(!cancelButton.hidden)bridge?.cancelResponse();});
+receiveHUD.append(receiveText,cancelButton);document.body.append(receiveHUD);let headTopOffset=.15;const headPoint=new THREE.Vector3(), headBase=new THREE.Vector3();
 const msg=document.getElementById('msg');const clock=new THREE.Clock();let time=0;
 function resize(){const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();fit();}
 let frameTransition=null, currentFrame=null;
@@ -90,7 +94,7 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;if(vrm&&(action||poseTransition)){const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();restorePose(from);beginPoseTransition(from,c.fade??RETURN_SECONDS);}break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;desktopStage=!!c.stage;anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
+async function command(c){switch(c.op){case 'receive_progress':receiveText.textContent=c.text||'';receiveText.hidden=!c.text;cancelButton.hidden=!c.can_cancel;break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;if(vrm&&(action||poseTransition)){const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();restorePose(from);beginPoseTransition(from,c.fade??RETURN_SECONDS);}break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;desktopStage=!!c.stage;anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);time+=dt;if(vrm){const playing=action?.isRunning();if(idleAction){if(!playing&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!playing&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'?1:0;
 idleBlend+=(idleTarget-idleBlend)*Math.min(1,dt*3);
 const p=idlePose(time,idleStrength*idleBlend,idlePhase);
@@ -117,7 +121,7 @@ if(desktopStage&&framing!=="full"){
     const bottom=Math.max(0,Math.min(innerHeight,Math.round(innerHeight-anchorY-avatarHeight/2)));
     renderer.setScissor(0,bottom,innerWidth,innerHeight-bottom);renderer.setScissorTest(true);
     renderer.render(scene,camera);renderer.setScissorTest(false);
-}else renderer.render(scene,camera);updateMask();
+}else renderer.render(scene,camera);
 let statusAnchor=null;
 const head=vrm?.humanoid.getRawBoneNode('head');
 if(head&&!msg.textContent){
@@ -126,6 +130,11 @@ if(head&&!msg.textContent){
     if(headPoint.z>=-1&&headPoint.z<=1)statusAnchor={x:(headPoint.x+1)*innerWidth/2,y:(1-headPoint.y)*innerHeight/2,headPixels:Math.abs(headBase.y-headPoint.y)*innerHeight/2};
 }
 statusHUD.update(statusAnchor,dt);
+const receiveHalf=Math.min(innerWidth/2,receiveHUD.offsetWidth/2+4);
+receiveHUD.style.left=`${Math.max(receiveHalf,Math.min(innerWidth-receiveHalf,desktopStage?anchorX:innerWidth/2))}px`;
+receiveHUD.style.top=`${Math.max(20,Math.min(innerHeight-6,desktopStage?anchorY+avatarHeight/2-8:innerHeight-8))}px`;
+receiveHUD.classList.toggle('visible',!!(statusAnchor&&(receiveText.textContent||!cancelButton.hidden)));
+updateMask();
 }
 const maskCanvas=document.createElement('canvas');
 const maskContext=maskCanvas.getContext('2d',{willReadFrequently:true});
@@ -144,6 +153,10 @@ function stageMaskPixels(w,h){
         renderer.readRenderTargetPixels(target,0,0,w,h,pixels);
     }finally{renderer.setRenderTarget(null);renderer.setScissorTest(false);}
     return pixels;
+}
+function cancelMask(w,h){
+    if(cancelButton.hidden||!receiveHUD.classList.contains('visible'))return null;
+    return buttonMaskRect(cancelButton.getBoundingClientRect(),innerWidth,innerHeight,w,h);
 }
 function updateMask(){
     if(!bridge||!maskEnabled||time-lastMask<.12||dragPointer!==null)return;
@@ -164,8 +177,9 @@ function updateMask(){
                 if(!opaque&&start>=0){const a=Math.max(0,start-1),b=Math.min(w,x+1);rects.push([a,y,b-a,1]);start=-1;}
             }
         }
+        const stopRect=cancelMask(w,h);if(stopRect)rects.push(stopRect);
         bridge.mask(JSON.stringify((rects.length||desktopStage)?{width:w,height:h,rects}:{full:true}));
-    }catch(e){bridge.mask(JSON.stringify(desktopStage?{width:1,height:1,rects:[]}:{full:true}));}
+    }catch(e){const stopRect=cancelMask(w,h);bridge.mask(JSON.stringify(desktopStage?{width:w,height:h,rects:stopRect?[stopRect]:[]}:{full:true}));}
 }
 async function prepareIdle(){
     const gen=++idleGeneration,model=vrm;idleAction?.stop();idleAction=null;

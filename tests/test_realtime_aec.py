@@ -9,6 +9,8 @@ class AECTests(unittest.TestCase):
         import queue, threading
         a=AudioIO.__new__(AudioIO)
         a.lock=threading.Lock();a.input=queue.Queue();a.notes=queue.Queue();a.pending=bytearray(np.full(240,123,dtype='<i2').tobytes());a.level=0.;a.playing=False;a.played_bytes=0
+        from fusionvrm.audio.playback_ledger import PlaybackLedger
+        a.ledger=PlaybackLedger();a.ledger.append(None,240)
         a.in_fmt=(48000,1);a.out_fmt=(48000,1);a.aec_delay=5;a.down=Resampler(48000,24000)
         class Fake:
             def process(self,n,f):

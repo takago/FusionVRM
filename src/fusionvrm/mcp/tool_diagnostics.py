@@ -6,6 +6,7 @@ from collections import deque
 from jsonschema import Draft202012Validator
 
 EXAMPLES = {
+    'show_message': {'text':'ガーン！','duration':5.0,'style':'comic'},
     'board_show_html': {'html':'<body style="background:transparent;color:white"><h1>FusionVRM</h1><p>Tool test</p></body>'},
     'board_show_url': {'url':'https://example.org'},
     'generate_motion': {'prompt':'右手を振る', 'duration':3.0},

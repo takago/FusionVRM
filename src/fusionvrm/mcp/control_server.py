@@ -2,6 +2,8 @@
 from fusionvrm.core.paths import temporary_motion_dir
 import asyncio
 import math
+from typing import Literal
+from fusionvrm.core.head_message import validate_message
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -21,6 +23,10 @@ def create_mcp(c, *, realtime=False):
     m=FastMCP('FusionVRM',stateless_http=True,json_response=True)
     @m.tool()
     def get_state()->dict: return {**c.snapshot(), "audio_mode":c.audio_mode}
+    @m.tool()
+    async def show_message(text:str, duration:float=5.0, style:Literal['normal','summary','comic']='normal')->dict:
+        """Show a short overhead message (1–40 characters, 1–15 seconds). normal: reaction or notification; summary: key point; comic: playful sound effect such as ガーン！. Optional visual expression, not speech. Replaces previous message."""
+        return await c.call('show_message',**validate_message(text,duration,style))
     @m.tool()
     async def board_show_url(url:str)->dict:
         """Open an HTTP(S) page on the local desktop avatar's browser board. Returns the main page load result; individual resources are not verified."""
