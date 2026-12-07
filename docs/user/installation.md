@@ -27,16 +27,34 @@ fusionvrm --paths
 
 `config.json`，`config.toml`，`characters/`，`motions/` をコピーします．キャラクターの相対参照を修正し，移行したモデルへの参照を更新します．外部モデルの絶対パスはそのままです．元のファイルは残ります．移行先と衝突した場合は上書きせず，CONFLICTを表示して終了コード1を返します．同名の異なるモデルには参照を切り替えません．部分的にコピー済みのファイルが残ることがあります．衝突時は手動で内容を確認してください．既存のQtボード設定は初回アクセス時に新しい `board.ini` へ引き継ぎます．VADモデルは再取得可能です．
 
-## 起動・更新
+## アプリケーションメニューへの登録・起動
+
+pipxでインストールした後，次を一度実行すると，LinuxのアプリケーションメニューにFusionVRMのアイコンが登録されます．管理者権限は不要です．
 
 ```bash
-fusionvrm
-pipx upgrade fusionvrm
+fusionvrm --install-desktop
 ```
+
+メニューでFusionVRMを検索して起動するか，端末で `fusionvrm` を実行します．メニューにすぐ反映されない場合は少し待つか，ログインし直してください．登録を繰り返しても重複しません．起動先にはpipxの公開コマンドの絶対パスを使用します．
+
+既定の登録先は `~/.local/share/applications/fusionvrm.desktop` と `~/.local/share/icons/hicolor/256x256/apps/fusionvrm.png` です．絶対パスの `XDG_DATA_HOME` が指定されている場合はそちらを優先します．
 
 最初に手持ちのVRMを選択します．選択したファイルは元の場所を参照し，自動コピーはしません．素材を一元管理したい場合は `~/.local/share/fusionvrm/characters/` に置いてから選択してください．音声連動でVADが必要な場合はGUIの取得ボタンまたは `fusionvrm --download-vad` を使用します．VRM・VRMAは自動取得しません．
 
-`pipx uninstall fusionvrm` でプログラムのみ削除できます．設定と素材は維持されます．
+## 更新・アンインストール
+
+```bash
+pipx upgrade fusionvrm
+```
+
+メニュー登録は通常そのまま利用できます．インストール場所を変えた場合は `fusionvrm --install-desktop` を再実行してください．削除時は次の順番で実行します．
+
+```bash
+fusionvrm --uninstall-desktop
+pipx uninstall fusionvrm
+```
+
+設定と素材は維持されます．
 
 ## 保存先
 

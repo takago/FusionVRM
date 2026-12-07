@@ -20,7 +20,7 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 - **AIモーション**：Text-to-VRMAによる自然言語からの身体動作生成と，登録済みVRMAの選択・再生．
 - **デスクトップ描画**：X11環境で透明な描画空間を利用し，ウィンドウの狭い境界に制約されないキャラクター表示．
 - **自然な頭上ステータス**：思考中は「うーん」「えーと」などをランダムに表示し，通常の待機動作を維持．
-- **処理状況表示**：Realtime Chatの応答待ちやツール処理中に頭上の状態，下部の受信文字数，トレイの点滅で処理状況を表示．応答生成をメニューから中断可能．
+- **処理状況表示**：Realtime Chatの応答待ちやツール処理中に頭上の状態，下部の受信文字数，トレイの点滅で処理状況を表示．応答生成をキャラクター下部の停止ボタンやメニューから中断可能．
 - **ボード表示**：半透明・フレーム切り替え可能なボード上にWebページ，HTML，画像，動画，JavaScriptコンテンツを表示．ローカルのKiwixなどへのアクセス時もOSのプロキシ除外設定を参照．
 - **Realtime Function Calling**：会話用LLMからローカルのボード・身体動作・表情を操作（対応サーバが必要，既定OFF）．
 - **MCPによる外部制御**：外部アプリケーションやLLMから表情，身体動作，ボードなどを操作．
@@ -46,24 +46,57 @@ Linux Mint（X11推奨），Python 3.12推奨（3.11以上）を想定してい�
 
 Realtime API側には音声認識（STT），LLM，音声合成（TTS）を含む対話環境が必要です．ボードで外部Webサイトを表示する場合はネットワーク接続が必要です．
 
-## インストール（リリース準備完了後）
+## インストール（Linux Mint / Ubuntu）
+
+一般利用者はNode.js・npmやPython仮想環境の手動作成は不要です．ビルド済みレンダラーが登録されたGitHubリポジトリから導入します．
+
+### 1．初回のみ：OSの依存ライブラリ
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y pipx git python3-venv pulseaudio-utils libportaudio2 libxcb-cursor0 libxcb-shape0 libxcb-xinerama0 libxcb-xinput0 libxkbcommon-x11-0 libegl1 libgl1 libopengl0
+sudo apt-get install -y pipx git python3-venv pulseaudio-utils \
+    libportaudio2 libxcb-cursor0 libxcb-shape0 libxcb-xinerama0 \
+    libxcb-xinput0 libxkbcommon-x11-0 libegl1 libgl1 libopengl0
 pipx ensurepath
 ```
 
-必要に応じて端末を開き直します．リポジトリにビルド済みレンダラーが登録された後は，次のコマンドでインストールできます．利用者側のNode.js・npmは不要です．
+端末を開き直してください．
+
+### 2．FusionVRMの導入
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
+fusionvrm --install-desktop
+```
+
+### 3．起動
+
+Linuxのアプリケーションメニューで **FusionVRM** を検索し，アイコンをクリックしてください．端末からも起動できます．
+
+```bash
 fusionvrm
 ```
 
-**v0.13.4のソース配布について**：`src/fusionvrm/resources/dist/` がない場合，まだリリース用ビルドが完了していません．開発者が `./build.sh` を実行して生成物をGitに登録してください．不完全なインストールを防ぐため，レンダラーがない場合や古い場合はパッケージのビルドを停止します．
+最初に手持ちのVRMモデルを選択します．音声対話を使う場合は設定画面でRealtime APIの接続先を設定してください．詳しくは [利用者向けガイド](docs/user/README.md) を参照してください．
 
-旧版の設定・素材を引き継ぐ場合は，初回起動前に `fusionvrm --migrate /path/to/old/FusionVRM` を実行してください．元ファイルや移行先の既存ファイルを上書きしません．詳細は [利用者向けインストールガイド](docs/user/installation.md) を参照してください．
+v0.12系から設定を引き継ぐ場合は，初回起動前に `fusionvrm --migrate /path/to/old/FusionVRM` を実行してください（旧ディレクトリの実際のパスに読み替えます）．既存のファイルは上書きしません．
+
+### 更新・アンインストール
+
+```bash
+# 更新
+pipx upgrade fusionvrm
+
+# アンインストールする場合（メニュー登録を先に解除）
+fusionvrm --uninstall-desktop
+pipx uninstall fusionvrm
+```
+
+設定やVRM・VRMAは削除されません．メニュー登録は任意で，管理者権限は不要です．
+
+### 開発者向け
+
+ソースZIPから開発する場合は [開発環境の構築](docs/development/setup.md) を参照してください．リリース前には `./build.sh` を実行し，`package-lock.json` と `src/fusionvrm/resources/dist/` をGitに登録します．ビルド済みレンダラーがない，または古いソースからのpipxインストールは安全のため停止します．
 
 ## ドキュメント
 

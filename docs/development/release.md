@@ -14,8 +14,8 @@ git add package-lock.json src/fusionvrm/resources/dist/
 # 他の変更とともにコミット・pushする
 ```
 
-配布前にはクリーンな環境で `pipx install git+https://github.com/takago/FusionVRM.git` を試し，Node.jsなしで起動できることを確認してください．VRM描画，四隅のリサイズ，Realtime音声・テキスト，ツール呼び出し，Kiwixの画像表示と学内プロキシ，旧データ移行を実機で確認してください．
+配布前にはクリーンな環境で `pipx install git+https://github.com/takago/FusionVRM.git` を試し，Node.jsなしで起動できることを確認してください．`fusionvrm --install-desktop` で登録し，実際にメニューから起動できること，`fusionvrm --uninstall-desktop` で解除できることも確認してください．VRM描画，四隅のリサイズ，Realtime音声・テキスト，ツール呼び出し，Kiwixの画像表示と学内プロキシ，旧データ移行を実機で確認してください．
 
-このソースアーカイブ作成時の環境ではnpmレジストリへの接続が失敗したため，レンダラー生成とwheel作成・pipx実機インストールは未完了です．`./build.sh` が成功してからリリースしてください．
+ソースアーカイブにはビルド済みレンダラーを含めていません．`./build.sh` が成功してからリリースしてください．
 
 [開発者向け目次](README.md)
