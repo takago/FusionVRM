@@ -1,0 +1,57 @@
+"""GUI-thread proxy for the isolated browser process."""
+import json
+import os
+import sys
+from pathlib import Path
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment
+from mini_browser import validate_url, MAX_HTML
+
+class BrowserProxy(QObject):
+    def __init__(self,owner,glass=False):
+        super().__init__(owner); self.owner=owner; self.glass=glass; self.active=False; self.status='未表示'; self.buffer=b''; self.callbacks={}; self.counter=0
+        self.process=QProcess(self); self.process.readyReadStandardOutput.connect(self.read); self.process.readyReadStandardError.connect(self.stderr); self.process.finished.connect(self.finished); self.process.errorOccurred.connect(self.error)
+    def geometry(self): return [self.owner.x(),self.owner.y(),self.owner.width(),self.owner.height()]
+    def send(self,op,**kw):
+        if self.process.state()==QProcess.ProcessState.NotRunning:
+            if op in ('hide','follow','quit'): return
+            self.buffer=b''
+            env=QProcessEnvironment.systemEnvironment()
+            if os.environ.get('FUSIONVRM_BROWSER_SOFTWARE')=='1':
+                env.insert('QTWEBENGINE_CHROMIUM_FLAGS',(env.value('QTWEBENGINE_CHROMIUM_FLAGS')+' --disable-gpu').strip())
+                env.insert('QT_OPENGL','software')
+            self.process.setProcessEnvironment(env)
+            self.process.start(sys.executable,['-u',str(Path(__file__).with_name('browser_process.py'))]+(['--glass'] if self.glass else []))
+        self.process.write((json.dumps(dict(op=op,geometry=self.geometry(),**kw),ensure_ascii=True)+'\n').encode())
+    def read(self):
+        self.buffer+=bytes(self.process.readAllStandardOutput())
+        while b'\n' in self.buffer:
+            line,self.buffer=self.buffer.split(b'\n',1)
+            try: d=json.loads(line)
+            except ValueError: continue
+            if 'status' in d:self.status=d['status']
+            if 'active' in d:self.active=bool(d['active']); self.owner.board_layout(self.active)
+            if 'request' in d:
+                cb=self.callbacks.pop(d['request'],None)
+                if cb:cb(d.get('report'))
+    def stderr(self):
+        print(bytes(self.process.readAllStandardError()).decode(errors='replace'),end='',file=sys.stderr,flush=True)
+    def finished(self,code,status):
+        self.active=False; self.owner.board_layout(False); self.callbacks.clear(); self.status=f'ブラウザ終了 (exit={code})'; print(self.status,flush=True)
+    def error(self,error):
+        self.status='ブラウザプロセス: '+self.process.errorString(); print(self.status,flush=True)
+    def navigate(self,url):validate_url(url); self.status='読込要求'; self.send('navigate',url=url)
+    def html(self,source):
+        if len(source.encode())>MAX_HTML:raise ValueError('HTML exceeds 512 KiB')
+        self.status='読込要求'; self.send('html',html=source)
+    def show_board(self):self.send('show')
+    def hide_board(self):self.send('hide')
+    def reset_position(self):self.send('reset')
+    def follow(self,delta):self.send('follow',delta=[delta.x(),delta.y()])
+    def report(self,op,callback,**kw):
+        self.counter+=1; self.callbacks[self.counter]=callback; self.send(op,request=self.counter,**kw)
+    def shutdown(self):
+        if self.process.state()!=QProcess.ProcessState.NotRunning:
+            self.send('quit'); self.process.waitForBytesWritten(300)
+            if not self.process.waitForFinished(1200):
+                self.process.terminate()
+                if not self.process.waitForFinished(500):self.process.kill(); self.process.waitForFinished(500)

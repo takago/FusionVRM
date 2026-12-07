@@ -1,0 +1,274 @@
+"""Isolated browser surface. All Qt operations run on the GUI thread."""
+import re
+from collections import deque
+from PySide6.QtCore import Qt, QUrl, QTimer, QPoint, QEvent
+from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence
+from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QHBoxLayout, QLabel, QWidget, QSizeGrip, QFrame
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
+from PySide6.QtWebEngineWidgets import QWebEngineView
+
+MAX_HTML = 512 * 1024
+
+
+def validate_url(url):
+    u = QUrl(url)
+    if not u.isValid() or u.scheme() not in ('http', 'https') or not u.host() or u.userInfo():
+        raise ValueError('HTTP/HTTPS URL only (no embedded credentials)')
+    return u
+
+
+class RestrictedRequests(QWebEngineUrlRequestInterceptor):
+    def interceptRequest(self, info):
+        if info.requestUrl().scheme() not in ('http', 'https', 'data', 'blob', 'about'):
+            info.block(True)
+
+
+class BoardPage(QWebEnginePage):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.console_log = deque(maxlen=100)
+
+    def javaScriptConsoleMessage(self, level, message, line, source):
+        # Keep diagnostics local and bounded; do not include source URLs.
+        self.console_log.append(f'{level.name}: {message[:1000]} (line {line})')
+
+    def acceptNavigationRequest(self, url, kind, main):
+        return url.scheme() in ('http', 'https', 'data', 'blob', 'about')
+
+    def createWindow(self, kind):
+        return None
+
+
+class MiniBrowser(QWidget):
+    """Native floating browser. No screen capture or synthetic browser input."""
+    def __init__(self, owner, glass=False):
+        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        self.owner = owner
+        self.active = False
+        self._positioned = False
+        self._drag_offset = None
+        self._page_fullscreen = False
+        self.setWindowTitle('FusionVRM Browser')
+        if glass:self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setMinimumSize(320, 210)
+        self.resize(800, 480)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        panel = QFrame(self)
+        panel.setObjectName('glassPanel')
+        panel.setStyleSheet('QFrame#glassPanel { background: rgba(24, 43, 58, 185); border: 1px solid rgba(140, 215, 245, 190); border-radius: 9px; } QLabel { color: #e5f4ff; } QPushButton { color: #e5f4ff; background: transparent; border: 0; padding: 3px 9px; } QPushButton:hover { background: rgba(140, 215, 245, 55); border-radius: 4px; }')
+        layout.addWidget(panel)
+        content = QVBoxLayout(panel)
+        content.setContentsMargins(8, 5, 8, 3)
+        content.setSpacing(3)
+        header = QHBoxLayout()
+        self.handle = QLabel('FusionVRM  ·  Browser', panel)
+        self.handle.setCursor(Qt.CursorShape.SizeAllCursor)
+        header.addWidget(self.handle, 1)
+        close = QPushButton('×', panel)
+        close.setToolTip('ボードを非表示')
+        close.clicked.connect(self.hide_board)
+        header.addWidget(close)
+        content.addLayout(header)
+        self.view = QWebEngineView(panel)
+        if glass:self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        content.addWidget(self.view, 1)
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.grip = QSizeGrip(panel)
+        footer.addWidget(self.grip)
+        self.close_button = close
+        self.content_layout = content
+        content.addLayout(footer)
+        self.profile = QWebEngineProfile(self)
+        # Preserve the actual Chromium version; remove only the Qt marker.
+        self.original_user_agent = self.profile.httpUserAgent()
+        self.profile.setHttpUserAgent(re.sub(r'\s+QtWebEngine/[^\s]+', '', self.original_user_agent))
+        self.interceptor = RestrictedRequests(self.profile)
+        self.profile.setUrlRequestInterceptor(self.interceptor)
+        self.profile.downloadRequested.connect(lambda d: d.cancel())
+        self.view.setPage(BoardPage(self.profile, self.view))
+        self.page().setBackgroundColor(QColor(0, 0, 0, 0) if glass else QColor(24,43,58))
+        s = self.view.settings()
+        for name in ('LocalContentCanAccessFileUrls', 'LocalContentCanAccessRemoteUrls', 'JavascriptCanOpenWindows', 'AllowRunningInsecureContent', 'ScreenCaptureEnabled', 'PluginsEnabled'):
+            attr = getattr(QWebEngineSettings.WebAttribute, name, None)
+            if attr is not None: s.setAttribute(attr, False)
+        s.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+        self.page().fullScreenRequested.connect(self.on_fullscreen_request)
+        self.fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
+        self.fullscreen_shortcut.activated.connect(self.toggle_fullscreen)
+        self.escape_shortcut = QShortcut(QKeySequence("Esc"), self)
+        self.escape_shortcut.setEnabled(False)
+        self.escape_shortcut.activated.connect(self.exit_fullscreen)
+        self.page().featurePermissionRequested.connect(lambda origin, feature: self.page().setFeaturePermission(origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser))
+        self.view.loadFinished.connect(self.on_loaded)
+        from PySide6.QtWebEngineCore import QWebEngineScript
+        script = QWebEngineScript()
+        script.setName('fusionvrm-media-diagnostics')
+        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        script.setWorldId(QWebEngineScript.ScriptWorldId.ApplicationWorld)
+        script.setRunsOnSubFrames(True)
+        script.setSourceCode("""document.addEventListener('error', e => {
+          const m = e.target;
+          if (m instanceof HTMLMediaElement) console.warn('[FusionVRM media] ' + JSON.stringify({code:m.error?.code, message:m.error?.message, networkState:m.networkState, readyState:m.readyState}));
+        }, true);""")
+        self.page().scripts().insert(script)
+        self.status = '未表示'
+        self.handle.installEventFilter(self)
+
+    def on_fullscreen_request(self, request):
+        # Chromium expands the requested element to the WebEngine viewport.
+        # The containing floating window must remain unchanged.
+        if request.toggleOn() and not self.active:
+            request.reject()
+            return
+        request.accept()
+        self._page_fullscreen = request.toggleOn()
+        self.escape_shortcut.setEnabled(self._page_fullscreen)
+
+    def exit_fullscreen(self):
+        if self._page_fullscreen:
+            self.page().triggerAction(QWebEnginePage.WebAction.ExitFullScreen)
+
+    def toggle_fullscreen(self):
+        if self._page_fullscreen:
+            self.exit_fullscreen()
+        elif self.active:
+            self.page().runJavaScript("""(() => {
+                const video = document.querySelector('video');
+                const target = video || document.documentElement;
+                if (target.requestFullscreen) target.requestFullscreen().catch(e => console.warn(String(e)));
+            })()""")
+
+    def on_loaded(self, ok):
+        self.status = '読込完了' if ok else '読込失敗（URL・埋め込み制限等を確認）'
+
+    def page(self):
+        return self.view.page()
+
+    def reset_position(self):
+        self.exit_fullscreen()
+        area = self.owner.screen().availableGeometry()
+        self.resize(min(800, area.width()), min(480, area.height()))
+        x = self.owner.x() + self.owner.width() + 12
+        if x + self.width() > area.right() + 1:
+            x = self.owner.x() - self.width() - 12
+        x = max(area.left(), min(x, area.right() - self.width() + 1))
+        y = max(area.top(), min(self.owner.y(), area.bottom() - self.height() + 1))
+        self.move(x, y)
+        self._positioned = True
+
+    def follow(self, delta):
+        if self._positioned:
+            self.move(self.pos() + delta)
+
+    def show_board(self):
+        if not self._positioned:
+            self.reset_position()
+        self.active = True
+        self.show()
+        self.page().setVisible(True)
+        self.page().setAudioMuted(False)
+        self.raise_()
+        self.owner.board_layout(True)
+
+    def hide_board(self):
+        self._drag_offset = None
+        self.active = False
+        self.exit_fullscreen()
+        self.page().setAudioMuted(True)
+        self.hide()
+        self.owner.board_layout(False)
+
+    def navigate(self, url):
+        u = validate_url(url)
+        self.exit_fullscreen()
+        self.status = '読込中'
+        self.page().console_log.clear()
+        self.view.setUrl(u)
+        self.show_board()
+
+    def html(self, source):
+        if len(source.encode('utf-8')) > MAX_HTML: raise ValueError('HTML exceeds 512 KiB')
+        self.exit_fullscreen()
+        self.status = '読込中'
+        self.page().console_log.clear()
+        self.view.setHtml(source)
+        self.show_board()
+
+    def eventFilter(self, obj, event):
+        # Intercept only the browser's own widgets, never avatar or other apps.
+        kind = event.type()
+        if kind not in (QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease):
+            return False
+        if not isinstance(obj, QWidget) or not (obj is self or self.isAncestorOf(obj)):
+            return False
+        if kind == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton and (obj is self.handle or event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            self._drag_offset = None
+            self.reset_position()
+            return True
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton and (obj is self.handle or event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            handle = self.windowHandle()
+            if handle is not None and handle.startSystemMove():
+                return True
+            self._drag_offset = event.globalPosition().toPoint() - self.pos()
+            return True
+        if kind == QEvent.Type.MouseMove and self._drag_offset is not None:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                self.move(event.globalPosition().toPoint() - self._drag_offset)
+                return True
+            self._drag_offset = None
+        if kind == QEvent.Type.MouseButtonRelease and self._drag_offset is not None:
+            self._drag_offset = None
+            return True
+        return False
+
+    def closeEvent(self, event):
+        event.ignore()
+        self.hide_board()
+
+    def shutdown(self):
+        self.handle.removeEventFilter(self)
+        self.page().setAudioMuted(True)
+        self.view.stop()
+        self.hide()
+        self.page().deleteLater()
+        self.deleteLater()
+
+
+class BrowserTest(QDialog):
+    def __init__(self, owner):
+        super().__init__(owner); self.setWindowTitle('ミニブラウザテスト'); self.resize(570,350)
+        layout=QVBoxLayout(self)
+        self.url=QLineEdit('https://example.org'); layout.addWidget(self.url)
+        self.source=QPlainTextEdit('<body style="color:white;font:28px sans-serif;background:transparent"><h1>FusionVRM</h1><p>操作テスト</p><button onclick="this.textContent=\'クリック成功\'">クリック</button><p><input placeholder="文字入力"></p><input type="range"></body>'); layout.addWidget(self.source)
+        row=QHBoxLayout(); layout.addLayout(row)
+        for label,op in [('URL表示',lambda:owner.board.navigate(self.url.text())),('HTML表示',lambda:owner.board.html(self.source.toPlainText())),('非表示',owner.board.hide_board)]:
+            b=QPushButton(label);row.addWidget(b);b.clicked.connect(lambda checked=False,f=op:self.run(f))
+        extra=QHBoxLayout();layout.addLayout(extra)
+        for label,op in [('位置リセット',owner.board.reset_position),('動画対応確認',lambda:self.media_check(owner)),('外部ブラウザで開く',lambda:QDesktopServices.openUrl(validate_url(self.url.text())))]:
+            b=QPushButton(label);extra.addWidget(b);b.clicked.connect(lambda checked=False,f=op:self.run(f))
+        logs=QPushButton('ブラウザログ');layout.addWidget(logs);logs.clicked.connect(lambda:self.show_logs(owner))
+        layout.addWidget(QLabel('上部バー：移動／右下：サイズ変更／F11：ウィンドウ内最大表示（対応ページ）／Esc：解除'))
+        self.status=QLabel();layout.addWidget(self.status)
+        self.timer=QTimer(self);self.timer.timeout.connect(lambda:self.status.setText(owner.board.status));self.timer.start(500)
+    def media_check(self,owner):
+        script = """(() => {
+          const types = ['video/mp4; codecs="avc1.42E01E, mp4a.40.2"','video/mp4; codecs="avc1.42E01E"','audio/mp4; codecs="mp4a.40.2"','video/webm; codecs="vp8, vorbis"','video/webm; codecs="vp9, opus"','video/webm; codecs="vp9"','audio/webm; codecs="opus"','video/mp4; codecs="av01.0.05M.08"'];
+          const v = document.createElement('video');
+          return JSON.stringify({userAgent:navigator.userAgent, codecs:Object.fromEntries(types.map(t=>[t,v.canPlayType(t)||'unsupported'])), mediaSource:typeof MediaSource !== 'undefined', mseCodecs:Object.fromEntries(types.map(t=>[t,typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(t)])), mediaElements:Array.from(document.querySelectorAll('video,audio')).map(m=>({error:m.error?{code:m.error.code,message:m.error.message}:null,readyState:m.readyState,networkState:m.networkState,paused:m.paused,videoWidth:m.videoWidth,videoHeight:m.videoHeight}))},null,2);
+        })()"""
+        owner.board.report('diagnose',lambda result: self.show_report('動画対応確認', str(result or '診断結果なし')) if self.isVisible() else None,script=script)
+    def show_logs(self, owner):
+        owner.board.report('logs',lambda result:self.show_report('ブラウザログ',result or 'ログなし') if self.isVisible() else None)
+    def show_report(self, title, report):
+        dialog=QDialog(self);dialog.setWindowTitle(title);dialog.resize(720,480)
+        layout=QVBoxLayout(dialog);out=QPlainTextEdit(report);out.setReadOnly(True);layout.addWidget(out)
+        row=QHBoxLayout();layout.addLayout(row)
+        copy=QPushButton('コピー');copy.clicked.connect(lambda:QApplication.clipboard().setText(out.toPlainText()));row.addWidget(copy)
+        close=QPushButton('閉じる');close.clicked.connect(dialog.accept);row.addWidget(close)
+        dialog.exec()
+    def run(self,f):
+        try:f()
+        except Exception as e:self.status.setText(str(e))

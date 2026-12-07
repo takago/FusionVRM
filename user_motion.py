@@ -69,6 +69,8 @@ class UserMotion:
                 m=self.auto.cfg['text_to_vrma'];a=self.auto.cfg['autonomous']
                 if not m['enabled']:raise RuntimeError('text-to-vrma is disabled')
                 temp=tempfile.TemporaryDirectory(prefix='vrm-user-') if a['disposable'] else None
+                self.auto.log('ユーザ動作生成開始: '+prompt)
+                started=time.monotonic()
                 while self.valid(token):
                     try:
                         r=self.ctl.text_motion.generate(prompt,duration if m['engine']=='ardy' else None,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=not a['disposable'],preview_dir=temp.name if temp else None);break
@@ -76,6 +78,7 @@ class UserMotion:
                         if str(exc)!='Motion generation already in progress':raise
                         time.sleep(.05)
                 else:continue
+                self.auto.log(f'ユーザ動作生成完了 {time.monotonic()-started:.2f}s: '+prompt)
                 if not self.valid(token):continue
                 with self.lock:
                     if not self.valid(token):continue
@@ -83,6 +86,7 @@ class UserMotion:
                 f=self.ctl.submit('motion',user_motion_token=token,url=Path(r['path']).as_uri(),name=r['name'],loop=False,fade=.3,speed=1.)
                 if temp:f.add_done_callback(lambda _,d=temp:d.cleanup());temp=None
                 playing=bool(f.result(timeout=60).get('ok'))
+                self.auto.log('ユーザ動作再生開始: '+r['name'] if playing else 'ユーザ動作再生失敗: '+r['name'])
             except Exception as exc:self.auto.log('ユーザ動作エラー: '+str(exc)[:250])
             finally:
                 if temp:temp.cleanup()

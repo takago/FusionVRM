@@ -1,3 +1,4 @@
+import {frameFor,frameAspect,interpolateFrame} from './framing.js';
 import {advanceSway} from './camera_sway.js';
 import {idlePose} from './idle.js';
 import {capturePose,restorePose,blendPose,RETURN_SECONDS} from './pose_transition.js';
@@ -23,25 +24,33 @@ function animatedExpression(n){return Boolean(action?.isRunning()&&motionExpress
 let framing="full", cameraZoom=1, cameraYaw=0, cameraPitch=0, maskEnabled=true, idleMode="natural", idleStrength=1, idleBlend=0, idlePhase=Math.random()*6.28, idleURL=null, idleAction=null, idleGeneration=0, bounds=null, framingBottom={}, lastMask=0;
 let cameraSway=0;
 const msg=document.getElementById('msg');const clock=new THREE.Clock();let time=0;
-function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();fit();}
+function resize(){const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();fit();}
+let frameTransition=null, currentFrame=null;
+function desiredFrame(){return bounds?frameFor(framing,bounds.min.y,bounds.max.y,framingBottom.hips,framingBottom.chest):{y:center.y,height:frameHeight};}
 function fit(){
-    const target=center.clone();let height=frameHeight,width=bounds?bounds.max.x-bounds.min.x:frameHeight*.65;
-    if(bounds&&framing!=="full"){
-        const top=bounds.max.y+frameHeight*.035;
-        const boneName=framing==="upper"?"hips":"chest";
-        const bottom=framingBottom[boneName]??(bounds.min.y+frameHeight*(framing==="upper"?.48:.72));
-        height=Math.max(frameHeight*.22,top-bottom);target.y=top-height/2;
-        width=Math.min(width,height*camera.aspect);
-    }
-    const span=Math.max(height,width/Math.max(.1,camera.aspect));
-    const d=span/(2*Math.tan(THREE.MathUtils.degToRad(15)))*1.12/(scale*cameraZoom);
+    const goal=desiredFrame();
+    if(frameTransition){const t=(time-frameTransition.start)/.45;currentFrame=interpolateFrame(frameTransition.from,goal,t);if(t>=1)frameTransition=null;}
+    else currentFrame=goal;
+    const target=center.clone();target.y=currentFrame.y;
+    const d=currentFrame.height/(2*Math.tan(THREE.MathUtils.degToRad(15)))*1.12/(scale*cameraZoom);
     const yaw=THREE.MathUtils.degToRad(cameraYaw+cameraSway),pitch=THREE.MathUtils.degToRad(cameraPitch);
     camera.position.set(target.x+d*Math.cos(pitch)*Math.sin(yaw),target.y+d*Math.sin(pitch),target.z+d*Math.cos(pitch)*Math.cos(yaw));camera.lookAt(target);
+}
+function modelAspects(){
+    // Estimate full lateral reach from the rest-pose arm-chain lengths.
+    const pos=name=>vrm.humanoid.getNormalizedBoneNode(name)?.getWorldPosition(new THREE.Vector3());
+    let reach=Math.max((bounds.max.x-bounds.min.x)/2,(bounds.max.z-bounds.min.z)/2,frameHeight*.52);
+    for(const side of ['left','right']){
+        const a=pos(side+'UpperArm'),b=pos(side+'LowerArm'),c=pos(side+'Hand');
+        if(a&&b&&c)reach=Math.max(reach,Math.hypot(a.x-center.x,a.z-center.z)+a.distanceTo(b)+b.distanceTo(c)+frameHeight*.08);
+    }
+    reach*=1.2;
+    return Object.fromEntries(['full','upper','bust'].map(mode=>[mode,frameAspect(frameFor(mode,bounds.min.y,bounds.max.y,framingBottom.hips,framingBottom.chest),reach)]));
 }
 resize();addEventListener('resize',resize);
 function report(data){bridge?.report(JSON.stringify(data));}
 function expr(name,v){const e=vrm?.expressionManager;if(e?.getExpression(name))e.setValue(name,v);}
-async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}if(vrm){mixer?.stopAllAction();scene.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}vrm=next;VRMUtils.rotateVRM0(vrm);scene.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;gesture=null;vrm.humanoid.resetNormalizedPose();bone("leftUpperArm",0,0,armRestZ("left"));bone("rightUpperArm",0,0,armRestZ("right"));vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{})});return true;}
+async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}if(vrm){mixer?.stopAllAction();scene.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}vrm=next;VRMUtils.rotateVRM0(vrm);scene.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;gesture=null;vrm.humanoid.resetNormalizedPose();bone("leftUpperArm",0,0,armRestZ("left"));bone("rightUpperArm",0,0,armRestZ("right"));vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
 async function motion(url,loop,fade,speed=1){if(!vrm)throw Error('モデル未ロード');const gen=++motionGeneration,model=vrm;const l=new GLTFLoader();l.register(p=>new VRMAnimationLoaderPlugin(p));const g=await l.loadAsync(url);if(gen!==motionGeneration||model!==vrm)return false;const a=g.userData.vrmAnimations?.[0];if(!a)throw Error('VRMA animation not found');const from=capturePose(vrm.humanoid);idleAction?.stop();releaseAction(action);action=null;const next=mixer.clipAction(createVRMAnimationClip(a,vrm));motionExpressions=new Set([...(a.expressionTracks?.preset?.keys()||[]),...(a.expressionTracks?.custom?.keys()||[])]);next.reset().setLoop(loop?THREE.LoopRepeat:THREE.LoopOnce,loop?Infinity:1);next.setEffectiveTimeScale(speed);next.clampWhenFinished=true;next.setEffectiveWeight(1).play();action=next;restorePose(from);beginPoseTransition(from,fade??.3);return true;}
 // Determine the arm direction from the normalized skeleton instead of assuming
 // a fixed left/right X-axis convention. The normalized pose is reset each frame.
@@ -72,7 +81,7 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];gesture=null;}++motionGeneration;if(vrm&&(action||poseTransition)){const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();restorePose(from);beginPoseTransition(from,c.fade??RETURN_SECONDS);}break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'gesture':gesture={name:c.name,start:time,duration:c.duration};break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
+async function command(c){switch(c.op){case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];gesture=null;}++motionGeneration;if(vrm&&(action||poseTransition)){const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();restorePose(from);beginPoseTransition(from,c.fade??RETURN_SECONDS);}break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'gesture':gesture={name:c.name,start:time,duration:c.duration};break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);time+=dt;if(vrm){const playing=action?.isRunning();if(idleAction){if(!playing&&!gesture&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!playing&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'&&!gesture?1:0;
 idleBlend+=(idleTarget-idleBlend)*Math.min(1,dt*3);
 const p=idlePose(time,idleStrength*idleBlend,idlePhase);
@@ -92,7 +101,7 @@ if(action&&!action.isRunning()){
 }
 // Apply explicit head direction after animations, so VRMA/idle cannot reset it.
 // Keep other bones, blink, facial expressions and lip sync independent.
-if(gazeHeld){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}if(time>blinkAt){blinkStart=time;blinkAt=time+3+Math.random()*4;}for(const [n,v] of Object.entries(expression))if(!animatedExpression(n))expr(n,v);updateEmotion();if(auto)expr('blink',Math.max(expression.blink||0,Math.max(0,1-Math.abs((time-blinkStart)-.09)/.09)));if(time-lastAudio>.15)mouthTarget=0;mouth+=(mouthTarget-mouth)*Math.min(1,dt*18);expr('aa',Math.max(expression.aa||0,mouth));vrm.update(dt);const nextSway=advanceSway(cameraSway,time,dt,!action&&!poseTransition&&!gesture&&dragPointer===null);if(Math.abs(nextSway-cameraSway)>0.00001){cameraSway=nextSway;fit();}}renderer.render(scene,camera);updateMask();}
+if(gazeHeld){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}if(time>blinkAt){blinkStart=time;blinkAt=time+3+Math.random()*4;}for(const [n,v] of Object.entries(expression))if(!animatedExpression(n))expr(n,v);updateEmotion();if(auto)expr('blink',Math.max(expression.blink||0,Math.max(0,1-Math.abs((time-blinkStart)-.09)/.09)));if(time-lastAudio>.15)mouthTarget=0;mouth+=(mouthTarget-mouth)*Math.min(1,dt*18);expr('aa',Math.max(expression.aa||0,mouth));vrm.update(dt);const nextSway=advanceSway(cameraSway,time,dt,!action&&!poseTransition&&!gesture&&dragPointer===null);if(frameTransition||Math.abs(nextSway-cameraSway)>0.00001){cameraSway=nextSway;fit();}}renderer.render(scene,camera);updateMask();}
 const maskCanvas=document.createElement('canvas');
 const maskContext=maskCanvas.getContext('2d',{willReadFrequently:true});
 function updateMask(){
@@ -133,6 +142,7 @@ document.head.appendChild(channelScript);
 const canvas=renderer.domElement;
 canvas.style.touchAction='none';
 let dragPointer=null,dragButton=null,lastX=0,lastY=0,lastMiddleClick=0,middleTravel=0;
+canvas.tabIndex=0;
 function saveOrbit(){bridge?.orbit(cameraYaw,cameraPitch);}
 function resetOrbit(){cameraYaw=0;cameraPitch=0;fit();saveOrbit();}
 function dragMessage(phase,e){bridge?.drag(phase,Math.round(e.screenX),Math.round(e.screenY));}
@@ -167,5 +177,5 @@ window.addEventListener('blur',()=>{
 });
 
 canvas.addEventListener('auxclick',e=>{if(e.button===1)e.preventDefault();});
-canvas.addEventListener('wheel',e=>{if(!bridge)return;e.preventDefault();bridge.wheel(e.deltaY<0?1.1:1/1.1,e.ctrlKey);},{passive:false});
+canvas.addEventListener('wheel',e=>{if(!bridge)return;e.preventDefault();bridge.wheel(e.deltaY<0?1.1:1/1.1,e.ctrlKey,e.shiftKey);},{passive:false});
 tick();

@@ -121,6 +121,7 @@ class RealtimeDialog(QDialog):
         elif kind=='conversation.item.input_audio_transcription.completed':
             text=(e.get('transcript') or '').strip()
             if not text:return
+            self.window.autonomy.log('STT (Realtime / User): '+text)
             if self.cfg['interrupt']:
                 self.window.autonomy.realtime_boundary()
                 if self.response:self.blocked.add(self.response)
