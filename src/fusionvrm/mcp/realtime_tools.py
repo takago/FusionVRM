@@ -39,8 +39,10 @@ ALLOWED = frozenset(('get_state','board_show_url','board_show_html','board_show'
                      'set_expression','reset_expression','look_at','show_message'))
 
 class LocalTools:
-    def __init__(self, registry):
+    def __init__(self, registry, camera_request=None):
         self.registry = registry
+        self.camera_request=camera_request
+        self.image_sender=None
         self.names = set()
         self.schemas = {}
 
@@ -56,6 +58,8 @@ class LocalTools:
                 schema['additionalProperties'] = False
             description = ('Generate and play a temporary VRMA using the configured Text-to-VRMA API. Duration is ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
             result.append(dict(type='function', name=tool.name, description=description, parameters=schema))
+        if self.camera_request:
+            result.append(dict(type='function',name='camera_capture',description='Your camera is your current visual sense. Capture a new image whenever the user asks what is visible now or refers to an object they are showing. Do not use old camera images to answer questions about the present. Do not capture for unrelated conversation. Requires user permission in FusionVRM Vision. Do not claim to see anything if capture fails. The new image is attached separately and replaces the previous camera image.',parameters={'type':'object','properties':{},'additionalProperties':False}))
         self.names = {t['name'] for t in result}
         self.schemas = {t['name']: t['parameters'] for t in result}
         return result
@@ -89,6 +93,14 @@ class LocalTools:
                     missing = [k for k in schema.get('required', []) if k not in args]
                     return encode_failure('missing_argument', 'Required fields: '+', '.join(missing), True)
                 return encode_failure('invalid_argument', f'Field {field}: violates schema constraint {err.validator}. Correct according to the tool schema.', True)
+            if name=='camera_capture':
+                if not self.image_sender:return encode_failure('camera_unavailable','Camera image transport is unavailable.')
+                try:
+                    event=await asyncio.wait_for(asyncio.wrap_future(self.camera_request()),3)
+                    if not await self.image_sender(event):return encode_failure('image_rejected','Server did not acknowledge the camera image. Do not claim to have seen it.')
+                except Exception:
+                    return encode_failure('camera_unavailable','Camera access is disabled, camera is not ready, or image input is unsupported.')
+                return json.dumps({'ok':True,'message':'Camera image accepted by conversation server. Use image content if supported by the model.'})
             if name == 'generate_motion':
                 args.update(save=False, play=True)
             if name == 'board_show_html':

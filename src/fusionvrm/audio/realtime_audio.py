@@ -89,7 +89,7 @@ class AudioIO:
         try:
             if self.aec is not None:
                 r,ic=self.in_fmt;_,oc=self.out_fmt
-                self.duplex=sd.RawStream(device=(self.mic,self.speaker),samplerate=r,channels=(ic,oc),dtype='int16',blocksize=r//100,callback=self.duplex_callback)
+                self.duplex=sd.RawStream(device=(self.mic,self.speaker),samplerate=r,channels=(ic,oc),dtype='int16',blocksize=r//100,latency="high",callback=self.duplex_callback)
                 self.duplex.start();return
             if self.in_fmt:
                 r,c=self.in_fmt;self.source=sd.RawInputStream(device=self.mic,samplerate=r,channels=c,dtype='int16',blocksize=0,callback=self.capture_callback);self.source.start()

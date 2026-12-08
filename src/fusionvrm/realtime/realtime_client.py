@@ -69,6 +69,8 @@ def session_update(cfg, tools=None):
             session['instructions'] += '\nボード用HTMLではhtmlとbodyの背景を原則透明にしてください．必要な個別要素には背景色を使えます．'
         if any(tool.get('name')=='show_message' for tool in tools):
             session['instructions'] += '\n頭上の show_message は短いリアクションや回答の要点，擬音（ガーン！など）を効果的な場合だけ表示するツールです．毎回使う必要はありません．最大40文字．style は normal / summary / comic．表示文を音声でそのまま読み上げる必要はありません．詳しい資料はボードを使ってください．'
+        if any(tool.get('name')=='camera_capture' for tool in tools):
+            session['instructions'] += '\n現在の視界について尋ねられた場合は過去のカメラ画像や説明から推測せず，camera_capture で新しい画像を取得してください．視覚情報が不要な会話では撮影しません．撮影失敗時には現在の視界を確認できなかったと伝えてください．'
         session.update(tools=tools,tool_choice='auto')
         if {'board_get_state','board_get_text','board_get_html'} <= {tool.get('name') for tool in tools}:
             session['instructions'] += ('\n\n現在のボードについて尋ねられたら推測せず，board_get_state または board_get_text で確認してください．'
@@ -123,6 +125,33 @@ class Transport:
                 turns=ToolTurns(self.tools) if self.tools else None
                 definitions=await self.tools.definitions() if self.tools else None
                 pending=None
+                from fusionvrm.vision.protocol import CameraHistory,operation_status
+                image_waiters={}
+                camera_history=CameraHistory()
+                camera_lock=asyncio.Lock()
+                camera_tasks=set()
+                async def exchange_item(event):
+                    future=asyncio.get_running_loop().create_future()
+                    key=event['event_id'];image_waiters[key]=(event,future)
+                    try:
+                        await ws.send(json.dumps(event))
+                        return await asyncio.wait_for(future,12)
+                    finally:image_waiters.pop(key,None)
+                async def send_tool_image(event):
+                    wire={k:v for k,v in event.items() if k!='local_camera'}
+                    accepted=False;reason=None
+                    try:
+                        async with camera_lock:
+                            accepted=await camera_history.replace(wire,exchange_item)
+                            reason=camera_history.error
+                        return accepted
+                    except asyncio.TimeoutError:
+                        reason='timeout';return False
+                    except Exception:
+                        reason='transport_error';return False
+                    finally:
+                        self.event(self,{'type':'local.camera_attachment','event_id':event['event_id'],'accepted':accepted,'reason':reason})
+                if self.tools and getattr(self.tools,'camera_request',None):self.tools.image_sender=send_tool_image
                 source=('text' if self.cfg.get('text_test') else 'audio')+':'+uuid.uuid4().hex[:8]
                 interrupted=RecentIds(); current_response=None
                 pending_calls=[];sent_calls=set();continuation_requested=False
@@ -176,6 +205,11 @@ class Transport:
                             if e.get('session',{}).get('type')!='realtime':raise ValueError('ASR-only model')
                             await ws.send(json.dumps(session_update(self.cfg,definitions)))
                         kind=e.get('type')
+                        if image_waiters:
+                            for request,future in list(image_waiters.values()):
+                                status=operation_status(e,request)
+                                if status and not future.done():future.set_result(status)
+                            if any(operation_status(e,request) for request,_ in image_waiters.values()):continue
                         if turns and kind=='session.created':LOG.add(source,'ツール定義送信',count=len(definitions),names=[d['name'] for d in definitions])
                         if turns and kind=='session.updated':
                             remote=e.get('session',{}).get('tools')
@@ -236,6 +270,9 @@ class Transport:
                                 await ws.send(json.dumps(cancel))
                             self.event(self,{'type':'local.response_cancelled','response_id':rid})
                             continue
+                        if e.get('local_camera'):
+                            task=asyncio.create_task(send_tool_image(e));camera_tasks.add(task);task.add_done_callback(camera_tasks.discard)
+                            continue
                         if turns and e.get('type')=='conversation.item.create' and e.get('item',{}).get('role')=='user':
                             turns.reset()
                             if pending and not pending.done():pending.cancel()
@@ -247,6 +284,7 @@ class Transport:
                     for t in done:t.result()
                 finally:
                     if pending:tasks.append(pending)
+                    tasks.extend(camera_tasks)
                     for t in tasks:t.cancel()
                     await asyncio.gather(*tasks,return_exceptions=True)
         task=asyncio.create_task(exchange())

@@ -44,7 +44,7 @@ class BoardChat(QWidget):
             if cfg.get('function_calling'):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True))
+                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True),camera_request=self.owner.request_vision_capture)
             transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit,tools=tools)
             self.owner.set_mode('idle');self.character.start();self.response=None;self.blocked.clear();self.progress.clear()
             self.transport=transport;self.deadline=time.monotonic()+15;self.status.setText('接続中');self.log.clear();self.transport.start();self.timer.start();self.refresh()
@@ -85,6 +85,8 @@ class BoardChat(QWidget):
                 try:t.send(event)
                 except queue.Full:self.log.appendPlainText('制御送信キュー満杯')
     def on_realtime_event(self,t,e):
+        vision=getattr(self.owner,'vision',None)
+        if vision:vision.on_event(t,e)
         if t is not self.transport:return
         kind=e.get('type')
         if kind=='local.response_cancelled':

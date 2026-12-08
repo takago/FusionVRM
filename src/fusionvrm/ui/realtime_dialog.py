@@ -72,7 +72,7 @@ class RealtimeDialog(QDialog):
             if cfg.get('function_calling'):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.window.ctl,realtime=True))
+                tools=LocalTools(create_mcp(self.window.ctl,realtime=True),camera_request=self.window.request_vision_capture)
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
             self.window.prepare_realtime()
             self.window.config['realtime']=common_config(cfg);self.window.config['realtime_auto_start']=self.auto_start.isChecked()
@@ -126,6 +126,8 @@ class RealtimeDialog(QDialog):
         try:self.transport.cancel_response()
         except queue.Full:self.log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
     def on_event(self,t,e):
+        vision=getattr(self.window,'vision',None)
+        if vision:vision.on_event(t,e)
         if t is not self.transport:return
         kind=e.get('type');rid=e.get('response_id')
         if kind=='local.response_cancelled':
@@ -205,5 +207,6 @@ class RealtimeDialog(QDialog):
             if not self.cfg['aec'] and self.cfg['mute_playback'] and playing:raw=bytes(len(raw))
             self.capture_buf.extend(raw)
             while len(self.capture_buf)>=1536:
-                self.transport.audio(bytes(self.capture_buf[:1536]));del self.capture_buf[:1536]
+                chunk=bytes(self.capture_buf[:1536]);del self.capture_buf[:1536]
+                self.transport.audio(chunk)
         except Exception as e:self.stop();self.report_error(str(e))

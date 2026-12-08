@@ -25,6 +25,8 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 - **Realtime Function Calling**：会話用LLMからローカルのボード・身体動作・表情を操作（対応サーバが必要，既定OFF）．修正可能なツールエラーでは最大2回の再試行を促し，失敗が続く場合は短い音声応答を要求．
 - **MCPによる外部制御**：外部アプリケーションやLLMから表情，身体動作，ボードなどを操作．
 
+- **FusionVRM Vision（開発版）**：カメラ・画像・クリップボード・画面入力と，必要時のAI撮影．[使い方](docs/user/vision.md)．
+
 ## 動作環境
 
 Linux Mint（X11推奨），Python 3.12推奨（3.11以上）を想定しています．FusionVRM本体にCUDAやPyTorchは不要です．AIの推論は別途用意するAPIサーバで実行します．

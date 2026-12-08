@@ -38,6 +38,7 @@ from fusionvrm.ui.tool_test import ToolTest, ToolMonitor
 from fusionvrm.realtime.receive_progress import tray_state, BUSY_PHASES
 
 class Window(QWebEngineView):
+    vision_capture_requested = Signal(object)
     monitor_status_signal = Signal(str)
     monitor_meter = Signal(float,float)
     autonomy_log = Signal(str)
@@ -100,7 +101,7 @@ class Window(QWebEngineView):
         self.save_timer=QTimer(self);self.save_timer.setSingleShot(True);self.save_timer.timeout.connect(self.save_view)
         self.shortcut=QShortcut(QKeySequence('Ctrl+Q'),self);self.shortcut.activated.connect(self.quit_app)
 
-        self.tool_test=None;self.tool_monitor=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
+        self.vision=None;self.vision_capture_requested.connect(self.vision_capture,Qt.ConnectionType.QueuedConnection);self.tool_test=None;self.tool_monitor=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
         self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
         self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
         self.receive_progress_enabled=bool(config.get('receive_progress_enabled',True));self._receive_label=None;self._can_cancel=False;self._tray_key=None;self._tray_icons={}
@@ -139,10 +140,26 @@ class Window(QWebEngineView):
         for profile in self.config['characters']:
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
+        m.addAction('Visionを非表示' if self.vision and self.vision.isVisible() else 'Visionを表示',self.toggle_vision)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime)
         m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',lambda:QMessageBox.information(self,'FusionVRM','FusionVRM v'+(ROOT/'VERSION').read_text().strip()));m.addSeparator();m.addAction('終了',self.quit_app)
+    def vision_capture(self,future):
+        if future.cancelled():return
+        try:
+            if self.vision is None:raise ValueError('Vision is disabled')
+            self.vision.request_capture(future)
+        except Exception as e:future.set_exception(e)
+    def request_vision_capture(self):
+        from concurrent.futures import Future
+        future=Future();self.vision_capture_requested.emit(future);return future
+    def toggle_vision(self):
+        if self.vision is None:
+            from fusionvrm.vision.window import VisionWindow
+            self.vision=VisionWindow(self)
+        if self.vision.isVisible():self.vision.hide()
+        else:self.vision.show();self.vision.raise_();self.vision.activateWindow()
     def ensure_board(self):
         if self.board is None:
             print('Creating independent browser window',flush=True)
@@ -297,6 +314,7 @@ class Window(QWebEngineView):
         tooltip='FusionVRM — '+{'busy':'処理中','speaking':'AI発話中','listening':'音声入力・認識中','error':'エラー','connected':'接続中','idle':'待機','hidden':'待機'}[state]
         if self._tray_hidden:tooltip+='（非表示）'
         if label:tooltip+='\n'+label
+        if self.vision and self.vision.camera:tooltip+=' / カメラON'
         self.tray.setToolTip(tooltip)
     def quit_app(self):
         if self.quitting:return
@@ -556,6 +574,7 @@ def main(argv=None):
     def cleanup():
         w.quitting=True;w.save_view()
         if w.realtime_chat_test:w.realtime_chat_test.chat.disconnect()
+        if w.vision:w.vision.shutdown()
         if w.board:w.board.shutdown()
         if w.realtime_dialog:w.realtime_dialog.stop()
         w.autonomy.close();w.tray.hide()
