@@ -29,6 +29,7 @@ test('thinking phrases stay stable, avoid consecutive repeats, and preserve spec
   view.set('board_read',3);assert.equal(label.textContent,'ボードの内容を確認中');
   view.set('motion',4);assert.equal(label.textContent,'モーションを生成中');
   view.set('answer',5);assert.equal(label.textContent,'回答を準備中');
+  view.set('retry',0);assert.equal(label.textContent,'やり直しています');
   view.set('error');assert.equal(label.textContent,'応答エラー');
 });
 
@@ -41,11 +42,12 @@ test('status font scales gently and remains readable',async()=>{
   assert.ok(statusFontSize(120)>statusFontSize(60));
 });
 
-test('comic message is plain text, survives status clear, expires, and recognition stays invisible',()=>{
+test('comic message is plain text, survives status clear, expires, and recognition appears immediately',()=>{
   let now=1000;
   const view=createRealtimeStatus(()=>0,()=>now),hud=document.body.children.at(-1),label=hud.children[0].children[0];
   const anchor={x:400,y:200,headPixels:60};
-  view.set('recognize',2);view.update(anchor,.016);assert.ok(!hud.classList.contains('visible'));
+  view.set('listen',0);view.update(anchor,.016);assert.ok(hud.classList.contains('visible'));assert.equal(label.textContent,'聴いています');
+  view.set('recognize',0);view.update(anchor,.016);assert.ok(hud.classList.contains('visible'));assert.equal(label.textContent,'音声を認識中');
   view.set('think',2);view.message('ガーン！',5,'comic');view.update(anchor,.016);
   assert.equal(label.textContent,'ガーン！');assert.equal(hud.dataset.phase,'comic');assert.ok(hud.classList.contains('visible'));
   view.set('');view.update(anchor,.016);assert.ok(hud.classList.contains('visible'));

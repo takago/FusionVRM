@@ -98,7 +98,10 @@ class BoardChat(QWidget):
         if self.busy and kind.startswith('response.') and (rid is None or rid==self.response or kind=='response.created'):
             self.deadline=time.monotonic()+180
         self.progress.event(e)
-        if kind=='session.updated':self.ready=True;self.status.setText('接続中')
+        if kind=='local.tool_retry':self.status.setText(f"やり直しています（{e.get('attempt',0)}/2）")
+        elif kind=='local.tool_failed':self.status.setText('ツール実行失敗')
+        elif kind=='local.tool_recovered':self.status.setText('回答を準備中')
+        elif kind=='session.updated':self.ready=True;self.status.setText('接続中')
         elif kind=='response.created':
             self.character.boundary();self.response=e.get('response',{}).get('id');self.log.appendPlainText('AI：')
         elif kind in ('response.output_text.delta','response.output_audio_transcript.delta'):

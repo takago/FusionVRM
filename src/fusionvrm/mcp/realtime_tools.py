@@ -5,6 +5,32 @@ No network listener or reverse connection is needed for this adapter.
 import asyncio
 import json
 import time
+from jsonschema import Draft202012Validator
+from urllib.parse import urlsplit
+
+MAX_RETRIES = 2
+
+def failure(code, message, retryable=False):
+    return {"ok": False, "error": code, "message": message, "retryable": retryable}
+
+def encode_failure(code, message, retryable=False):
+    return json.dumps(failure(code, message, retryable), ensure_ascii=False)
+
+def normalize_result(result, name):
+    # Do not forward arbitrary exception strings, paths or credentials.
+    if isinstance(result, dict):
+        failed = result.get("ok") is False or result.get("isError") is True
+        playback = result.get("playback")
+        if not failed and isinstance(playback, dict) and playback.get("ok") is False:
+            return failure("playback_failed", "Motion playback failed; do not regenerate automatically.")
+        if failed:
+            if result.get("accepted") is False and result.get("retryable") is True and result.get("error") == "board loading; retry later":
+                return failure("board_busy", "Board is loading; request was not accepted. Retry after a short delay.", True)
+            if result.get("accepted") is True and str(result.get("status", "")).startswith("読込失敗"):
+                return failure("board_load_failed", "Main document failed to load. Correct the HTML or URL; do not repeat an identical request.", name in ("board_show_html", "board_show_url"))
+            return failure("execution_failed", "Tool failed or completion is uncertain; do not repeat automatically.")
+    return result
+
 
 # Deliberate allowlist: no profile switching, persistent settings or arbitrary tools.
 ALLOWED = frozenset(('get_state','board_show_url','board_show_html','board_show','board_hide',
@@ -16,6 +42,7 @@ class LocalTools:
     def __init__(self, registry):
         self.registry = registry
         self.names = set()
+        self.schemas = {}
 
     async def definitions(self):
         result = []
@@ -30,20 +57,52 @@ class LocalTools:
             description = ('Generate and play a temporary VRMA using the configured Text-to-VRMA API. Duration is ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
             result.append(dict(type='function', name=tool.name, description=description, parameters=schema))
         self.names = {t['name'] for t in result}
+        self.schemas = {t['name']: t['parameters'] for t in result}
         return result
 
     async def execute(self, item):
         name = item.get('name')
         try:
-            if name not in self.names: raise ValueError('unregistered tool')
+            if name not in self.names:
+                return encode_failure('unknown_tool', 'Choose an available tool from the registered definitions.', True)
             raw = item.get('arguments', '')
-            if not isinstance(raw,str) or len(raw.encode('utf-8')) > 2*1024*1024: raise ValueError('invalid arguments')
-            args = json.loads(raw)
-            if not isinstance(args,dict): raise ValueError('arguments must be an object')
+            if not isinstance(raw,str) or len(raw.encode('utf-8')) > 2*1024*1024:
+                return encode_failure('invalid_arguments', 'Arguments must be a JSON string of at most 2 MiB.', True)
+            try:
+                args = json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('nonfinite number')))
+            except json.JSONDecodeError as exc:
+                return encode_failure('invalid_json', f'Invalid JSON at line {exc.lineno}, column {exc.colno}. Correct the JSON syntax.', True)
+            except ValueError:
+                return encode_failure('invalid_json', 'Use finite JSON numbers.', True)
+            if not isinstance(args,dict):
+                return encode_failure('invalid_arguments', 'Arguments must be a JSON object.', True)
+            schema = self.schemas[name]
+            props = schema.get('properties', {})
+            if set(args) - set(props):
+                return encode_failure('unknown_argument', 'Remove arguments not listed in the tool schema.', True)
+            errors = list(Draft202012Validator(schema).iter_errors(args))
+            if errors:
+                err = errors[0]
+                field = next(iter(err.path), '')
+                field = field if isinstance(field, str) and field in props else 'arguments'
+                if err.validator == 'required':
+                    missing = [k for k in schema.get('required', []) if k not in args]
+                    return encode_failure('missing_argument', 'Required fields: '+', '.join(missing), True)
+                return encode_failure('invalid_argument', f'Field {field}: violates schema constraint {err.validator}. Correct according to the tool schema.', True)
             if name == 'generate_motion':
-                if 'save' in args or 'play' in args: raise ValueError('persistent motion generation is not allowed')
                 args.update(save=False, play=True)
-            if name == 'board_show_html' and len(args.get('html','').encode('utf-8')) > 512*1024: raise ValueError('HTML too large')
+            if name == 'board_show_html':
+                html = args.get('html','')
+                if not isinstance(html,str) or not html.strip() or len(html.encode('utf-8')) > 512*1024:
+                    return encode_failure('invalid_html', 'Provide nonempty HTML, at most 512 KiB.', True)
+            if name == 'board_show_url':
+                try:
+                    url = urlsplit(args.get('url',''))
+                    valid = url.scheme in ('http','https') and bool(url.hostname) and not url.username and not url.password
+                except ValueError:
+                    valid = False
+                if not valid:
+                    return encode_failure('invalid_url', 'Provide a valid HTTP(S) URL without embedded credentials.', True)
             result = await asyncio.wait_for(self.registry.call_tool(name,args),130 if name=='generate_motion' else 65)
             # FastMCP returns content blocks, or (content, structured content).
             if isinstance(result,tuple) and len(result)==2:
@@ -52,20 +111,35 @@ class LocalTools:
                 result = [b.model_dump(mode='json',exclude_none=True) if hasattr(b,'model_dump') else b for b in result]
             if hasattr(result,'model_dump'): result = result.model_dump(mode='json',exclude_none=True)
             # Controller acknowledgement is not a guarantee of visual correctness.
-            output = json.dumps(result,ensure_ascii=False,allow_nan=False)
+            output = json.dumps(normalize_result(result, name),ensure_ascii=False,allow_nan=False)
             if len(output.encode('utf-8')) > 128*1024: raise ValueError('result too large')
             return output
         except asyncio.CancelledError: raise
-        except Exception as exc:
-            # Never leak endpoint credentials, local paths or exception payloads.
-            return json.dumps({'ok':False,'error':type(exc).__name__,'message':'Local tool rejected or failed.'})
+        except asyncio.TimeoutError:
+            return encode_failure('timeout', 'Completion is uncertain after timeout; do not repeat automatically.')
+        except Exception:
+            return encode_failure('execution_failed', 'Tool failed or completion is uncertain; do not repeat automatically.')
 
 class ToolTurns:
     """Execute complete response batches once; return all results before continuing."""
     def __init__(self, tools):
-        self.tools=tools; self.seen={}; self.rounds=0
+        self.tools=tools; self.seen={}; self.reset()
 
-    def reset(self): self.rounds=0
+    def reset(self):
+        self.rounds=0; self.retries=0; self.recovering=False; self.terminal=False; self.final_requested=False
+        self.retry_requested=False; self.batch_failed=False; self.wait_busy=False
+
+    def finish_batch(self):
+        if self.batch_failed:
+            if self.retry_requested and not self.terminal and self.retries < MAX_RETRIES and self.rounds < 8:
+                self.retries += 1
+                self.recovering = True
+                return 'retry'
+            self.terminal = True
+            self.recovering = False
+            return 'failed'
+        self.recovering = False
+        return 'success' 
 
     def collect(self, event):
         r=event.get('response',{})
@@ -81,11 +155,24 @@ class ToolTurns:
 
     async def outputs(self,calls):
         self.rounds+=1
+        self.retry_requested=False; self.batch_failed=False; self.wait_busy=False
         deadline=time.monotonic()+150
         for i,item in enumerate(calls):
-            if self.rounds>8 or i>=16:
-                output=json.dumps({'ok':False,'error':'tool limit reached'})
+            if self.terminal or self.rounds>8 or i>=16:
+                output=encode_failure('tool_limit', 'Tool execution limit reached; report failure without further calls.')
             else:
                 try:output=await asyncio.wait_for(self.tools.execute(item),max(.001,deadline-time.monotonic()))
-                except asyncio.TimeoutError:output=json.dumps({'ok':False,'error':'tool batch timeout'})
+                except asyncio.TimeoutError:output=encode_failure('batch_timeout', 'Completion uncertain; do not repeat automatically.')
+            result=json.loads(output)
+            if isinstance(result,dict) and result.get('ok') is False:
+                self.batch_failed=True
+                if result.get('retryable') is True and not self.terminal and self.retries < MAX_RETRIES and self.rounds < 8:
+                    self.retry_requested=True
+                    self.wait_busy |= result.get('error') == 'board_busy'
+                    result['retry_remaining']=MAX_RETRIES-self.retries
+                else:
+                    self.terminal=True
+                    result['retryable']=False
+                    result['retry_remaining']=0
+                output=json.dumps(result,ensure_ascii=False)
             yield {'type':'conversation.item.create','item':{'type':'function_call_output','call_id':item['call_id'],'output':output}}

@@ -21,6 +21,8 @@ class RealtimeStatus:
         self.started = None
         self.response = None
         self.followup = False
+        self.retrying = False
+        self.tool_failed = False
         self.audio = True
         self.received = ReceiveProgress(clock)
 
@@ -36,6 +38,8 @@ class RealtimeStatus:
         self.set('')
         self.started = None
         self.followup = False
+        self.retrying = False
+        self.tool_failed = False
         self.response = None
         self.received.reset()
 
@@ -46,8 +50,19 @@ class RealtimeStatus:
 
     def event(self, e):
         kind = e.get('type')
-        if kind == 'input_audio_buffer.speech_started':
+        if kind == 'local.tool_retry':
+            self.retrying = True
+            self.set('retry')
+        elif kind == 'local.tool_recovered':
+            self.retrying = False
+            self.set('answer')
+        elif kind == 'local.tool_failed':
+            self.retrying = False
+            self.tool_failed = True
+            self.set('tool_failed')
+        elif kind == 'input_audio_buffer.speech_started':
             self.clear()
+            self.set('listen', new=True)
         elif kind == 'input_audio_buffer.speech_stopped':
             self.received.reset()
             self.set('recognize', new=True)
@@ -56,7 +71,7 @@ class RealtimeStatus:
                 self.set('think') if (e.get('transcript') or '').strip() else self.clear()
         elif kind == 'response.created':
             self.response = (e.get('response') or {}).get('id')
-            self.set('answer' if self.followup else 'think')
+            self.set('tool_failed' if self.tool_failed else ('retry' if self.retrying else ('answer' if self.followup else 'think')))
             self.followup = False
         elif kind in ('error', 'conversation.item.input_audio_transcription.failed'):
             self.clear()
@@ -67,7 +82,7 @@ class RealtimeStatus:
                 return
             if e.get('local_tools_pending'):
                 calls = [i for i in r.get('output', []) if i.get('type') == 'function_call']
-                self.set(tool_phase(calls[0].get('name')) if len(calls) == 1 else 'tool')
+                self.set('retry' if self.retrying else (tool_phase(calls[0].get('name')) if len(calls) == 1 else 'tool'))
                 self.followup = True
             elif r.get('status') == 'failed':
                 self.clear(); self.set('error', new=True)
@@ -75,6 +90,8 @@ class RealtimeStatus:
                 self.clear()
         elif self.response and e.get('response_id') in (None, self.response):
             self.received.event(e)
+            if self.retrying or self.tool_failed:
+                return
             if kind == 'response.output_item.added':
                 item = e.get('item') or {}
                 if item.get('type') == 'function_call':

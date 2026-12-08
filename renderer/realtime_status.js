@@ -1,5 +1,5 @@
 // Transparent, click-through HUD. Plain text only; comic animation is CSS.
-const labels={think:'考え中',tool:'ツール処理中',board:'ボードの内容を作成中',board_read:'ボードの内容を確認中',motion:'モーションを生成中',answer:'回答を準備中',error:'応答エラー'};
+const labels={retry:'やり直しています',tool_failed:'ツール実行に失敗しました',listen:'聴いています',recognize:'音声を認識中',think:'考え中',tool:'ツール処理中',board:'ボードの内容を作成中',board_read:'ボードの内容を確認中',motion:'モーションを生成中',answer:'回答を準備中',error:'応答エラー'};
 const thoughts=['うーん','えーと','そうですねぇ','ちょっと考え中','どうかな'];
 export function statusFontSize(headPixels){
     return Math.max(11,Math.min(28,18*Math.sqrt(Math.max(1,Number(headPixels)||60)/60)));
@@ -17,7 +17,7 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
         if(notice&&clock()>=notice.until)notice=null;
         if(phase==='error'&&seconds<4)return {phase,text:statusText,ready:true};
         if(notice)return {phase:notice.style,text:notice.text,ready:true};
-        return phase&&phase!=='error'?{phase,text:statusText,ready:seconds>=1}:null;
+        return phase&&phase!=='error'?{phase,text:statusText,ready:['listen','recognize','retry','tool_failed'].includes(phase)||seconds>=1}:null;
     }
     function paint(value){
         if(!value){hud.classList.remove('visible');position=null;return;}
@@ -27,7 +27,7 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
     function set(value,seconds=0){
         const previous=phase;phase=Object.hasOwn(labels,value)?value:'';
         start=clock()-Math.max(0,Number(seconds)||0)*1000;
-        if(value==='recognize'||phase==='error')notice=null;
+        if(['listen','recognize','retry','tool_failed','error'].includes(phase))notice=null;
         if(phase==='think'){if(previous!=='think')statusText=chooseThought();}
         else if(phase)statusText=labels[phase];
         paint(current());

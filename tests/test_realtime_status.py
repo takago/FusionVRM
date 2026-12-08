@@ -26,6 +26,8 @@ class StatusTests(unittest.TestCase):
         self.event('response.done',response={'id':'r2','status':'completed'})
         self.assertIsNone(self.s.started)
     def test_voice_recognition_playback_and_clear(self):
+        self.event('input_audio_buffer.speech_started')
+        self.assertEqual(self.out[-1],('listen',0))
         self.event('input_audio_buffer.speech_stopped')
         self.assertEqual(self.s.phase,'recognize')
         self.event('conversation.item.input_audio_transcription.completed',transcript='こんにちは')

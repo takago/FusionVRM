@@ -8,7 +8,7 @@ from fusionvrm.realtime.realtime_client import Transport, DEFAULTS, session_upda
 class Registry:
     def __init__(self):self.calls=[]
     async def list_tools(self):
-        return [SimpleNamespace(name=n,description=n,inputSchema={'type':'object','properties':{'html':{'type':'string'},'save':{'type':'boolean'},'play':{'type':'boolean'}}}) for n in ('board_show_html','generate_motion','load_character')]
+        return [SimpleNamespace(name=n,description=n,inputSchema={'type':'object','properties':{'html':{'type':'string'},'prompt':{'type':'string'},'save':{'type':'boolean'},'play':{'type':'boolean'}}}) for n in ('board_show_html','generate_motion','load_character')]
     async def call_tool(self,name,args):
         self.calls.append((name,args));return ([],{'ok':True})
 
@@ -59,3 +59,4 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any(e.get('local_tools_pending') for e in events))
     def test_disabled_compatibility(self):
         self.assertNotIn('tools',session_update(DEFAULTS)['session'])
+        self.assertIn('必ず音声回答',session_update(DEFAULTS,[{'name':'show_message'}])['session']['instructions'])

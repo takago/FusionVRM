@@ -1,7 +1,7 @@
 """Count only received Unicode text/argument deltas, never estimate tokens."""
 import time
 
-BUSY_PHASES = frozenset(('think','tool','board','board_read','motion','answer'))
+BUSY_PHASES = frozenset(('think','tool','board','board_read','motion','answer','retry','tool_failed'))
 DELTA_TYPES = frozenset(('response.output_text.delta','response.text.delta',
     'response.output_audio_transcript.delta','response.audio_transcript.delta',
     'response.function_call_arguments.delta'))
@@ -25,6 +25,6 @@ def tray_state(phase, hidden, playing=False, connected=False, listening=False):
     if phase=='error':return 'error'
     if phase in BUSY_PHASES:return 'busy'
     if playing:return 'speaking'
-    if listening or phase=='recognize':return 'listening'
+    if listening or phase in ('listen','recognize'):return 'listening'
     if hidden:return 'hidden'
     return 'connected' if connected else 'idle'

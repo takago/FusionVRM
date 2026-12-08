@@ -31,7 +31,7 @@ class BoardToolTests(unittest.IsolatedAsyncioTestCase):
         names={'board_get_state','board_get_text','board_get_html'}
         class Registry:
             async def list_tools(self):
-                return [SimpleNamespace(name=n,description=n,inputSchema={'type':'object'}) for n in names]
+                return [SimpleNamespace(name=n,description=n,inputSchema={'type':'object','properties':{'offset':{'type':'integer'},'limit':{'type':'integer'}}}) for n in names]
             async def call_tool(self,name,args):
                 return ([],{'ok':True,'text':'Pythonの特徴','args':args})
         tools=LocalTools(Registry());defs=await tools.definitions()

@@ -64,6 +64,7 @@ def session_update(cfg, tools=None):
         session['output_modalities']=['text']
     if cfg['voice'].strip():session['audio']['output']={'voice':cfg['voice'].strip()}
     if tools:
+        session['instructions'] += '\nツール実行結果がエラーで retryable=true かつ retry_remaining>0 の場合は，message とツール定義を参照し，引数を修正して再試行してください．成功済みの呼び出しは繰り返さないでください．board_busy の場合は時間をおいて再試行します．retryable=false または再試行上限の場合は再実行せず，成功したと装わず「すみません，うまく処理できませんでした」などと短く自然に伝えてください．回復できた場合は通常の回答に戻ってください．音声会話では必ず音声回答を返し，頭上表示だけで終わらせないでください．内部エラーや秘密情報は読み上げないでください．'
         if any(tool.get('name')=='board_show_html' for tool in tools):
             session['instructions'] += '\nボード用HTMLではhtmlとbodyの背景を原則透明にしてください．必要な個別要素には背景色を使えます．'
         if any(tool.get('name')=='show_message' for tool in tools):
@@ -139,7 +140,20 @@ class Transport:
                         LOG.add(source,'結果送信',call_id=output['item']['call_id'])
                     if not self.stop_event.is_set():
                         response={'output_modalities':modality}
-                        if turns.rounds>=8:response['tool_choice']='none'
+                        if turns.final_requested:
+                            return
+                        was_recovering=turns.recovering
+                        outcome=turns.finish_batch()
+                        if outcome=='retry':
+                            self.event(self,{'type':'local.tool_retry','attempt':turns.retries})
+                            if turns.wait_busy:await asyncio.sleep(.5)
+                        elif outcome=='failed':
+                            self.event(self,{'type':'local.tool_failed'})
+                        elif was_recovering:
+                            self.event(self,{'type':'local.tool_recovered'})
+                        if turns.rounds>=8 or turns.terminal:
+                            response['tool_choice']='none'
+                            turns.final_requested=True
                         continuation_requested=True
                         await ws.send(json.dumps({'type':'response.create','response':response}))
                         LOG.add(source,'応答継続要求')
@@ -172,6 +186,8 @@ class Transport:
                                 if current_response:interrupted.add(current_response)
                                 if pending and not pending.done():pending.cancel()
                         if turns and kind=='response.done':LOG.add(source,'response.done',status=e.get('response',{}).get('status'))
+                        if turns and kind=='input_audio_buffer.speech_started' and self.cfg['interrupt']:
+                            turns.reset()
                         if turns and kind=='conversation.item.input_audio_transcription.completed':
                             turns.reset()
                         if kind=='response.created':
@@ -187,7 +203,7 @@ class Transport:
                             calls=turns.collect(e)
                             if calls:
                                 if pending and not pending.done():pending.cancel()
-                                e=dict(e,local_tools_pending=True)
+                                e=dict(e,local_tools_pending=not turns.final_requested)
                                 self.event(self,e)
                                 async def guarded_complete(batch):
                                     try:await complete(batch)

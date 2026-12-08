@@ -133,7 +133,10 @@ class RealtimeDialog(QDialog):
             if self.response:self.blocked.add(self.response)
             self.character.boundary();self.interrupt_audio(t);self.progress.clear();self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice();return
         if rid not in self.blocked and not (kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped') and not self.cfg['interrupt'] and self.progress.response):self.progress.event(e)
-        if kind=='session.updated':self.ready=True;self.status.setText('会話中')
+        if kind=='local.tool_retry':self.status.setText(f"やり直しています（{e.get('attempt',0)}/2）")
+        elif kind=='local.tool_failed':self.status.setText('ツール実行失敗')
+        elif kind=='local.tool_recovered':self.status.setText('回答を準備中')
+        elif kind=='session.updated':self.ready=True;self.status.setText('会話中')
         elif kind=='input_audio_buffer.speech_started':
             self.listening=True;self.status.setText('発話中')
             if self.cfg['interrupt']:
