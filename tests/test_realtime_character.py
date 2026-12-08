@@ -14,7 +14,7 @@ class RealtimeCharacterTests(unittest.TestCase):
         self.c.delta('．');self.c.flush()
         self.window.autonomy.feed_realtime_text.assert_called_once_with('こんにちは．')
         self.c.delta('元気です');self.c.flush()
-        self.window.autonomy.feed_realtime_text.assert_called_with('こんにちは．元気です')
+        self.window.autonomy.feed_realtime_text.assert_called_once_with('こんにちは．')
     def test_boundary_and_stop(self):
         self.c.start();self.c.delta('古い');self.c.boundary();self.c.flush()
         self.window.autonomy.feed_realtime_text.assert_not_called()

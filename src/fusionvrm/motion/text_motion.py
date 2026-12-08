@@ -12,7 +12,7 @@ DEFAULTS = dict(endpoint='http://127.0.0.1:8787/v1/motions', engine='openai', mo
 
 class TextMotion:
     def __init__(self, config_path=CONFIG, root=ROOT/'motions', *, connection=None, api_key=''):
-        self.path=Path(config_path); self.root=Path(root); self.lock=threading.RLock(); self.busy=threading.Lock()
+        self.path=Path(config_path); self.root=Path(root); self.lock=threading.RLock(); self.busy=threading.Lock(); self.priority_count=0
         self.config=DEFAULTS.copy()
         if connection is None and self.path.exists(): self.config.update(json.loads(self.path.read_text(encoding='utf-8')))
         self.connection = dict(connection) if connection is not None else None
@@ -36,12 +36,20 @@ class TextMotion:
             if self.connection is not None and values: raise ValueError('Edit config.toml and restart to change API settings')
             c={**self.config,**values}; self.validate(c)
             self.path.parent.mkdir(parents=True,exist_ok=True); tmp=self.path.with_suffix('.tmp'); tmp.write_text(json.dumps({} if self.connection is not None else c,ensure_ascii=False,indent=2),encoding='utf-8'); tmp.replace(self.path); self.config=c
-    def generate(self,prompt,duration=None,*,override=None,api_key=None,save=True,preview_dir=None):
+    def begin_priority(self):
+        with self.lock:self.priority_count+=1
+    def end_priority(self):
+        with self.lock:self.priority_count=max(0,self.priority_count-1)
+    def priority_pending(self):
+        with self.lock:return self.priority_count>0
+    def generate(self,prompt,duration=None,*,override=None,api_key=None,save=True,preview_dir=None,autonomous=False):
         c=self.settings() if override is None else dict(override)
         self.validate(c)
         prompt=prompt.strip()
         if not 1<=len(prompt)<=4000: raise ValueError('Prompt must contain 1–4000 characters')
-        if not self.busy.acquire(blocking=False): raise RuntimeError('Motion generation already in progress')
+        with self.lock:
+            if autonomous and self.priority_count:raise RuntimeError('Explicit motion pending')
+            if not self.busy.acquire(blocking=False): raise RuntimeError('Motion generation already in progress')
         try:
             started=time.monotonic()
             payload=dict(prompt=prompt,engine=c['engine'],format='vrma',use_jev=bool(c.get('use_jev',False)))

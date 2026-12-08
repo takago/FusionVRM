@@ -2,6 +2,7 @@
 from fusionvrm.core.paths import temporary_motion_dir
 import asyncio
 import math
+import time
 from typing import Literal
 from fusionvrm.core.head_message import validate_message
 from pathlib import Path
@@ -58,7 +59,14 @@ def create_mcp(c, *, realtime=False):
     @m.tool()
     async def generate_motion(prompt:str,play:bool=True,duration:float|None=None,save:bool=False)->dict:
         """Generate a new VRMA for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play it. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only."""
-        import tempfile
+        # Reserve the explicit lane for the entire operation, including cancellation.
+        if realtime:c.text_motion.begin_priority()
+        try:
+            if realtime and c.autonomous:c.autonomous.realtime_boundary()
+            return await generate_motion_impl(prompt,play,duration,save)
+        finally:
+            if realtime:c.text_motion.end_priority()
+    async def generate_motion_impl(prompt,play,duration,save):
         if save or not play:
             result=await asyncio.to_thread(c.text_motion.generate,prompt,duration,save=True)
             path=Path(result.pop('path'))
@@ -70,17 +78,33 @@ def create_mcp(c, *, realtime=False):
             directory=temporary_motion_dir(prefix='fusionvrm-mcp-')
             try:
                 settings=c.text_motion.settings()
-                if realtime:settings['timeout']=min(60,float(settings['timeout']))
+                if realtime:settings['timeout']=min(55,float(settings['timeout']))
                 result=c.text_motion.generate(prompt,duration,save=False,preview_dir=directory.name,override=settings)
                 return result,directory
             except BaseException:
                 directory.cleanup();raise
-        result,directory=await asyncio.to_thread(generate_preview)
+        deadline=time.monotonic()+15
+        while True:
+            task=asyncio.create_task(asyncio.to_thread(generate_preview))
+            try:
+                result,directory=await asyncio.shield(task)
+                break
+            except asyncio.CancelledError:
+                # The HTTP worker may finish later; it owns the temporary directory.
+                def discard(f):
+                    try: _,d=f.result();d.cleanup()
+                    except BaseException:pass
+                task.add_done_callback(discard)
+                raise
+            except RuntimeError as exc:
+                if not realtime or str(exc)!='Motion generation already in progress' or time.monotonic()>=deadline:raise
+                await asyncio.sleep(.1)
         try:
             path=Path(result.pop('path'))
             result['playback']=await c.call('motion',url=path.as_uri(),name=result['name'],loop=False,fade=.25,speed=1.0)
             return result
-        finally:directory.cleanup()
+        finally:
+            directory.cleanup()
     @m.tool()
     def list_characters()->list[str]:return list(assets('characters','.vrm'))
     @m.tool()

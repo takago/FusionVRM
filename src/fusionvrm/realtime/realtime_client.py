@@ -27,7 +27,14 @@ class Outbox:
     def get_nowait(self):
         with self.lock:
             if not self.items:raise queue.Empty
-            e=self.items.popleft()
+            # A local cancellation may overtake queued PCM, but never a preceding
+            # protocol control (e.g. user item, commit, response.create).
+            index=0
+            for i,item in enumerate(self.items):
+                if not self.is_audio(item):
+                    if item.get('type')=='local.cancel_response':index=i
+                    break
+            e=self.items[index];del self.items[index]
             if self.is_audio(e):self.audio_count-=1
             else:self.control_count-=1
             return e
@@ -169,6 +176,15 @@ class Transport:
                 source=('text' if self.cfg.get('text_test') else 'audio')+':'+uuid.uuid4().hex[:8]
                 interrupted=RecentIds(); current_response=None
                 pending_calls=[];sent_calls=set();continuation_requested=False
+                request_id=None;response_deadline=None
+                start_timeout=float(self.cfg.get('response_start_timeout',45))
+                idle_timeout=float(self.cfg.get('response_idle_timeout',120))
+                async def request_response(event):
+                    nonlocal continuation_requested,request_id,response_deadline
+                    event=dict(event);event.setdefault('event_id','evt_'+uuid.uuid4().hex)
+                    request_id=event['event_id'];continuation_requested=True
+                    response_deadline=time.monotonic()+start_timeout
+                    await ws.send(json.dumps(event))
                 modality=['text'] if self.cfg.get('text_test') else ['audio']
                 async def cleanup_camera():
                     async with camera_lock:
@@ -200,18 +216,24 @@ class Transport:
                     if not await wait_cleanup():return
                     if turns:turns.reset()
                     camera_for_next=False
-                    continuation_requested=True
-                    await ws.send(json.dumps({'type':'response.create','response':{'output_modalities':modality}}))
+                    await request_response({'type':'response.create','response':{'output_modalities':modality}})
                     LOG.add(source,'音声応答生成要求')
                 async def complete(calls, playback_gate=None):
                     nonlocal continuation_requested
                     if playback_gate is not None:
-                        deadline=time.monotonic()+30
+                        deadline=time.monotonic()+float(self.cfg.get('preamble_timeout',30))
                         while not playback_gate.is_set() and time.monotonic()<deadline:
                             await asyncio.sleep(.02)
                         if not playback_gate.is_set():
                             LOG.add(source,'作業前音声の再生確認タイムアウト')
-                            await ws.close(code=1011,reason='tool preamble playback timeout');return
+                            for item in calls:
+                                cid=item['call_id']
+                                await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'preamble_playback_timeout','retryable':False})}}))
+                                sent_calls.add(cid)
+                            turns.final_requested=True
+                            self.event(self,{'type':'local.tool_failed'})
+                            await request_response({'type':'response.create','response':{'output_modalities':modality,'tool_choice':'none'}})
+                            return
                         LOG.add(source,'作業前音声の再生待ち完了')
                     start=time.monotonic()
                     for item in calls:LOG.add(source,'実行要求',name=item.get('name'),call_id=item.get('call_id'),arguments=item.get('arguments'))
@@ -239,8 +261,7 @@ class Transport:
                         if turns.rounds>=8 or turns.terminal or turns.camera_repeated:
                             response['tool_choice']='none'
                             turns.final_requested=True
-                        continuation_requested=True
-                        await ws.send(json.dumps({'type':'response.create','response':response}))
+                        await request_response({'type':'response.create','response':response})
                         LOG.add(source,'応答継続要求',round=turns.rounds,tool_choice=response.get('tool_choice','auto'))
                 async def abort_pending():
                     nonlocal pending,pending_calls,sent_calls
@@ -254,7 +275,7 @@ class Transport:
                             await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user'})}}))
                     return True
                 async def receive():
-                    nonlocal pending,current_response,pending_calls,sent_calls,continuation_requested,camera_for_next,turn_task
+                    nonlocal pending,current_response,pending_calls,sent_calls,continuation_requested,camera_for_next,turn_task,request_id,response_deadline
                     async for raw in ws:
                         e=json.loads(raw)
                         if e.get('type')=='session.created':
@@ -271,6 +292,15 @@ class Transport:
                         if turns and kind=='session.updated':
                             remote=e.get('session',{}).get('tools')
                             LOG.add(source,'session.updated受信',tools_returned=len(remote) if isinstance(remote,list) else '未提示')
+                        if kind=='error':
+                            err=e.get('error') or {}
+                            # Match explicit request errors; some compatible servers omit event_id.
+                            if continuation_requested and (err.get('event_id')==request_id or (not err.get('event_id') and not current_response)):
+                                continuation_requested=False;request_id=None;response_deadline=None
+                            if self.cfg.get('text_test') and current_response:
+                                interrupted.add(current_response);current_response=None;response_deadline=None
+                        if current_response and e.get('response_id')==current_response and kind.startswith('response.'):
+                            response_deadline=time.monotonic()+idle_timeout
                         if turns and kind=='error':
                             LOG.add(source,'サーバエラー',code=(e.get('error') or {}).get('code'),error_type=(e.get('error') or {}).get('type'))
                             if self.cfg.get('text_test'):
@@ -290,7 +320,7 @@ class Transport:
                                 await ws.send(json.dumps(cancel))
                                 LOG.add(source,'予期しない応答を中断',response_id=rid)
                                 continue
-                            current_response=rid;continuation_requested=False;camera_for_next=False
+                            current_response=rid;continuation_requested=False;camera_for_next=False;request_id=None;response_deadline=time.monotonic()+idle_timeout
                             LOG.add(source,'response.created',response_id=rid)
                         if kind=='input_audio_buffer.speech_started' and self.cfg['interrupt']:
                             if turn_task and not turn_task.done():turn_task.cancel()
@@ -300,7 +330,7 @@ class Transport:
                                 cancel={'type':'response.cancel'}
                                 if current_response:cancel['response_id']=current_response
                                 if controlled_audio:await ws.send(json.dumps(cancel))
-                            current_response=None;continuation_requested=False
+                            current_response=None;continuation_requested=False;request_id=None;response_deadline=None
                             schedule_cleanup()
                             if turns and not controlled_audio:turns.reset()
                         if kind=='conversation.item.input_audio_transcription.completed':
@@ -315,9 +345,10 @@ class Transport:
                             rid=e.get('response',{}).get('id')
                             if rid and rid in done_ids:continue
                             if rid:done_ids.add(rid)
-                            if rid==current_response:current_response=None
                             if rid in interrupted:
                                 self.event(self,e);continue
+                            if current_response and rid!=current_response:continue
+                            if rid==current_response:current_response=None;response_deadline=None
                         if turns and kind=='response.done' and e.get('response',{}).get('id') not in interrupted:
                             calls=turns.collect(e)
                             if calls and turns.final_requested:
@@ -343,11 +374,11 @@ class Transport:
                                 pending=asyncio.create_task(guarded_complete(calls,playback_gate))
                                 continue
                         if kind=='response.done':
-                            continuation_requested=False
+                            continuation_requested=False;request_id=None;response_deadline=None
                             schedule_cleanup()
                         self.event(self,e)
                 async def send():
-                    nonlocal modality,pending,pending_calls,sent_calls,current_response,continuation_requested,camera_for_next,turn_task
+                    nonlocal modality,pending,pending_calls,sent_calls,current_response,continuation_requested,camera_for_next,turn_task,request_id,response_deadline
                     while True:
                         try:e=self.out.get_nowait()
                         except queue.Empty:await asyncio.sleep(.01);continue
@@ -364,7 +395,7 @@ class Transport:
                                 cancel={'type':'response.cancel'}
                                 if rid:cancel['response_id']=rid
                                 await ws.send(json.dumps(cancel))
-                            current_response=None;continuation_requested=False
+                            current_response=None;continuation_requested=False;request_id=None;response_deadline=None
                             schedule_cleanup()
                             self.event(self,{'type':'local.response_cancelled','response_id':rid})
                             continue
@@ -385,9 +416,24 @@ class Transport:
                             schedule_cleanup()
                             if not await wait_cleanup():return
                             modality=e.get('response',{}).get('output_modalities',modality)
-                            camera_for_next=False;continuation_requested=True
+                            camera_for_next=False
+                            await request_response(e);continue
                         await ws.send(json.dumps(e))
-                tasks=[asyncio.create_task(receive()),asyncio.create_task(send())]
+                async def watchdog():
+                    nonlocal current_response,continuation_requested,request_id,response_deadline
+                    while True:
+                        await asyncio.sleep(.1)
+                        if response_deadline is None or time.monotonic()<response_deadline:continue
+                        rid=current_response
+                        if rid:interrupted.add(rid)
+                        current_response=None;continuation_requested=False;request_id=None;response_deadline=None
+                        cancel={'type':'response.cancel'}
+                        if rid:cancel['response_id']=rid
+                        await ws.send(json.dumps(cancel))
+                        schedule_cleanup()
+                        self.event(self,{'type':'local.response_cancelled','response_id':rid,'reason':'timeout'})
+                        self.event(self,{'type':'error','error':{'message':'応答タイムアウト．再度話しかけてください．'}})
+                tasks=[asyncio.create_task(receive()),asyncio.create_task(send()),asyncio.create_task(watchdog())]
                 try:
                     done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
                     for t in done:t.result()

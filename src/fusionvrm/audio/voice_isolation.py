@@ -94,6 +94,9 @@ class VoiceIsolation:
             except queue.Empty: break
         return b''.join(chunks)
 
+    def diagnostics(self):
+        return dict(input=self.inq.qsize(),output=self.outq.qsize(),mean_ms=1000*self.inference_seconds/max(1,self.calls),max_ms=1000*self.max_inference_seconds)
+
     def close(self):
         self.stop_event.set()
         self.thread.join(timeout=1)

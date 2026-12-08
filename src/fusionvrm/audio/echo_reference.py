@@ -66,6 +66,11 @@ class MonitorReference:
         self.buffer.clear()
 
     def _run(self):
+        while not self.stop_event.is_set():
+            self._capture_once()
+            if self.stop_event.wait(2):break
+
+    def _capture_once(self):
         from fusionvrm.audio.audio_monitor import resolve_source
         proc=None
         try:

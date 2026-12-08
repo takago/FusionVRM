@@ -2,7 +2,8 @@
 
 ```bash
 source .venv/bin/activate
-PYTHONPATH=src python -m unittest discover -s tests -v
+python -m pip install pytest
+PYTHONPATH=src python -m pytest -q tests
 node --test tests/*.mjs
 ./build.sh
 ```

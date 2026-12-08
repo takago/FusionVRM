@@ -8,6 +8,10 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 
 外部AIサーバと連携することで，キャラクターごとに性格や声を設定したり，会話に合わせたモーションを生成したりできます．AIサーバを用意せず，VRMビューアやPC音声に連動するデスクトップキャラクターとして利用することもできます．
 
+**対応環境：Linux / X11，Python 3.11以上（3.12推奨）**．
+
+[インストール](#インストールlinux-mint--ubuntu) ｜ [初回起動](#3初回起動の準備新規利用者) ｜ [音声対話とテスト](#音声対話の設定と確認) ｜ [開発者向け](#開発者向け) ｜ [ドキュメント](#ドキュメント)
+
 ## デモ動画
 
 [FusionVRMの動画を見る（YouTube）](https://www.youtube.com/watch?v=Lx7I9qF3LtU)
@@ -16,6 +20,8 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 
 - **キャラクター管理**：複数のVRMモデル，性格，話し方，音声を登録し，メニューから切り替え．
 - **リアルタイム音声対話**：OpenAI互換Realtime APIを利用した会話，リップシンク，WebRTC AEC3によるエコー除去（PC再生音のモニター参照に対応）．
+- **登録話者音声抽出**：VoxLock（INT8・CPU）により登録した話者の音声を抽出．
+- **音声入力テスト**：マイク，AEC3，VoxLock，ローカルVADの比較・試聴・WAV保存．
 - **PC音声連動**：PCの再生音声に合わせたリップシンクと，発話内容に応じた表情・身体動作．
 - **AIモーション**：Text-to-VRMAによる自然言語からの身体動作の毎回新規生成．登録済みVRMAは手動で再生可能．
 - **デスクトップ描画**：X11環境で全モニターを覆う単一の透明な描画空間を利用し，モニター間を移動できるキャラクター表示．
@@ -24,12 +30,11 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 - **ボード表示**：半透明・フレーム切り替え可能なボード上にWebページ，HTML，画像，動画，JavaScriptコンテンツを表示．ローカルのKiwixなどへのアクセス時もOSのプロキシ除外設定を参照．
 - **Realtime Function Calling**：会話用LLMからローカルのボード・身体動作・表情を操作（対応サーバが必要，既定OFF）．修正可能なツールエラーでは最大2回の再試行を促し，失敗が続く場合は短い音声応答を要求．
 - **MCPによる外部制御**：外部アプリケーションやLLMから表情，身体動作，ボードなどを操作．
-
 - **FusionVRM Vision（開発版）**：カメラ・画像・クリップボード・画面入力と，必要時のAI撮影．カメラ取得は別プロセス（UNIXドメインソケット），カメラ画像は一時的な会話情報として管理します．[使い方](docs/user/vision.md)．
 
 ## 動作環境
 
-Linux Mint（X11推奨），Python 3.12推奨（3.11以上）を想定しています．FusionVRM本体にCUDAやPyTorchは不要です．AIの推論は別途用意するAPIサーバで実行します．
+Linux Mint（X11推奨），Python 3.12推奨（3.11以上）を想定しています．FusionVRM本体にCUDAやPyTorchは不要です．会話LLM，STT，TTS，モーション生成は別途用意するAPIサーバで実行します．VoxLockとローカルSilero VADはCPUで実行します．
 
 ### 必要な外部サービス
 
@@ -113,11 +118,47 @@ fusionvrm
 | 表示・非表示 | トレイアイコンを左クリック |
 | アバターの追加 | メニューの「キャラクター」→「キャラクター管理…」 |
 
-### 5．音声対話を利用する場合（任意）
+## 音声対話の設定と確認
 
 対応するRealtime APIサーバを用意し，「設定」→「リアルタイムチャット設定…」で接続先，モデルID，APIキー，マイク・スピーカーを設定します．キャラクター管理でVoice IDや性格を設定し，「リアルタイムチャットモード」に切り替えます．[OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) を接続先として利用できます．詳しくは [音声対話ガイド](docs/user/realtime.md) を参照してください．VADモデルが必要な場合は `fusionvrm --download-vad` で取得できます．
 
-### 設定・アバターの保存場所
+### 音声処理の設定
+
+通常の会話では，マイク → AEC3 → VoxLock（任意）→ Realtime API → サーバ側VAD・STT → LLM・TTS の順で処理します．AEC3とVoxLockは独立した設定です．
+
+| 設定 | 初期値・用途 |
+|---|---|
+| WebRTC AEC3 | ON．再生音の回り込みを抑制 |
+| PC再生音もエコー除去する | ON．選択した出力のモニターを参照 |
+| VoxLock | OFF．録音・登録してから有効化 |
+| VAD閾値 / 発話開始 / 発話前保持 / 発話終了 | 0.5 / 160ms / 300ms / 400ms |
+| Function Calling | OFF．身体・ボード・カメラ等の操作を許可する場合にON |
+
+### VoxLock（登録話者音声抽出）
+
+1. Realtime Chatを停止し，「リアルタイムチャット設定…」を開きます．
+2. YouTube等の再生を止め，静かな場所で「5秒録音・登録」を押して話します．
+3. 「VoxLock（登録話者のみ抽出）」をONにし，保存して再接続します．
+
+標準はINT8・CPUです．開発用 `setup.sh` はモデルを事前取得します．手動取得は `.venv/bin/voxlock download`，pipx版は `~/.local/share/pipx/venvs/fusionvrm/bin/voxlock download`（既定のpipx配置先の場合）で実行できます．実際のpipx環境は `pipx list` で確認してください．登録音声はローカルに保存し，Gatewayへ登録音声そのものは送信しません．登録削除で消去できます．話者抽出は本人認証ではなく，別の話者の声が残る場合もあります．障害時に未処理音声へ勝手に切り替えることはありません．
+
+### 音声入力テスト
+
+「テスト」→「音声入力テスト…」を開き，最大30秒間の音声を録音します．Gatewayへの接続は不要です．各段階の波形・音量・発話区間・推論時間を確認し，個別に試聴・WAV保存できます．例えば発話の最初の音が認識されない場合，マイク入力とAEC3後・VoxLock後を聴き比べます．ローカルSilero VADはGateway側の判定と同一ではありません．再テストは録音済みのAEC3出力を使用し，AEC3を再計算しません．
+
+### 会話が不安定な場合
+
+| 症状 | 確認方法 |
+|---|---|
+| 発話が欠ける | 音声入力テストで各段階を比較．VAD閾値・発話前保持を確認 |
+| YouTubeの音を認識する | PC再生音参照の設定・出力先・AEC3参照一致率を確認．必要ならVoxLockを有効化 |
+| AIが無言になる | 会話ログとFunction Callingモニターを確認．中断して再度話しかける |
+| モーション生成失敗 | Text-to-VRMA接続先とサーバログを確認 |
+| 起動・ビルド失敗 | `fusionvrm --doctor`，[トラブルシューティング](docs/user/troubleshooting.md) |
+
+v0.14.9ではマイク側のAEC3・VoxLock・送信準備を専用スレッドで処理し，応答タイムアウトからの復旧，作業前音声の再生待ち失敗時の接続維持，明示的モーション優先を改善しました．詳細は [変更内容](BUILD_STATUS.md) を参照してください．
+
+## 設定・アバターの保存場所
 
 | 保存先（XDG既定値） | 内容 |
 |---|---|
@@ -127,6 +168,7 @@ fusionvrm
 | `~/.local/share/fusionvrm/characters/` | VRMの推奨配置先 |
 | `~/.local/share/fusionvrm/motions/` | VRMAモーション |
 | `~/.local/share/fusionvrm/models/` | VADモデル等 |
+| `~/.local/share/fusionvrm/voice/enrollment.wav` | VoxLock登録音声（個人情報として管理） |
 | `~/.cache/fusionvrm/` | キャッシュ |
 | `~/.local/state/fusionvrm/` | 状態保存用 |
 
@@ -134,7 +176,7 @@ fusionvrm
 
 起動できない場合は `fusionvrm --doctor` で依存関係を確認し，[トラブルシューティング](docs/user/troubleshooting.md) を参照してください．
 
-### 更新・アンインストール
+## 更新・アンインストール
 
 ```bash
 # 更新
@@ -149,9 +191,30 @@ pipx uninstall fusionvrm
 
 設定やVRM・VRMAは削除されません．メニュー登録は任意で，管理者権限は不要です．
 
-### 開発者向け
+## 開発者向け
 
-ソースZIPから開発する場合は [開発環境の構築](docs/development/setup.md) を参照してください．リリース前には `./build.sh` を実行し，`package-lock.json` と `src/fusionvrm/resources/dist/` をGitに登録します．ビルド済みレンダラーがない，または古いソースからのpipxインストールは安全のため停止します．
+一般利用者向けのpipx導入とは異なり，開発にはNode.jsとnpmが必要です（Node.js 22推奨）．
+
+```bash
+git clone https://github.com/takago/FusionVRM.git
+cd FusionVRM
+./setup.sh
+source .venv/bin/activate
+python main.py
+```
+
+`setup.sh` はPython依存関係，VoxLock標準モデル，npm依存関係，レンダラー，ローカルVADモデルを準備します．VAD取得を省く場合は `./setup.sh --no-vad` を利用できます．
+
+ソースを変更し，動作確認が済んだら次を実行します．
+
+```bash
+./build.sh && pipx install --force .
+git add -A
+git add -f package-lock.json src/fusionvrm/resources/dist/
+git status
+```
+
+`build.sh` はレンダラーとPython wheelを生成します．npmのオプション依存関係に関する不整合を避けるため `npm install --include=optional` を使用しています．GitHubからpipxで導入できるよう，`package-lock.json` とビルド済みレンダラーを必ずコミットしてください．ソースZIPにはこれらを含まない場合があります．詳しくは [開発環境の構築](docs/development/setup.md) と [テスト・配布](docs/development/release.md) を参照してください．
 
 ## ドキュメント
 
@@ -162,10 +225,3 @@ pipx uninstall fusionvrm
 
 MITライセンス（[LICENSE](LICENSE)）．第三者ライブラリ・モデルの条件は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください．VRM・VRMA素材は同梱しません．
 
-### VoxLock（登録話者音声抽出，v0.14.7）
-
-リアルタイムチャットを停止した状態で設定を開き，静かな環境で「5秒録音・登録」を実行してください．「VoxLock（登録話者のみ抽出）」を有効にして保存し，会話を開始します．初回起動時はモデルのダウンロードと初期化に時間がかかる場合があります．事前取得は `.venv/bin/voxlock download`（pipx環境では `pipx runpip fusionvrm` で依存関係を確認し，その環境の voxlock コマンドを利用）で行えます．登録音声は `$XDG_DATA_HOME/fusionvrm/voice/enrollment.wav`（既定 `~/.local/share/fusionvrm/voice/enrollment.wav`）に保存され，登録削除で消去できます．AEC3後の24kHz音声を16kHzに変換してINT8 CPU推論し，24kHzに戻してGatewayに送ります．未登録・推論エラー時に未処理音声へ自動で切り替えることはありません．VoxLockを無効にすれば従来動作になります．話者抽出は本人認証ではなく，他の話者の声が残ることもあります．
-
-### 音声入力テスト（v0.14.8）
-
-「テスト」→「音声入力テスト…」から，Gatewayに接続せずマイク・AEC3・VoxLock・ローカルSilero VADを比較できます．最大30秒の録音，波形，VAD区間，試聴，WAV保存，推論時間を利用できます．同じ録音でVoxLock/VADを再テストできます．AEC3は録音時の処理結果を再利用し，再計算はしません．ローカルVADはGatewayの判定と完全には一致しません．`setup.sh` は標準INT8モデルも事前取得します．取得に失敗した場合は警告を出して続行します．

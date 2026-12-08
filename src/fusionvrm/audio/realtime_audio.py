@@ -9,7 +9,7 @@ import numpy as np
 from fusionvrm.audio.playback_ledger import PlaybackLedger
 
 RATE = 24000
-PLAYBACK_SECONDS = 600
+PLAYBACK_SECONDS = 60
 
 def devices(capture):
     import sounddevice as sd
@@ -57,6 +57,7 @@ def pcm(x):return np.clip(np.rint(x),-32768,32767).astype('<i2').tobytes()
 class AudioIO:
     def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0,aec_monitor=False,aec_monitor_source='default'):
         self.aec=None;self.duplex=None;self.aec_delay=aec_delay
+        self.reference_hits=0;self.reference_misses=0
         self.monitor=None;self.aec_pending=deque(maxlen=128);self.reference_mode=None;self.reference_note_at=0.
         self.lock=threading.Lock();self.input=queue.Queue(128);self.notes=queue.Queue(64);self.pending=bytearray();self.level=0.;self.playing=False;self.source=None;self.sink=None
         self.ledger=PlaybackLedger();self.audio_key=None;self.dropped_bytes=0; self.played_bytes=0; self.high_water=0; self.played_valid=True
@@ -162,6 +163,8 @@ class AudioIO:
                 f=np.frombuffer(far,dtype='<i2').reshape(-1,self.out_fmt[1]).astype(np.float32).mean(axis=1).astype(np.int16)
                 if monitor is not None:
                     ref=monitor.buffer.take(stamp,time.monotonic())
+                    if ref is not None:self.reference_hits=getattr(self,'reference_hits',0)+1
+                    else:self.reference_misses=getattr(self,'reference_misses',0)+1
                     mode='monitor' if ref is not None else 'local'
                     now=time.monotonic()
                     if mode!=self.reference_mode and (self.reference_mode is None or now-getattr(self,'reference_note_at',0.)>=2.):

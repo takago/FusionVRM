@@ -124,7 +124,8 @@ class Autonomous:
         with self.lock:
             if not self.realtime:self.reset()
     def motion_blocked(self):
-        return getattr(self,"user_motion",None) is not None and self.user_motion.blocked()
+        return ((getattr(self,"user_motion",None) is not None and self.user_motion.blocked()) or
+                bool(getattr(getattr(self.ctl,"text_motion",None),"priority_pending",lambda:False)()))
     def set_realtime(self,value):
         if not value and hasattr(self,"user_motion"):self.user_motion.cancel()
         with self.lock:
@@ -164,7 +165,7 @@ class Autonomous:
                 a=self.cfg['autonomous'];e=self.cfg['expression']
                 if a['emotion_enabled']:self.ctl.dispatch.emit(dict(op='emotion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,name=d['expression'],value=d['intensity']*e['intensity'],duration=e['duration'],fade_in=e['fade_in'],fade_out=e['fade_out']))
                 if a['motion_enabled'] and not self.motion_blocked() and time.monotonic()-self.last_motion>=a['motion_interval'] and not self.ctl.snapshot()['motion']:
-                    choice=select_motion(d,self.cfg) or (('registered',d['motion_description'],None) if d['motion_description'] else None)
+                    choice=select_motion(d,self.cfg)
                     if not choice:self.log('動作見送り: 動作指定なし，または生成API無効')
                     if choice:
                         kind,prompt,duration=choice
@@ -191,7 +192,7 @@ class Autonomous:
                     temp=temporary_motion_dir(prefix='fusionvrm-auto-')
                     try:
                         t=time.monotonic()
-                        r=self.ctl.text_motion.generate(prompt,duration,override=motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name)
+                        r=self.ctl.text_motion.generate(prompt,duration,override=motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,autonomous=True)
                         self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
                     except Exception as exc:
                         self.log('生成失敗: '+str(exc)[:200])

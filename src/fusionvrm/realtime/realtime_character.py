@@ -48,7 +48,7 @@ class RealtimeCharacter:
             self.flush()
 
     def flush(self):
-        if self.active and self.text.strip() and self.text != self.submitted:
+        if self.active and self.text.strip() and not self.submitted:
             self.submitted = self.text
             self.window.autonomy.feed_realtime_text(self.text)
 
