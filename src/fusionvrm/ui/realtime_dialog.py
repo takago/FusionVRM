@@ -147,7 +147,11 @@ class RealtimeDialog(QDialog):
         elif kind=='conversation.item.deleted':self.status.setText('会話中')
         elif kind=='conversation.item.input_audio_transcription.completed':
             text=(e.get('transcript') or '').strip()
-            if not text:return
+            if not text:
+                self.listening=False
+                if self.progress.phase in ('listen','recognize'):self.progress.clear()
+                if not self.progress.response:self.status.setText('会話中')
+                return
             self.character.user(text,interrupt=self.cfg['interrupt'],explicit_motion=not bool(t.tools))
             self.log.appendPlainText('User：'+text);self.status.setText('応答生成中')
         elif kind=='response.created':
@@ -183,6 +187,8 @@ class RealtimeDialog(QDialog):
         try:
             if not self.ready and time.monotonic()>self.deadline:raise RuntimeError('接続タイムアウト')
             self.audio.check()
+            if self.progress.expire_recognition():
+                self.listening=False;self.status.setText('会話中')
             while True:
                 try:self.log.appendPlainText(self.audio.notes.get_nowait())
                 except queue.Empty:break

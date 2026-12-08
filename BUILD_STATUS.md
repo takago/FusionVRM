@@ -1,7 +1,6 @@
-# v0.13.8 ソースアーカイブの検証状況
+# v0.13.9 ソースアーカイブの検証状況
 
-- v0.13.7を基にローカルFunction Callingの回復処理，頭上表示，安全なエラー詳細，再試行上限，READMEと利用者ガイドを更新．
-- Python単体・模擬WebSocketテスト148件，JavaScriptテスト10件成功．
-- 実際のGateway・LLMによる修正・音声応答，Linux Mint GUI，配布wheelは未検証．
-- Gateway内部のMCPツールは変更していない．再試行のツール選択はLLM依存．
-- ビルド済みレンダラーとpackage-lock.jsonは未収録．開発環境で `./build.sh` を実行し，`package-lock.json` と `src/fusionvrm/resources/dist/` をGitに登録してください．
+- v0.13.8を基に，全モニターの外接矩形による透明描画領域，画面構成の変化への追従，空の音声認識結果・項目破棄時の状態解除を追加．認識完了通知がない場合は30秒で認識表示を解除する．
+- Python単体・模擬WebSocketテスト150件，JavaScriptテスト10件成功．
+- Linux Mint実機の複数モニター，混在DPI，GPUの最大描画サイズ，実際のGatewayによる空認識イベントは未検証．ボード実装とレンダラーは変更していない．
+- ビルド済みレンダラーとpackage-lock.jsonは未収録．開発環境で `./build.sh` を実行してください．

@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QTimer
+from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QRect, QTimer
 from PySide6.QtGui import QImage, QPixmap, QIcon, QColor, QCursor, QActionGroup, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox, QDialog, QVBoxLayout, QPlainTextEdit, QLabel
 from PySide6.QtWebChannel import QWebChannel
@@ -28,7 +28,7 @@ from fusionvrm.motion.autonomous import Autonomous
 from fusionvrm.board.board import BrowserTest
 from fusionvrm.ui.realtime_chat_test import RealtimeChatTest
 from fusionvrm.board.browser_proxy import BrowserProxy
-from fusionvrm.character.view_geometry import DEFAULT_ASPECTS, width_for, centered_x, stage_anchor, stage_height
+from fusionvrm.character.view_geometry import DEFAULT_ASPECTS, width_for, centered_x, stage_anchor, stage_height, desktop_bounds, visible_anchor
 
 from fusionvrm.character.character_controller import Controller, Bridge
 from fusionvrm.character.character_profiles import active, migrate, model_path
@@ -85,9 +85,9 @@ class Window(QWebEngineView):
         if desktop_stage and self.shape and free_window and not safe_view and QSystemTrayIcon.isSystemTrayAvailable():
             screen=QApplication.screenAt(self.avatar_anchor) or QApplication.primaryScreen()
             if screen is not None:
-                area=screen.availableGeometry()
-                self.avatar_anchor=QPoint(*stage_anchor(self.avatar_anchor.x(),self.avatar_anchor.y(),area.x(),area.y(),area.width(),area.height()))
-                self.avatar_height=stage_height(self.avatar_height,area.height())
+                rects=self.screen_rects()
+                area=QRect(*desktop_bounds(rects))
+                self.avatar_anchor=QPoint(*visible_anchor(self.avatar_anchor.x(),self.avatar_anchor.y(),rects))
                 # Install an empty input region before exposing a screen-sized surface.
                 if self.shape.apply(int(self.winId()),[]):
                     self.desktop_stage=True
@@ -113,6 +113,8 @@ class Window(QWebEngineView):
         self._tray_hidden=False
         self.tray=QSystemTrayIcon(QIcon(str(ROOT/'assets/fusionvrm.png')),self);self.traymenu=QMenu();self.traymenu.aboutToShow.connect(self.refresh_tray_menu);self.tray.setContextMenu(self.traymenu);self.tray.show();self.tray.activated.connect(self.tray_activated);self.refresh_tray_menu()
         self.feedback_timer=QTimer(self);self.feedback_timer.setInterval(200);self.feedback_timer.timeout.connect(self.refresh_feedback);self.feedback_timer.start()
+        self._stage_layout=None
+        if self.desktop_stage:self.refresh_stage_geometry()
         initial=config.get('operation_mode','idle' if self.audio_cfg['mode']=='off' else 'audio')
         if initial=='chat' and not config.get('realtime_auto_start',False):initial='idle'
         QTimer.singleShot(0,lambda:self.set_mode(initial if initial in ('audio','chat','idle') else 'idle'))
@@ -246,7 +248,27 @@ class Window(QWebEngineView):
         self.refresh_feedback();self.save_view()
     def send_receive_progress(self):
         self.ctl.dispatch.emit(dict(op="receive_progress",text=self._receive_label or "",can_cancel=self._can_cancel))
+    @staticmethod
+    def screen_rects():
+        return [(r.x(),r.y(),r.width(),r.height()) for screen in QApplication.screens() for r in [screen.geometry()] if r.width()>0 and r.height()>0]
+    def refresh_stage_geometry(self):
+        if not self.desktop_stage or self.quitting:return
+        rects=self.screen_rects()
+        if not rects:return
+        layout=tuple(sorted(rects))
+        if layout==self._stage_layout:return
+        self._stage_layout=layout
+        area=QRect(*desktop_bounds(rects))
+        point=QPoint(*visible_anchor(self.avatar_anchor.x(),self.avatar_anchor.y(),rects))
+        self.shape_key=None
+        if not self.shape.apply(int(self.winId()),[]):
+            self.hide();print('Desktop stage input shaping failed; use --compact-window',flush=True);return
+        self.setGeometry(area)
+        if not self.shape.apply(int(self.winId()),[]):
+            self.hide();print('Desktop stage input shaping failed; use --compact-window',flush=True);return
+        self.move_avatar(point)
     def refresh_feedback(self):
+        self.refresh_stage_geometry()
         session=self.active_realtime();phase=session.progress.phase if session else self.realtime_status_state[0]
         if phase=='error' and time.monotonic()-self.realtime_status_stamp>4:phase=''
         playing=bool(session and session.audio and session.audio.state()[0])
@@ -385,12 +407,13 @@ class Window(QWebEngineView):
             if self.desktop_stage:self.move_avatar(QPoint(x,y)-self._drag_offset)
             else:self.move(QPoint(x,y)-self._drag_offset)
     def move_avatar(self,point):
-        area=self.geometry();point=QPoint(*stage_anchor(point.x(),point.y(),area.x(),area.y(),area.width(),area.height()))
+        rects=self.screen_rects()
+        if rects:point=QPoint(*visible_anchor(point.x(),point.y(),rects))
         delta=point-self.avatar_anchor;self.avatar_anchor=point
         if self.board is not None and not delta.isNull():self.board.follow(delta)
         self.send_view();self.save_timer.start(400)
     def reset_position(self):
-        if self.desktop_stage:self.move_avatar(self.geometry().center())
+        if self.desktop_stage:self.move_avatar((QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else self.geometry()).center())
         else:
             area=(self.screen() or QApplication.primaryScreen()).availableGeometry()
             self.move(area.center()-QPoint(self.width()//2,self.height()//2))

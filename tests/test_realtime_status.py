@@ -74,3 +74,16 @@ class StatusTests(unittest.TestCase):
         self.assertIn('button.setAutoDefault(False);button.setDefault(False)',src)
         self.assertIn('self.input.returnPressed.connect(self.send)',src)
         self.assertIn('Qt.Key.Key_Return, Qt.Key.Key_Enter',src)
+
+    def test_empty_or_discarded_audio(self):
+        for event in ('conversation.item.input_audio_transcription.completed','conversation.item.deleted'):
+            self.event('input_audio_buffer.speech_started')
+            self.event('input_audio_buffer.speech_stopped')
+            self.event(event,transcript='  ')
+            self.assertEqual(self.s.phase,'')
+        self.event('input_audio_buffer.speech_stopped')
+        self.now+=29
+        self.assertFalse(self.s.expire_recognition())
+        self.now+=1
+        self.assertTrue(self.s.expire_recognition())
+        self.assertEqual(self.s.phase,'')

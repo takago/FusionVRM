@@ -69,6 +69,9 @@ class RealtimeStatus:
         elif kind == 'conversation.item.input_audio_transcription.completed':
             if not self.response:
                 self.set('think') if (e.get('transcript') or '').strip() else self.clear()
+        elif kind == 'conversation.item.deleted':
+            if self.phase in ('listen', 'recognize') and not self.response:
+                self.clear()
         elif kind == 'response.created':
             self.response = (e.get('response') or {}).get('id')
             self.set('tool_failed' if self.tool_failed else ('retry' if self.retrying else ('answer' if self.followup else 'think')))
@@ -103,6 +106,13 @@ class RealtimeStatus:
                     self.set('tool')
             elif kind == 'response.function_call_arguments.done':
                 self.set(tool_phase(e.get('name')))
+
+    def expire_recognition(self, timeout=30):
+        # Some servers discard empty audio without emitting transcription.completed.
+        if self.phase == 'recognize' and not self.response and self.started is not None and self.clock()-self.started >= timeout:
+            self.clear()
+            return True
+        return False
 
     def receive_label(self):
         elapsed = 0 if self.started is None else self.clock()-self.started
