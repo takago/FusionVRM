@@ -11,6 +11,7 @@ from fusionvrm.realtime.realtime_preferences import preferences
 from fusionvrm.character.character_profiles import session_config, common_config
 from fusionvrm.realtime.realtime_character import RealtimeCharacter
 from fusionvrm.realtime.realtime_status import RealtimeStatus
+from fusionvrm.realtime.preamble import PlaybackGate
 from fusionvrm.audio.audio_device_diagnostics import AudioDeviceTest
 
 class RealtimeDialog(QDialog):
@@ -20,6 +21,7 @@ class RealtimeDialog(QDialog):
         super().__init__(window);self.window=window;self.ctl=window.ctl;self.setWindowTitle('リアルタイムチャット設定');self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);self.resize(650,780)
         self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.capture_buf=bytearray();self.owns_audio=False
         self.character=RealtimeCharacter(window)
+        self.preamble=PlaybackGate()
         self.progress=RealtimeStatus(window.show_realtime_status)
         cfg=preferences(DEFAULTS,window.config.get('realtime',{}));layout=QVBoxLayout(self);form=QFormLayout();layout.addLayout(form);self.fields={}
         for key,label in [('url','接続先URL'),('model','Realtimeモデル')]:
@@ -39,11 +41,17 @@ class RealtimeDialog(QDialog):
             w=QDoubleSpinBox() if key=='threshold' else QSpinBox();w.setRange(lo,hi)
             if key=='threshold':w.setSingleStep(.05)
             w.setValue(cfg[key]);self.fields[key]=w;form.addRow(label,w)
-        for key,label in [('function_calling','Function Calling（ローカルのボード・身体操作を許可）'),('interrupt','発話開始による割り込み'),('mute_playback','再生中はマイク送信を抑止（エコー対策）'),('aec','WebRTC AEC3（全二重対話）')]:
+        for key,label in [('function_calling','Function Calling（ローカルのボード・身体操作を許可）'),('interrupt','発話開始による割り込み'),('mute_playback','再生中はマイク送信を抑止（エコー対策）'),('aec','WebRTC AEC3（全二重対話）'),('aec_monitor','PC再生音もエコー除去する')]:
             w=QCheckBox(label);w.setChecked(cfg[key]);self.fields[key]=w;layout.addWidget(w)
+        self.fields['aec_monitor_source']=QLineEdit(str(cfg['aec_monitor_source']));form.addRow('AEC参照モニター（default / .monitor名）',self.fields['aec_monitor_source'])
         self.fields['aec_delay']=QSpinBox();self.fields['aec_delay'].setRange(-200,200);self.fields['aec_delay'].setValue(cfg['aec_delay']);form.addRow('AEC遅延補正（ms）',self.fields['aec_delay'])
         self.fields['aec'].toggled.connect(lambda enabled:self.fields['mute_playback'].setEnabled(not enabled))
         self.fields['mute_playback'].setEnabled(not cfg['aec'])
+        def update_monitor(*args):
+            enabled=self.fields['aec'].isChecked()
+            self.fields['aec_monitor'].setEnabled(enabled)
+            self.fields['aec_monitor_source'].setEnabled(enabled and self.fields['aec_monitor'].isChecked())
+        self.fields['aec'].toggled.connect(update_monitor);self.fields['aec_monitor'].toggled.connect(update_monitor);update_monitor()
         layout.addWidget(QLabel('AEC3有効時はマイク抑止を行いません．無効時は従来の設定を使用します．'))
         row=QHBoxLayout();layout.addLayout(row);self.save_button=QPushButton('設定を保存');row.addWidget(self.save_button);self.save_button.clicked.connect(self.save_settings)
         self.status=QLabel('待機中');self.status.setWordWrap(True);layout.addWidget(self.status);self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumBlockCount(300);self.log.hide()
@@ -73,6 +81,7 @@ class RealtimeDialog(QDialog):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
                 tools=LocalTools(create_mcp(self.window.ctl,realtime=True),camera_request=self.window.request_vision_capture)
+            cfg['local_preamble_gate']=True
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
             self.window.prepare_realtime()
             self.window.config['realtime']=common_config(cfg);self.window.config['realtime_auto_start']=self.auto_start.isChecked()
@@ -80,7 +89,7 @@ class RealtimeDialog(QDialog):
             self.cfg=cfg
             if self.window.lipsync_test:self.window.lipsync_test.stop()
             self.owns_audio=True;self.character.start();self.progress.clear()
-            self.audio=AudioIO(mic,speaker,aec=cfg['aec'],aec_delay=cfg['aec_delay']);self.audio.start()
+            self.audio=AudioIO(mic,speaker,aec=cfg['aec'],aec_delay=cfg['aec_delay'],aec_monitor=cfg['aec_monitor'],aec_monitor_source=cfg['aec_monitor_source'].strip() or 'default');self.audio.start()
             self.log.appendPlainText('AEC3: '+('ON' if cfg['aec'] else 'OFF'));self.log.appendPlainText(f'音声形式：マイク {self.audio.in_fmt} / スピーカー {self.audio.out_fmt}')
             self.transport=transport;self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.capture_buf.clear();self.deadline=time.monotonic()+15
             self.set_fields_enabled(False);self.status.setText('接続中');self.timer.start();transport.start();self.window.update_mode('chat')
@@ -90,12 +99,14 @@ class RealtimeDialog(QDialog):
         self.was_playing=False;self.ctl.local_mouth(0)
         if self.audio:self.audio.clear()
     def interrupt_audio(self,t):
+        self.preamble.clear()
         self.was_playing=False;self.ctl.local_mouth(0)
         if self.audio:
             for event in self.audio.interrupt(self.response):
                 try:t.send(event)
                 except queue.Full:self.log.appendPlainText('制御送信キュー満杯')
     def stop(self):
+        self.preamble.clear()
         if self.transport:self.transport.stop();self.transport=None;self.progress.clear()
         self.timer.stop();self.ready=False;self.listening=False
         if self.audio:
@@ -107,7 +118,11 @@ class RealtimeDialog(QDialog):
         self.set_fields_enabled(True);self.status.setText('停止');self.window.realtime_stopped()
     def set_fields_enabled(self,value):
         for w in [*self.fields.values(),*self.devices.values(),self.key,self.test_button,self.save_button,self.auto_start]:w.setEnabled(value)
-        if value:self.fields['mute_playback'].setEnabled(not self.fields['aec'].isChecked())
+        if value:
+            enabled=self.fields['aec'].isChecked()
+            self.fields['mute_playback'].setEnabled(not enabled)
+            self.fields['aec_monitor'].setEnabled(enabled)
+            self.fields['aec_monitor_source'].setEnabled(enabled and self.fields['aec_monitor'].isChecked())
     def closeEvent(self,e):e.ignore();self.hide()
     def open_log(self):
         if self.log_dialog is None:
@@ -157,10 +172,10 @@ class RealtimeDialog(QDialog):
             self.character.user(text,interrupt=self.cfg['interrupt'],explicit_motion=not bool(t.tools))
             self.log.appendPlainText('User：'+text);self.status.setText('応答生成中')
         elif kind=='response.created':
-            self.character.boundary();self.response=e['response']['id'];self.response_done=False;self.item=None;self.audio_index=0;self.log.appendPlainText('AI：');self.status.setText('応答生成中')
+            self.character.boundary();self.response=e['response']['id'];self.text_stream=None;self.response_done=False;self.item=None;self.audio_index=0;self.log.appendPlainText('AI：');self.status.setText('応答生成中')
         elif kind=='response.output_item.added' and rid==self.response and e.get('item',{}).get('type')=='message':
             self.item=e['item']['id']
-        elif kind=='response.output_audio.delta' and rid not in self.blocked:
+        elif kind=='response.output_audio.delta' and rid==self.response and rid not in self.blocked:
             try:
                 raw=base64.b64decode(e['delta'],validate=True)
                 if len(raw)%2 or len(raw)>48000*120:raise ValueError('invalid or excessive audio')
@@ -169,14 +184,17 @@ class RealtimeDialog(QDialog):
                 if rid==self.response:self.audio_index=e.get('content_index',0)
                 self.audio.write(raw,response_id=rid,item_id=e.get('item_id'),content_index=e.get('content_index',0))
             except Exception:self.log.appendPlainText('音声データエラー: 該当チャンクを破棄')
-        elif kind in ('response.output_audio_transcript.delta','response.output_text.delta') and rid not in self.blocked:
-            if rid==self.response:self.character.delta(e.get('delta') or '')
+        elif kind in ('response.output_audio_transcript.delta','response.output_text.delta') and rid==self.response and rid not in self.blocked:
+            if not getattr(self,'text_stream',None):self.text_stream=kind
+            if self.text_stream!=kind:return
+            self.character.delta(e.get('delta') or '')
             cursor=self.log.textCursor();cursor.movePosition(cursor.MoveOperation.End);cursor.insertText(e.get('delta',''));self.log.setTextCursor(cursor)
         elif kind=='response.function_call_arguments.done':self.log.appendPlainText('ツール呼び出し：'+str(e.get('name','')))
         elif kind=='response.done':
             r=e['response']
             if r['id']==self.response and r['id'] not in self.blocked:
                 self.response_done=True
+                if e.get('local_playback_gate'):self.preamble.arm(e['local_playback_gate'])
                 if r.get('status') in ('cancelled','failed'):
                     self.character.boundary()
                     if self.cfg['interrupt']:self.interrupt_audio(t)
@@ -189,6 +207,7 @@ class RealtimeDialog(QDialog):
         try:
             if not self.ready and time.monotonic()>self.deadline:raise RuntimeError('接続タイムアウト')
             self.audio.check()
+            self.preamble.tick(self.audio)
             if self.progress.expire_recognition():
                 self.listening=False;self.status.setText('会話中')
             while True:

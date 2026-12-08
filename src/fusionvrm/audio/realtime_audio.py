@@ -2,6 +2,9 @@
 import threading
 import queue
 import math
+import time
+from collections import deque
+from fusionvrm.audio.echo_reference import MonitorReference, CAPTURE_HOLD
 import numpy as np
 from fusionvrm.audio.playback_ledger import PlaybackLedger
 
@@ -52,8 +55,9 @@ class Resampler:
 def pcm(x):return np.clip(np.rint(x),-32768,32767).astype('<i2').tobytes()
 
 class AudioIO:
-    def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0):
+    def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0,aec_monitor=False,aec_monitor_source='default'):
         self.aec=None;self.duplex=None;self.aec_delay=aec_delay
+        self.monitor=None;self.aec_pending=deque(maxlen=128);self.reference_mode=None;self.reference_note_at=0.
         self.lock=threading.Lock();self.input=queue.Queue(128);self.notes=queue.Queue(64);self.pending=bytearray();self.level=0.;self.playing=False;self.source=None;self.sink=None
         self.ledger=PlaybackLedger();self.audio_key=None;self.dropped_bytes=0; self.played_bytes=0; self.high_water=0; self.played_valid=True
         self.in_fmt=choose_format(mic,True,mode) if capture else None
@@ -80,6 +84,7 @@ class AudioIO:
             else:raise RuntimeError('AEC3用の共通音声形式がありません: '+str(errors[-1]))
             self.down=Resampler(rate,RATE);self.up=Resampler(RATE,rate)
             self.aec=EchoCanceller(sample_rate=rate,num_channels=1,stream_delay_ms=0)
+            if aec_monitor:self.monitor=MonitorReference(rate,aec_monitor_source,self.note)
 
     def note(self,msg):
         try:self.notes.put_nowait(str(msg))
@@ -90,7 +95,9 @@ class AudioIO:
             if self.aec is not None:
                 r,ic=self.in_fmt;_,oc=self.out_fmt
                 self.duplex=sd.RawStream(device=(self.mic,self.speaker),samplerate=r,channels=(ic,oc),dtype='int16',blocksize=r//100,latency="high",callback=self.duplex_callback)
-                self.duplex.start();return
+                self.duplex.start()
+                if self.monitor:self.monitor.start()
+                return
             if self.in_fmt:
                 r,c=self.in_fmt;self.source=sd.RawInputStream(device=self.mic,samplerate=r,channels=c,dtype='int16',blocksize=0,callback=self.capture_callback);self.source.start()
             if self.out_fmt:
@@ -118,11 +125,13 @@ class AudioIO:
         delay=max(0,min(500,round((t.outputBufferDacTime-t.inputBufferAdcTime)*1000)+self.aec_delay))
         if frames!=self.in_fmt[0]//100:
             self.note('AEC3: unexpected frame size');return
-        try:self.input.put_nowait((bytes(indata),bytes(outdata),delay))
+        stamp=time.monotonic()+max(-.5,min(0.,t.inputBufferAdcTime-getattr(t,'currentTime',t.inputBufferAdcTime)))
+        packet=(bytes(indata),bytes(outdata),delay,stamp)
+        try:self.input.put_nowait(packet)
         except queue.Full:
             try:self.input.get_nowait()
             except queue.Empty:pass
-            try:self.input.put_nowait((bytes(indata),bytes(outdata),delay))
+            try:self.input.put_nowait(packet)
             except queue.Full:pass
             self.note('AEC3: 古い音声を破棄')
     def read(self):
@@ -130,12 +139,31 @@ class AudioIO:
         while True:
             try:chunks.append(self.input.get_nowait())
             except queue.Empty:break
+        monitor=getattr(self,'monitor',None)
+        if self.aec is not None and monitor is not None:
+            # Delay only microphone processing, never the PortAudio output callback.
+            # The bounded input queue and this short hold permit monitor packets to arrive.
+            if len(self.aec_pending)+len(chunks)>self.aec_pending.maxlen:self.note('AEC3: 同期用マイクキュー満杯：古い音声を破棄')
+            self.aec_pending.extend(chunks);chunks=[];now=time.monotonic()
+            while self.aec_pending and self.aec_pending[0][3]<=now-CAPTURE_HOLD:
+                chunks.append(self.aec_pending.popleft())
         if not chunks:return b''
         if self.aec is not None:
             clean=[]
-            for near,far,delay in chunks:
+            for near,far,delay,stamp in chunks:
                 n=np.frombuffer(near,dtype='<i2').reshape(-1,self.in_fmt[1]).astype(np.float32).mean(axis=1).astype(np.int16)
                 f=np.frombuffer(far,dtype='<i2').reshape(-1,self.out_fmt[1]).astype(np.float32).mean(axis=1).astype(np.int16)
+                if monitor is not None:
+                    ref=monitor.buffer.take(stamp,time.monotonic())
+                    mode='monitor' if ref is not None else 'local'
+                    now=time.monotonic()
+                    if mode!=self.reference_mode and (self.reference_mode is None or now-getattr(self,'reference_note_at',0.)>=2.):
+                        self.note('AEC3: '+('PC再生音参照に切替' if ref is not None else 'PC再生音参照なし：従来の自アプリ参照に切替'))
+                        self.reference_mode=mode;self.reference_note_at=now
+                    if ref is not None:
+                        # Monitor already contains this application's playback. Do not add far again.
+                        f=np.frombuffer(ref,dtype='<i2').copy()
+                        delay=max(0,min(500,self.aec_delay))
                 self.aec.stream_delay_ms=delay
                 clean.append(self.aec.process(n,f))
             return pcm(self.down.process(np.concatenate(clean)))
@@ -157,6 +185,11 @@ class AudioIO:
                 self.dropped_bytes+=excess; self.played_valid=False
                 self.note(f'音声再生キュー満杯: 古い音声 {excess/(self.out_fmt[0]*self.out_fmt[1]*2):.2f}秒を破棄')
             self.pending.extend(data);self.high_water=max(self.high_water,len(self.pending))
+    def output_latency(self):
+        stream=self.duplex or self.sink
+        if stream is None:return 0.
+        value=stream.latency
+        return float(value[-1] if isinstance(value,(tuple,list)) else value)
     def diagnostics(self):
         with self.lock:
             scale=self.out_fmt[0]*self.out_fmt[1]*2 if self.out_fmt else 1
@@ -193,3 +226,6 @@ class AudioIO:
                 try:s.close()
                 except Exception as e:self.note(e)
                 setattr(self,name,None)
+        if getattr(self,'monitor',None) is not None:
+            self.monitor.close();self.monitor=None
+        if hasattr(self,'aec_pending'):self.aec_pending.clear()

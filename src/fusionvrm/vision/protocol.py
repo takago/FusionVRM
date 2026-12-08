@@ -45,14 +45,19 @@ class CameraHistory:
         self.item_id=None
         self.error=None
 
-    async def replace(self,request,exchange):
-        # Delete first: never introduce a second image if deletion is unsupported.
+    async def clear(self,exchange):
         self.error=None
         if self.item_id:
             if await exchange(delete_event(self.item_id)) != 'accepted':
                 self.error='delete_failed'
                 return False
             self.item_id=None
+        return True
+
+    async def replace(self,request,exchange):
+        # Delete first: never introduce a second image if deletion is unsupported.
+        self.error=None
+        if not await self.clear(exchange):return False
         # Remember uncertain sends too, so the next attempt cannot accumulate images.
         self.item_id=request['item']['id']
         status=await exchange(request)

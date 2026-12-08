@@ -46,7 +46,7 @@ from fusionvrm.realtime.realtime_preferences import DEFAULT_PROMPT
 from fusionvrm.network.system_proxy import resolve_proxy
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-DEFAULTS = dict(function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, threshold=.5, speech_start_ms=160, prefix_padding_ms=300, silence_duration_ms=400)
+DEFAULTS = dict(function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', threshold=.5, speech_start_ms=160, prefix_padding_ms=300, silence_duration_ms=400)
 
 def endpoint(url, model):
     p=urlsplit(url.strip())
@@ -57,7 +57,7 @@ def endpoint(url, model):
 
 def session_update(cfg, tools=None):
     td={k:cfg[k] for k in ('threshold','speech_start_ms','prefix_padding_ms','silence_duration_ms')}
-    td.update(type='server_vad',create_response=True,interrupt_response=cfg['interrupt'])
+    td.update(type='server_vad',create_response=not any(t.get('name')=='camera_capture' for t in (tools or [])),interrupt_response=cfg['interrupt'])
     session=dict(type='realtime',instructions=cfg['instructions'],audio={'input':{'turn_detection':td,'transcription':{'language':'ja'}}})
     if cfg.get('text_test'):
         session['audio']['input']['turn_detection']=None
@@ -70,7 +70,8 @@ def session_update(cfg, tools=None):
         if any(tool.get('name')=='show_message' for tool in tools):
             session['instructions'] += '\n頭上の show_message は短いリアクションや回答の要点，擬音（ガーン！など）を効果的な場合だけ表示するツールです．毎回使う必要はありません．最大40文字．style は normal / summary / comic．表示文を音声でそのまま読み上げる必要はありません．詳しい資料はボードを使ってください．'
         if any(tool.get('name')=='camera_capture' for tool in tools):
-            session['instructions'] += '\n現在の視界について尋ねられた場合は過去のカメラ画像や説明から推測せず，camera_capture で新しい画像を取得してください．視覚情報が不要な会話では撮影しません．撮影失敗時には現在の視界を確認できなかったと伝えてください．'
+            session['instructions'] += '\n現在の視界について尋ねられた場合は過去のカメラ画像や説明から推測せず，camera_capture で新しい画像を取得してください．視覚情報が不要な会話では撮影しません．現在の質問で既に撮影した場合は再撮影せず，その画像で一度だけ回答してください．撮影時刻は現在時刻ではありません．現在時刻には get_current_time を使用してください．撮影失敗時には現在の視界を確認できなかったと伝えてください．'
+        session['instructions'] += '\nカメラ撮影，検索，モーション生成，ボード操作などの作業を始める前に，短い自然な返事（例：ちょっと見てみるね）を通常の音声回答として出力してからツールを呼び出してください．同じユーザ指示の途中では返事を繰り返さず，結果を待って報告してください．時刻取得など瞬時の処理は返事不要です．作業完了前に完了したと言わないでください．'
         session.update(tools=tools,tool_choice='auto')
         if {'board_get_state','board_get_text','board_get_html'} <= {tool.get('name') for tool in tools}:
             session['instructions'] += ('\n\n現在のボードについて尋ねられたら推測せず，board_get_state または board_get_text で確認してください．'
@@ -125,6 +126,7 @@ class Transport:
                 turns=ToolTurns(self.tools) if self.tools else None
                 definitions=await self.tools.definitions() if self.tools else None
                 pending=None
+                controlled_audio=not self.cfg.get('text_test') and any(d.get('name')=='camera_capture' for d in (definitions or []))
                 from fusionvrm.vision.protocol import CameraHistory,operation_status
                 image_waiters={}
                 camera_history=CameraHistory()
@@ -137,27 +139,78 @@ class Transport:
                         await ws.send(json.dumps(event))
                         return await asyncio.wait_for(future,12)
                     finally:image_waiters.pop(key,None)
-                async def send_tool_image(event):
+                camera_for_next=False
+                cleanup_task=None
+                turn_task=None
+                done_ids=RecentIds();created_ids=RecentIds()
+                transcription_ids=RecentIds()
+                async def send_tool_image(event,manual=False):
+                    nonlocal camera_for_next
                     wire={k:v for k,v in event.items() if k!='local_camera'}
                     accepted=False;reason=None
                     try:
                         async with camera_lock:
+                            camera_for_next=False
                             accepted=await camera_history.replace(wire,exchange_item)
                             reason=camera_history.error
+                            if accepted:camera_for_next=manual
+                            LOG.add(source,'カメラ画像受付',item_id=wire['item']['id'],accepted=accepted,manual=manual)
                         return accepted
                     except asyncio.TimeoutError:
                         reason='timeout';return False
                     except Exception:
                         reason='transport_error';return False
                     finally:
+                        if not accepted:schedule_cleanup()
                         self.event(self,{'type':'local.camera_attachment','event_id':event['event_id'],'accepted':accepted,'reason':reason})
                 if self.tools and getattr(self.tools,'camera_request',None):self.tools.image_sender=send_tool_image
                 source=('text' if self.cfg.get('text_test') else 'audio')+':'+uuid.uuid4().hex[:8]
                 interrupted=RecentIds(); current_response=None
                 pending_calls=[];sent_calls=set();continuation_requested=False
                 modality=['text'] if self.cfg.get('text_test') else ['audio']
-                async def complete(calls):
+                async def cleanup_camera():
+                    async with camera_lock:
+                        if camera_for_next or not camera_history.item_id:return True
+                        item_id=camera_history.item_id
+                        try:ok=await camera_history.clear(exchange_item)
+                        except Exception:ok=False
+                        LOG.add(source,'カメラ画像削除',item_id=item_id,accepted=ok)
+                        if not ok:
+                            self.event(self,{'type':'error','error':{'message':'旧カメラ画像を削除できません．古い画像の再利用を防ぐため再接続してください．'}})
+                            await ws.close(code=1011,reason='camera history cleanup failed')
+                        return ok
+                def schedule_cleanup():
+                    nonlocal cleanup_task
+                    if camera_history.item_id and not camera_for_next and (cleanup_task is None or cleanup_task.done()):
+                        cleanup_task=asyncio.create_task(cleanup_camera())
+                async def wait_cleanup():
+                    if cleanup_task is not None:return await asyncio.shield(cleanup_task)
+                    return True
+                async def start_audio_turn():
+                    nonlocal camera_for_next,continuation_requested
+                    # Wait for a previous turn to finish (non-interrupt mode), and for deletion ACK.
+                    while current_response or (pending and not pending.done()) or continuation_requested:
+                        await asyncio.sleep(.01)
+                    schedule_cleanup()
+                    if not await wait_cleanup():return
+                    if camera_tasks:await asyncio.gather(*list(camera_tasks),return_exceptions=True)
+                    schedule_cleanup()
+                    if not await wait_cleanup():return
+                    if turns:turns.reset()
+                    camera_for_next=False
+                    continuation_requested=True
+                    await ws.send(json.dumps({'type':'response.create','response':{'output_modalities':modality}}))
+                    LOG.add(source,'音声応答生成要求')
+                async def complete(calls, playback_gate=None):
                     nonlocal continuation_requested
+                    if playback_gate is not None:
+                        deadline=time.monotonic()+30
+                        while not playback_gate.is_set() and time.monotonic()<deadline:
+                            await asyncio.sleep(.02)
+                        if not playback_gate.is_set():
+                            LOG.add(source,'作業前音声の再生確認タイムアウト')
+                            await ws.close(code=1011,reason='tool preamble playback timeout');return
+                        LOG.add(source,'作業前音声の再生待ち完了')
                     start=time.monotonic()
                     for item in calls:LOG.add(source,'実行要求',name=item.get('name'),call_id=item.get('call_id'),arguments=item.get('arguments'))
                     async for output in turns.outputs(calls):
@@ -168,6 +221,7 @@ class Transport:
                         sent_calls.add(output['item']['call_id'])
                         LOG.add(source,'結果送信',call_id=output['item']['call_id'])
                     if not self.stop_event.is_set():
+                        if not await wait_cleanup():return
                         response={'output_modalities':modality}
                         if turns.final_requested:
                             return
@@ -180,12 +234,12 @@ class Transport:
                             self.event(self,{'type':'local.tool_failed'})
                         elif was_recovering:
                             self.event(self,{'type':'local.tool_recovered'})
-                        if turns.rounds>=8 or turns.terminal:
+                        if turns.rounds>=8 or turns.terminal or turns.camera_repeated:
                             response['tool_choice']='none'
                             turns.final_requested=True
                         continuation_requested=True
                         await ws.send(json.dumps({'type':'response.create','response':response}))
-                        LOG.add(source,'応答継続要求')
+                        LOG.add(source,'応答継続要求',round=turns.rounds,tool_choice=response.get('tool_choice','auto'))
                 async def abort_pending():
                     nonlocal pending,pending_calls,sent_calls
                     if pending is None or pending.done():return False
@@ -198,13 +252,14 @@ class Transport:
                             await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user'})}}))
                     return True
                 async def receive():
-                    nonlocal pending,current_response,pending_calls,sent_calls,continuation_requested
+                    nonlocal pending,current_response,pending_calls,sent_calls,continuation_requested,camera_for_next,turn_task
                     async for raw in ws:
                         e=json.loads(raw)
                         if e.get('type')=='session.created':
                             if e.get('session',{}).get('type')!='realtime':raise ValueError('ASR-only model')
                             await ws.send(json.dumps(session_update(self.cfg,definitions)))
                         kind=e.get('type')
+                        if kind.startswith('response.') and kind not in ('response.created','response.done') and e.get('response_id') in interrupted:continue
                         if image_waiters:
                             for request,future in list(image_waiters.values()):
                                 status=operation_status(e,request)
@@ -219,28 +274,63 @@ class Transport:
                             if self.cfg.get('text_test'):
                                 if current_response:interrupted.add(current_response)
                                 if pending and not pending.done():pending.cancel()
-                        if turns and kind=='response.done':LOG.add(source,'response.done',status=e.get('response',{}).get('status'))
-                        if turns and kind=='input_audio_buffer.speech_started' and self.cfg['interrupt']:
-                            turns.reset()
-                        if turns and kind=='conversation.item.input_audio_transcription.completed':
-                            turns.reset()
+                        if turns and kind=='response.done':LOG.add(source,'response.done',status=e.get('response',{}).get('status'),response_id=e.get('response',{}).get('id'))
                         if kind=='response.created':
-                            current_response=e.get('response',{}).get('id')
-                            continuation_requested=False
-                            if pending and not pending.done():pending.cancel()
-                        if kind=='input_audio_buffer.speech_started' and self.cfg.get('interrupt'):
+                            rid=e.get('response',{}).get('id')
+                            if rid and rid in created_ids:continue
+                            if rid:created_ids.add(rid)
+                            if not continuation_requested and ((pending and not pending.done()) or camera_tasks or controlled_audio):
+                                # An unsolicited response while a tool is awaiting image ACK
+                                # must not cancel the tool or play duplicate output.
+                                if rid:interrupted.add(rid)
+                                cancel={'type':'response.cancel'}
+                                if rid:cancel['response_id']=rid
+                                await ws.send(json.dumps(cancel))
+                                LOG.add(source,'予期しない応答を中断',response_id=rid)
+                                continue
+                            current_response=rid;continuation_requested=False;camera_for_next=False
+                            LOG.add(source,'response.created',response_id=rid)
+                        if kind=='input_audio_buffer.speech_started' and self.cfg['interrupt']:
+                            if turn_task and not turn_task.done():turn_task.cancel()
                             if current_response:interrupted.add(current_response)
                             await abort_pending()
-                        if kind=='response.done' and e.get('response',{}).get('id')==current_response:
-                            current_response=None
+                            if current_response or continuation_requested:
+                                cancel={'type':'response.cancel'}
+                                if current_response:cancel['response_id']=current_response
+                                if controlled_audio:await ws.send(json.dumps(cancel))
+                            current_response=None;continuation_requested=False
+                            schedule_cleanup()
+                            if turns and not controlled_audio:turns.reset()
+                        if kind=='conversation.item.input_audio_transcription.completed':
+                            if controlled_audio and (e.get('transcript') or '').strip():
+                                ident=e.get('item_id')
+                                if not ident or ident not in transcription_ids:
+                                    if ident:transcription_ids.add(ident)
+                                    if turn_task and not turn_task.done():turn_task.cancel()
+                                    turn_task=asyncio.create_task(start_audio_turn())
+                            elif turns and not controlled_audio:turns.reset()
+                        if kind=='response.done':
+                            rid=e.get('response',{}).get('id')
+                            if rid and rid in done_ids:continue
+                            if rid:done_ids.add(rid)
+                            if rid==current_response:current_response=None
+                            if rid in interrupted:
+                                self.event(self,e);continue
                         if turns and kind=='response.done' and e.get('response',{}).get('id') not in interrupted:
                             calls=turns.collect(e)
+                            if calls and turns.final_requested:
+                                self.event(self,{'type':'error','error':{'message':'最終回答要求後もツール呼び出しが続きました．反復を防ぐため接続を終了します．'}})
+                                await ws.close(code=1011,reason='tool limit ignored');return
                             if calls:
                                 if pending and not pending.done():pending.cancel()
                                 e=dict(e,local_tools_pending=not turns.final_requested)
+                                playback_gate=None
+                                if self.cfg.get('local_preamble_gate') and 'audio' in modality and any(i.get('name')!='get_current_time' for i in calls):
+                                    playback_gate=threading.Event()
+                                    e['local_playback_gate']=playback_gate
                                 self.event(self,e)
-                                async def guarded_complete(batch):
-                                    try:await complete(batch)
+                                async def guarded_complete(batch,gate):
+                                    try:await complete(batch,gate)
                                     except asyncio.CancelledError:
                                         LOG.add(source,'ツール処理中断');raise
                                     except Exception as exc:
@@ -248,11 +338,14 @@ class Transport:
                                         await ws.close(code=1011,reason='local tool output failed')
                                         raise
                                 pending_calls=calls;sent_calls=set();continuation_requested=False
-                                pending=asyncio.create_task(guarded_complete(calls))
+                                pending=asyncio.create_task(guarded_complete(calls,playback_gate))
                                 continue
+                        if kind=='response.done':
+                            continuation_requested=False
+                            schedule_cleanup()
                         self.event(self,e)
                 async def send():
-                    nonlocal modality,pending,pending_calls,sent_calls,current_response,continuation_requested
+                    nonlocal modality,pending,pending_calls,sent_calls,current_response,continuation_requested,camera_for_next,turn_task
                     while True:
                         try:e=self.out.get_nowait()
                         except queue.Empty:await asyncio.sleep(.01);continue
@@ -260,6 +353,7 @@ class Transport:
                             # Cancel a running local batch and close outstanding function
                             # calls with explicit error results, without requesting follow-up.
                             rid=current_response
+                            if turn_task and not turn_task.done():turn_task.cancel()
                             if rid:interrupted.add(rid)
                             aborted=await abort_pending()
                             # A completed server response awaiting local tools needs
@@ -268,15 +362,28 @@ class Transport:
                                 cancel={'type':'response.cancel'}
                                 if rid:cancel['response_id']=rid
                                 await ws.send(json.dumps(cancel))
+                            current_response=None;continuation_requested=False
+                            schedule_cleanup()
                             self.event(self,{'type':'local.response_cancelled','response_id':rid})
                             continue
                         if e.get('local_camera'):
-                            task=asyncio.create_task(send_tool_image(e));camera_tasks.add(task);task.add_done_callback(camera_tasks.discard)
+                            task=asyncio.create_task(send_tool_image(e,manual=True));camera_tasks.add(task);task.add_done_callback(camera_tasks.discard)
                             continue
-                        if turns and e.get('type')=='conversation.item.create' and e.get('item',{}).get('role')=='user':
-                            turns.reset()
-                            if pending and not pending.done():pending.cancel()
-                        if e.get('type')=='response.create':modality=e.get('response',{}).get('output_modalities',modality)
+                        if e.get('type')=='conversation.item.create' and e.get('item',{}).get('role')=='user' and not e.get('item',{}).get('id'):
+                            if pending and not pending.done():await abort_pending()
+                            schedule_cleanup()
+                            if not await wait_cleanup():return
+                            if camera_tasks:await asyncio.gather(*list(camera_tasks),return_exceptions=True)
+                            schedule_cleanup()
+                            if not await wait_cleanup():return
+                            if turns:turns.reset()
+                        if e.get('type')=='response.create':
+                            if not await wait_cleanup():return
+                            if camera_tasks:await asyncio.gather(*list(camera_tasks),return_exceptions=True)
+                            schedule_cleanup()
+                            if not await wait_cleanup():return
+                            modality=e.get('response',{}).get('output_modalities',modality)
+                            camera_for_next=False;continuation_requested=True
                         await ws.send(json.dumps(e))
                 tasks=[asyncio.create_task(receive()),asyncio.create_task(send())]
                 try:
@@ -284,6 +391,8 @@ class Transport:
                     for t in done:t.result()
                 finally:
                     if pending:tasks.append(pending)
+                    if cleanup_task:tasks.append(cleanup_task)
+                    if turn_task:tasks.append(turn_task)
                     tasks.extend(camera_tasks)
                     for t in tasks:t.cancel()
                     await asyncio.gather(*tasks,return_exceptions=True)

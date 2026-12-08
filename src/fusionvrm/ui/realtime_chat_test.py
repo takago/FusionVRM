@@ -8,6 +8,7 @@ from fusionvrm.realtime.realtime_client import Transport, endpoint, text_turn, R
 from fusionvrm.audio.realtime_audio import AudioIO
 from fusionvrm.realtime.realtime_character import RealtimeCharacter
 from fusionvrm.realtime.realtime_status import RealtimeStatus
+from fusionvrm.realtime.preamble import PlaybackGate
 
 class BoardChat(QWidget):
     received=Signal(object,object)
@@ -15,6 +16,7 @@ class BoardChat(QWidget):
     def __init__(self,owner):
         super().__init__();self.owner=owner;self.transport=None;self.audio=None;self.ready=False;self.busy=False;self.deadline=0
         self.character=RealtimeCharacter(owner);self.response=None;self.last_diag=0;self.blocked=RecentIds()
+        self.preamble=PlaybackGate()
         self.progress=RealtimeStatus(owner.show_realtime_status)
         layout=QVBoxLayout(self);row=QHBoxLayout();layout.addLayout(row)
         self.connect_button=QPushButton('接続');row.addWidget(self.connect_button);self.connect_button.clicked.connect(self.toggle)
@@ -45,6 +47,7 @@ class BoardChat(QWidget):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
                 tools=LocalTools(create_mcp(self.owner.ctl,realtime=True),camera_request=self.owner.request_vision_capture)
+            cfg['local_preamble_gate']=True
             transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit,tools=tools)
             self.owner.set_mode('idle');self.character.start();self.response=None;self.blocked.clear();self.progress.clear()
             self.transport=transport;self.deadline=time.monotonic()+15;self.status.setText('接続中');self.log.clear();self.transport.start();self.timer.start();self.refresh()
@@ -54,6 +57,7 @@ class BoardChat(QWidget):
             self.disconnect();self.toggle()
         else:self.log.clear()
     def disconnect(self,message='未接続'):
+        self.preamble.clear()
         t=self.transport;self.transport=None
         if t:t.stop();self.progress.clear()
         self.timer.stop();self.ready=False;self.busy=False;self.response=None
@@ -80,6 +84,7 @@ class BoardChat(QWidget):
         try:self.transport.cancel_response();self.status.setText('中断要求を送信中')
         except queue.Full:self.log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
     def interrupt_audio(self,t):
+        self.preamble.clear()
         if self.audio:
             for event in self.audio.interrupt(self.response):
                 try:t.send(event)
@@ -105,9 +110,11 @@ class BoardChat(QWidget):
         elif kind=='local.tool_recovered':self.status.setText('回答を準備中')
         elif kind=='session.updated':self.ready=True;self.status.setText('接続中')
         elif kind=='response.created':
-            self.character.boundary();self.response=e.get('response',{}).get('id');self.log.appendPlainText('AI：')
+            self.character.boundary();self.response=e.get('response',{}).get('id');self.text_stream=None;self.log.appendPlainText('AI：')
         elif kind in ('response.output_text.delta','response.output_audio_transcript.delta'):
             if e.get('response_id')!=self.response:return
+            if not getattr(self,'text_stream',None):self.text_stream=kind
+            if self.text_stream!=kind:return
             self.character.delta(e.get('delta') or '')
             c=self.log.textCursor();c.movePosition(c.MoveOperation.End);c.insertText(e.get('delta',''));self.log.setTextCursor(c)
         elif kind=='response.output_audio.delta' and self.audio:
@@ -120,6 +127,7 @@ class BoardChat(QWidget):
         elif kind=='response.done':
             r=e.get('response',{})
             if r.get('id')!=self.response:return
+            if e.get('local_playback_gate'):self.preamble.arm(e['local_playback_gate'])
             if r.get('status') in ('cancelled','failed'):
                 self.character.boundary()
                 self.interrupt_audio(t)
@@ -138,6 +146,7 @@ class BoardChat(QWidget):
     def on_finished(self,t,msg):
         if t is self.transport:self.disconnect(msg);self.progress.set('error',new=True)
     def tick(self):
+        self.preamble.tick(self.audio)
         if (not self.ready or self.busy) and time.monotonic()>self.deadline:self.disconnect('タイムアウト');self.progress.set('error',new=True)
         elif self.audio:
             try:

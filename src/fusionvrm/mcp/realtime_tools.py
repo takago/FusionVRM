@@ -5,6 +5,7 @@ No network listener or reverse connection is needed for this adapter.
 import asyncio
 import json
 import time
+from datetime import datetime
 from jsonschema import Draft202012Validator
 from urllib.parse import urlsplit
 
@@ -59,7 +60,9 @@ class LocalTools:
             description = ('Generate and play a temporary VRMA using the configured Text-to-VRMA API. Duration is ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
             result.append(dict(type='function', name=tool.name, description=description, parameters=schema))
         if self.camera_request:
-            result.append(dict(type='function',name='camera_capture',description='Your camera is your current visual sense. Capture a new image whenever the user asks what is visible now or refers to an object they are showing. Do not use old camera images to answer questions about the present. Do not capture for unrelated conversation. Requires user permission in FusionVRM Vision. Do not claim to see anything if capture fails. The new image is attached separately and replaces the previous camera image.',parameters={'type':'object','properties':{},'additionalProperties':False}))
+            result.append(dict(type='function',name='camera_capture',description='Your camera is your current visual sense. Capture a new image whenever the user asks what is visible now or refers to an object they are showing. Do not use old camera images to answer questions about the present. Do not capture for unrelated conversation. Requires user permission in FusionVRM Vision. Do not claim to see anything if capture fails. Call once per user turn. After success use the attached image without calling again. The timestamp is capture time, not current time. The image is temporary.',parameters={'type':'object','properties':{},'additionalProperties':False}))
+        if self.camera_request:
+            result.append(dict(type='function',name='get_current_time',description='Return current local system date and time. Use for time questions, never camera timestamps.',parameters={'type':'object','properties':{},'additionalProperties':False}))
         self.names = {t['name'] for t in result}
         self.schemas = {t['name']: t['parameters'] for t in result}
         return result
@@ -93,6 +96,8 @@ class LocalTools:
                     missing = [k for k in schema.get('required', []) if k not in args]
                     return encode_failure('missing_argument', 'Required fields: '+', '.join(missing), True)
                 return encode_failure('invalid_argument', f'Field {field}: violates schema constraint {err.validator}. Correct according to the tool schema.', True)
+            if name=='get_current_time':
+                return json.dumps({'ok':True,'datetime':datetime.now().astimezone().isoformat(timespec='seconds')})
             if name=='camera_capture':
                 if not self.image_sender:return encode_failure('camera_unavailable','Camera image transport is unavailable.')
                 try:
@@ -140,6 +145,7 @@ class ToolTurns:
     def reset(self):
         self.rounds=0; self.retries=0; self.recovering=False; self.terminal=False; self.final_requested=False
         self.retry_requested=False; self.batch_failed=False; self.wait_busy=False
+        self.camera_result=None;self.camera_repeated=False
 
     def finish_batch(self):
         if self.batch_failed:
@@ -172,10 +178,17 @@ class ToolTurns:
         for i,item in enumerate(calls):
             if self.terminal or self.rounds>8 or i>=16:
                 output=encode_failure('tool_limit', 'Tool execution limit reached; report failure without further calls.')
+            elif item.get('name')=='camera_capture' and self.camera_result is not None:
+                self.camera_repeated=True
+                output=self.camera_result
             else:
                 try:output=await asyncio.wait_for(self.tools.execute(item),max(.001,deadline-time.monotonic()))
                 except asyncio.TimeoutError:output=encode_failure('batch_timeout', 'Completion uncertain; do not repeat automatically.')
             result=json.loads(output)
+            if item.get('name')=='camera_capture' and self.camera_result is None and not (isinstance(result,dict) and result.get('retryable')):
+                self.camera_result=output
+                if isinstance(result,dict) and result.get('ok'):
+                    self.camera_result=json.dumps({'ok':True,'message':'Already captured for this user turn. Use the attached image now; do not call camera_capture again.'})
             if isinstance(result,dict) and result.get('ok') is False:
                 self.batch_failed=True
                 if result.get('retryable') is True and not self.terminal and self.retries < MAX_RETRIES and self.rounds < 8:

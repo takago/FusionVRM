@@ -1,1 +1,1 @@
-"""Local visual input and optional visual speech gating."""
+"""Local visual input and isolated camera capture."""
