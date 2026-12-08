@@ -69,7 +69,31 @@ pipx install git+https://github.com/takago/FusionVRM.git
 fusionvrm --install-desktop
 ```
 
-### 3．起動
+### 3．初回起動の準備（新規利用者）
+
+VRMアバターは同梱されていません．手持ちの `.vrm` ファイルを用意してください．初期設定と保存用フォルダは次のコマンドで作成できます（既存の設定は上書きしません）．
+
+```bash
+fusionvrm --init
+fusionvrm --paths
+xdg-open ~/.local/share/fusionvrm/characters/
+```
+
+開いたフォルダにVRMファイルをコピーしてください．例えばダウンロードした `avatar.vrm` を利用する場合は，次のようにします（実際のファイル名に読み替えてください）．
+
+```bash
+cp ~/Downloads/avatar.vrm ~/.local/share/fusionvrm/characters/
+```
+
+既存の別のフォルダにあるVRMを直接選択することもできます．ファイルは自動コピーされないため，選択後に移動・削除しないでください．
+
+旧版から移行する場合は，旧版を終了してバックアップを取り，初期化やGUI起動より先に次を実行してください（旧版の実際のパスに読み替えます）．
+
+```bash
+fusionvrm --migrate /path/to/old/FusionVRM
+```
+
+### 4．起動と基本操作
 
 Linuxのアプリケーションメニューで **FusionVRM** を検索し，アイコンをクリックしてください．端末からも起動できます．
 
@@ -77,15 +101,44 @@ Linuxのアプリケーションメニューで **FusionVRM** を検索し，ア
 fusionvrm
 ```
 
-最初に手持ちのVRMモデルを選択します．音声対話を使う場合は設定画面でRealtime APIの接続先を設定してください．詳しくは [利用者向けガイド](docs/user/README.md) を参照してください．
+初回はVRM選択画面が開きます．用意したVRMを選択するとデスクトップに表示されます．次回は保存されたモデルを使用します．AIサーバを用意していなくても，待機モードで表示や移動を試せます．端末から `fusionvrm --no-monitor` で起動すると，音声監視を停止した状態で開始します．
 
-v0.12系から設定を引き継ぐ場合は，初回起動前に `fusionvrm --migrate /path/to/old/FusionVRM` を実行してください（旧ディレクトリの実際のパスに読み替えます）．既存のファイルは上書きしません．
+| 操作 | 方法 |
+|---|---|
+| 移動 | キャラクターを左ドラッグ |
+| サイズ変更 | マウスホイール |
+| 設定・終了 | キャラクターまたはトレイアイコンを右クリック |
+| 表示・非表示 | トレイアイコンを左クリック |
+| アバターの追加 | メニューの「キャラクター」→「キャラクター管理…」 |
+
+### 5．音声対話を利用する場合（任意）
+
+対応するRealtime APIサーバを用意し，「設定」→「リアルタイムチャット設定…」で接続先，モデルID，APIキー，マイク・スピーカーを設定します．キャラクター管理でVoice IDや性格を設定し，「リアルタイムチャットモード」に切り替えます．[OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) を接続先として利用できます．詳しくは [音声対話ガイド](docs/user/realtime.md) を参照してください．VADモデルが必要な場合は `fusionvrm --download-vad` で取得できます．
+
+### 設定・アバターの保存場所
+
+| 保存先（XDG既定値） | 内容 |
+|---|---|
+| `~/.config/fusionvrm/config.toml` | STT・LLM・モーション・MCP等の詳細設定 |
+| `~/.config/fusionvrm/config.json` | GUI設定・キャラクター・Realtime API設定 |
+| `~/.config/fusionvrm/board.ini` | ボード設定 |
+| `~/.local/share/fusionvrm/characters/` | VRMの推奨配置先 |
+| `~/.local/share/fusionvrm/motions/` | VRMAモーション |
+| `~/.local/share/fusionvrm/models/` | VADモデル等 |
+| `~/.cache/fusionvrm/` | キャッシュ |
+| `~/.local/state/fusionvrm/` | 状態保存用 |
+
+`--init` はフォルダと `config.toml` を作成します．GUI設定は保存時などに作成されます．XDG環境変数を変更している場合は `fusionvrm --paths` で実際の場所を確認してください．APIキーを含む設定ファイルは公開しないでください．
+
+起動できない場合は `fusionvrm --doctor` で依存関係を確認し，[トラブルシューティング](docs/user/troubleshooting.md) を参照してください．
 
 ### 更新・アンインストール
 
 ```bash
 # 更新
 pipx upgrade fusionvrm
+# アイコンを更新する場合（v0.13.6への更新時など）
+fusionvrm --install-desktop
 
 # アンインストールする場合（メニュー登録を先に解除）
 fusionvrm --uninstall-desktop
