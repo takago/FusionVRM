@@ -2,7 +2,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 if [[ -x .venv/bin/python ]]; then PY=.venv/bin/python; else PY=python3; fi
-if [[ -f package-lock.json ]]; then npm install; else npm install; fi
+npm install --include=optional
 npm run build
 "$PY" -m pip wheel --no-deps --wheel-dir dist .
 "$PY" - <<'PY'

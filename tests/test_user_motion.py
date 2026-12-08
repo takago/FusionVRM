@@ -35,6 +35,19 @@ class UserMotionTest(unittest.TestCase):
         lane.feed('右手を上げて');self.assertTrue(lane.blocked())
         lane.accept(1,('motion','raise',3));self.assertTrue(lane.valid(1))
         lane.cancel();self.assertFalse(lane.valid(1))
+    def test_failure_does_not_play_registered_motion(self):
+        from unittest.mock import Mock
+        from fusionvrm.motion.motion_policy import MotionPolicy
+        lane=self.lane();lane.auto.policy=MotionPolicy();lane.auto.log=Mock()
+        lane.auto.cfg['autonomous']['generate_motion']=False
+        lane.feed('手を振って');lane.accept(1,('motion','wave',3))
+        def fail(*args,**kwargs):
+            lane.auto.closed=True
+            raise RuntimeError('server unavailable')
+        generate=Mock(side_effect=fail);lane.ctl.text_motion=SimpleNamespace(generate=generate)
+        lane.work();generate.assert_called_once()
+        self.assertEqual([op for op,_ in lane.calls],['stop']);self.assertEqual(lane.phase,'idle')
+
     def test_llm_contract(self):
         with patch('fusionvrm.motion.user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":"Raise right hand","duration":3}'}}]}):
             self.assertEqual(classify('右手を上げて',DEFAULTS['llm']),('motion','Raise right hand',3.))

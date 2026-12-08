@@ -109,7 +109,6 @@ class Window(QWebEngineView):
         self.realtime_dialog=None;self.debug_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
         self.audio_dialog=None;self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
         self.mode='idle';self.character_switching=False
-        if isinstance(config.get('generate_motion'),bool):self.auto_cfg['autonomous']['generate_motion']=config['generate_motion']
         if isinstance(config.get('ai_motion'),bool) and self.ai_available():self.autonomy.set_enabled(config['ai_motion'])
         self._tray_hidden=False
         self.tray=QSystemTrayIcon(QIcon(str(ROOT/'assets/fusionvrm.png')),self);self.traymenu=QMenu();self.traymenu.aboutToShow.connect(self.refresh_tray_menu);self.tray.setContextMenu(self.traymenu);self.tray.show();self.tray.activated.connect(self.tray_activated);self.refresh_tray_menu()
@@ -127,7 +126,6 @@ class Window(QWebEngineView):
         for title,mode in [('音声連動モード','audio'),('リアルタイムチャットモード','chat'),('待機モード','idle')]:
             a=m.addAction(title);a.setCheckable(True);group.addAction(a);a.setChecked(self.mode==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_mode(v))
         m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.triggered.connect(self.toggle_autonomy)
-        a=m.addAction('モーションを毎回生成する');a.setCheckable(True);a.setChecked(self.auto_cfg['autonomous']['generate_motion']);a.triggered.connect(self.toggle_generation)
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
         a=m.addAction('下部に受信状況を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
         m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self.active_realtime() and self.active_realtime().progress.phase in BUSY_PHASES))
@@ -142,7 +140,7 @@ class Window(QWebEngineView):
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
         m.addAction('Visionを非表示' if self.vision and self.vision.isVisible() else 'Visionを表示',self.toggle_vision)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
-        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('ツールテスト…',self.open_tool_test)
+        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力テスト…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime)
         m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',lambda:QMessageBox.information(self,'FusionVRM','FusionVRM v'+(ROOT/'VERSION').read_text().strip()));m.addSeparator();m.addAction('終了',self.quit_app)
     def vision_capture(self,future):
@@ -173,6 +171,15 @@ class Window(QWebEngineView):
         self.ensure_board()
         if self.board_test is None:self.board_test=BrowserTest(self)
         self.board_test.show();self.board_test.raise_();self.board_test.activateWindow()
+    def open_input_test(self):
+        d=self.realtime_instance()
+        if self.active_realtime() or d.enrolling:
+            QMessageBox.information(self,'音声入力テスト','リアルタイムチャットと音声登録を停止してください．');return
+        self.set_mode('idle')
+        from fusionvrm.ui.input_test import AudioInputTest
+        test=AudioInputTest(self,d.devices['mic'].currentData(),d.devices['speaker'].currentData(),d.config())
+        test.exec()
+        test.deleteLater()
     def open_realtime_chat_test(self):
         if self.realtime_chat_test is None:self.realtime_chat_test=RealtimeChatTest(self)
         self.realtime_chat_test.show();self.realtime_chat_test.raise_();self.realtime_chat_test.activateWindow()
@@ -225,8 +232,6 @@ class Window(QWebEngineView):
     def toggle_realtime_status(self,checked):
         self.realtime_status_enabled=bool(checked);self.config['realtime_status_enabled']=bool(checked)
         self.send_realtime_status();self.save_view()
-    def toggle_generation(self, checked):
-        self.auto_cfg['autonomous']['generate_motion']=bool(checked);self.config['generate_motion']=bool(checked);self.save_view();self.autonomy.log('毎回生成: '+('ON' if checked else 'OFF'))
     def toggle_autonomy(self):
         if not self.ai_available():
             QMessageBox.information(self,'FusionVRM','config.toml でAIモーションとLLMを有効にし，再起動してください．');return

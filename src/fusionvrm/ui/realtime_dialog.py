@@ -3,6 +3,8 @@ import base64
 import os
 import time
 import queue
+import threading
+from fusionvrm.audio.voice_isolation import VoiceIsolation, SAMPLE, record_sample, save_sample
 from PySide6.QtCore import QTimer, Signal, Qt
 from fusionvrm.audio.realtime_audio import AudioIO, devices as audio_devices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLineEdit,QPlainTextEdit,QCheckBox,QComboBox,QSpinBox,QDoubleSpinBox,QPushButton,QLabel,QHBoxLayout,QMessageBox)
@@ -17,9 +19,10 @@ from fusionvrm.audio.audio_device_diagnostics import AudioDeviceTest
 class RealtimeDialog(QDialog):
     event_received=Signal(object,object)
     transport_finished=Signal(object,str)
+    enrollment_finished=Signal(str)
     def __init__(self,window):
         super().__init__(window);self.window=window;self.ctl=window.ctl;self.setWindowTitle('リアルタイムチャット設定');self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);self.resize(650,780)
-        self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.capture_buf=bytearray();self.owns_audio=False
+        self.isolation=None;self.enrolling=False;self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.capture_buf=bytearray();self.owns_audio=False
         self.character=RealtimeCharacter(window)
         self.preamble=PlaybackGate()
         self.progress=RealtimeStatus(window.show_realtime_status)
@@ -41,7 +44,7 @@ class RealtimeDialog(QDialog):
             w=QDoubleSpinBox() if key=='threshold' else QSpinBox();w.setRange(lo,hi)
             if key=='threshold':w.setSingleStep(.05)
             w.setValue(cfg[key]);self.fields[key]=w;form.addRow(label,w)
-        for key,label in [('function_calling','Function Calling（ローカルのボード・身体操作を許可）'),('interrupt','発話開始による割り込み'),('mute_playback','再生中はマイク送信を抑止（エコー対策）'),('aec','WebRTC AEC3（全二重対話）'),('aec_monitor','PC再生音もエコー除去する')]:
+        for key,label in [('function_calling','Function Calling（ローカルのボード・身体操作を許可）'),('interrupt','発話開始による割り込み'),('mute_playback','再生中はマイク送信を抑止（エコー対策）'),('aec','WebRTC AEC3（全二重対話）'),('aec_monitor','PC再生音もエコー除去する'),('voxlock','VoxLock（登録話者のみ抽出）')]:
             w=QCheckBox(label);w.setChecked(cfg[key]);self.fields[key]=w;layout.addWidget(w)
         self.fields['aec_monitor_source']=QLineEdit(str(cfg['aec_monitor_source']));form.addRow('AEC参照モニター（default / .monitor名）',self.fields['aec_monitor_source'])
         self.fields['aec_delay']=QSpinBox();self.fields['aec_delay'].setRange(-200,200);self.fields['aec_delay'].setValue(cfg['aec_delay']);form.addRow('AEC遅延補正（ms）',self.fields['aec_delay'])
@@ -53,11 +56,36 @@ class RealtimeDialog(QDialog):
             self.fields['aec_monitor_source'].setEnabled(enabled and self.fields['aec_monitor'].isChecked())
         self.fields['aec'].toggled.connect(update_monitor);self.fields['aec_monitor'].toggled.connect(update_monitor);update_monitor()
         layout.addWidget(QLabel('AEC3有効時はマイク抑止を行いません．無効時は従来の設定を使用します．'))
+        enrollment_row=QHBoxLayout();layout.addLayout(enrollment_row)
+        self.enrollment_status=QLabel('');enrollment_row.addWidget(self.enrollment_status)
+        self.enroll_button=QPushButton('5秒録音・登録');enrollment_row.addWidget(self.enroll_button);self.enroll_button.clicked.connect(self.enroll_voice)
+        self.delete_voice_button=QPushButton('登録削除');enrollment_row.addWidget(self.delete_voice_button);self.delete_voice_button.clicked.connect(self.delete_voice)
+        self.enrollment_finished.connect(self.finish_enrollment);self.refresh_enrollment()
         row=QHBoxLayout();layout.addLayout(row);self.save_button=QPushButton('設定を保存');row.addWidget(self.save_button);self.save_button.clicked.connect(self.save_settings)
         self.status=QLabel('待機中');self.status.setWordWrap(True);layout.addWidget(self.status);self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumBlockCount(300);self.log.hide()
         self.auto_start=QCheckBox('起動時に前回のチャットモードを復元');self.auto_start.setChecked(bool(window.config.get('realtime_auto_start',False)));layout.addWidget(self.auto_start);self.log_dialog=None
         self.event_received.connect(self.on_event);self.transport_finished.connect(self.on_finished)
         self.timer=QTimer(self);self.timer.setInterval(20);self.timer.timeout.connect(self.tick)
+    def refresh_enrollment(self):
+        self.enrollment_status.setText('登録済み' if SAMPLE.is_file() else '未登録')
+    def enroll_voice(self):
+        if self.transport or self.enrolling:return
+        if QMessageBox.information(self,'音声登録','OKを押した後，静かな環境で5秒間話し続けてください．',QMessageBox.StandardButton.Ok|QMessageBox.StandardButton.Cancel)!=QMessageBox.StandardButton.Ok:return
+        self.enrolling=True;self.set_fields_enabled(False);self.enrollment_status.setText('録音中…')
+        mic=self.devices['mic'].currentData()
+        def work():
+            try:save_sample(record_sample(mic));msg=''
+            except Exception as e:msg=str(e)
+            self.enrollment_finished.emit(msg)
+        threading.Thread(target=work,daemon=True,name='voice-enrollment').start()
+    def finish_enrollment(self,msg):
+        self.enrolling=False;self.set_fields_enabled(True);self.refresh_enrollment()
+        if msg:self.report_error(msg)
+    def delete_voice(self):
+        if self.transport or self.enrolling:return
+        if QMessageBox.question(self,'音声登録','登録音声を削除しますか？')==QMessageBox.StandardButton.Yes:
+            try:SAMPLE.unlink(missing_ok=True);self.refresh_enrollment()
+            except OSError as e:self.report_error(str(e))
     def test_audio(self):
         if self.transport:return
         mic=self.devices['mic'].currentData()
@@ -70,7 +98,7 @@ class RealtimeDialog(QDialog):
         if self.window.save_view():self.status.setText('設定を保存しました')
         else:self.status.setText('設定の保存に失敗しました')
     def start(self):
-        if self.transport:return
+        if self.transport or self.enrolling:return
         cfg=self.config();key=self.key.text().strip()
         try:
             if not key:raise ValueError('APIキーを入力してください')
@@ -89,6 +117,10 @@ class RealtimeDialog(QDialog):
             self.cfg=cfg
             if self.window.lipsync_test:self.window.lipsync_test.stop()
             self.owns_audio=True;self.character.start();self.progress.clear()
+            if cfg['voxlock']:
+                if not SAMPLE.is_file():raise RuntimeError('VoxLockの登録音声がありません．先に録音してください．')
+                self.isolation=VoiceIsolation()
+                self.log.appendPlainText('VoxLock: ON (INT8 / CPU)')
             self.audio=AudioIO(mic,speaker,aec=cfg['aec'],aec_delay=cfg['aec_delay'],aec_monitor=cfg['aec_monitor'],aec_monitor_source=cfg['aec_monitor_source'].strip() or 'default');self.audio.start()
             self.log.appendPlainText('AEC3: '+('ON' if cfg['aec'] else 'OFF'));self.log.appendPlainText(f'音声形式：マイク {self.audio.in_fmt} / スピーカー {self.audio.out_fmt}')
             self.transport=transport;self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.capture_buf.clear();self.deadline=time.monotonic()+15
@@ -109,6 +141,7 @@ class RealtimeDialog(QDialog):
         self.preamble.clear()
         if self.transport:self.transport.stop();self.transport=None;self.progress.clear()
         self.timer.stop();self.ready=False;self.listening=False
+        if self.isolation:self.isolation.close();self.isolation=None
         if self.audio:
             try:self.audio.close()
             except Exception as e:self.log.appendPlainText("音声終了エラー: "+str(e))
@@ -117,7 +150,7 @@ class RealtimeDialog(QDialog):
         if self.owns_audio:self.character.stop();self.owns_audio=False
         self.set_fields_enabled(True);self.status.setText('停止');self.window.realtime_stopped()
     def set_fields_enabled(self,value):
-        for w in [*self.fields.values(),*self.devices.values(),self.key,self.test_button,self.save_button,self.auto_start]:w.setEnabled(value)
+        for w in [*self.fields.values(),*self.devices.values(),self.key,self.test_button,self.save_button,self.auto_start,self.enroll_button,self.delete_voice_button]:w.setEnabled(value)
         if value:
             enabled=self.fields['aec'].isChecked()
             self.fields['mute_playback'].setEnabled(not enabled)
@@ -222,6 +255,7 @@ class RealtimeDialog(QDialog):
             self.character.mouth(level)
             self.was_playing=playing
             raw=self.audio.read()
+            if self.isolation:raw=self.isolation.process(raw)
             if not self.ready:self.capture_buf.clear();return
             if not self.cfg['aec'] and self.cfg['mute_playback'] and playing:raw=bytes(len(raw))
             self.capture_buf.extend(raw)

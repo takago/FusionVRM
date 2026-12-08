@@ -10,8 +10,6 @@ EXAMPLES = {
     'board_show_html': {'html':'<body style="background:transparent;color:white"><h1>FusionVRM</h1><p>Tool test</p></body>'},
     'board_show_url': {'url':'https://example.org'},
     'generate_motion': {'prompt':'右手を振る', 'duration':3.0},
-    'search_motions': {'query':'wave'},
-    'play_motion': {'name':'登録済みモーション名'},
     'set_expression': {'name':'happy','value':1.0},
     'look_at': {'yaw':15,'pitch':0},
 }

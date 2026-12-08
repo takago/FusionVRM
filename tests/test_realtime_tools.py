@@ -8,7 +8,7 @@ from fusionvrm.realtime.realtime_client import Transport, DEFAULTS, session_upda
 class Registry:
     def __init__(self):self.calls=[]
     async def list_tools(self):
-        return [SimpleNamespace(name=n,description=n,inputSchema={'type':'object','properties':{'html':{'type':'string'},'prompt':{'type':'string'},'save':{'type':'boolean'},'play':{'type':'boolean'}}}) for n in ('board_show_html','generate_motion','load_character')]
+        return [SimpleNamespace(name=n,description=n,inputSchema={'type':'object','properties':{'html':{'type':'string'},'prompt':{'type':'string'},'save':{'type':'boolean'},'play':{'type':'boolean'}}}) for n in ('board_show_html','generate_motion','load_character','list_motions','search_motions','play_motion')]
     async def call_tool(self,name,args):
         self.calls.append((name,args));return ([],{'ok':True})
 
@@ -20,7 +20,7 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
         r=Registry();t=LocalTools(r);defs=await t.definitions();self.assertEqual({x['name'] for x in defs},{'board_show_html','generate_motion'})
         self.assertNotIn('save',next(x for x in defs if x['name']=='generate_motion')['parameters']['properties'])
         self.assertTrue(json.loads(await t.execute(call()))['ok'])
-        for item in (call(name='load_character'),call(args='[]'),call(name='generate_motion',args='{"save":true}'),call(args=json.dumps({'html':'x'*(512*1024+1)}))):
+        for item in (call(name='load_character'),call(name='list_motions'),call(name='search_motions'),call(name='play_motion'),call(args='[]'),call(name='generate_motion',args='{"save":true}'),call(args=json.dumps({'html':'x'*(512*1024+1)}))):
             self.assertFalse(json.loads(await t.execute(item))['ok'])
         await t.execute(call(name='generate_motion',args='{"prompt":"wave"}'))
         self.assertEqual(r.calls[-1][1],{'prompt':'wave','save':False,'play':True})

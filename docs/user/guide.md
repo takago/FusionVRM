@@ -72,7 +72,7 @@ fusionvrm --init
 
 `~/.config/fusionvrm/config.toml` の `[autonomous]`，`[llm]`，`[stt]`，`[text_to_vrma]` を利用する機能に合わせて設定し，FusionVRMを再起動します．モーション生成には外部の [Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma) サーバを利用できます．
 
-「モーションを毎回生成する」がONの場合は新規生成を優先します．OFFの場合や生成に失敗した場合は，登録済みモーションから適切な動作を選択します（LLM設定が必要）．手持ちのVRMAは `~/.local/share/fusionvrm/motions/` に配置できます．「モーションテスト…」では新規生成・再生後に任意で保存でき，LLMによる選択に使うDescriptionも編集できます．
+AIによる身体動作は毎回新規生成します．生成失敗時は登録済みモーションへ切り替えません．手持ちのVRMAは `~/.local/share/fusionvrm/motions/` に配置できます．「モーションテスト…」では新規生成・再生後に任意で保存でき，Descriptionも編集できます．
 
 動作の判断や生成状況は「AIモーションモニター…」で確認できます．詳しい設定例は [AIモーションとText-to-VRMA](motion.md) を参照してください．
 
@@ -88,7 +88,7 @@ fusionvrm --init
 
 `~/.config/fusionvrm/config.toml` の `[mcp] enabled = true` を設定して再起動すると，ローカルのMCPクライアントからFusionVRMを操作できます．既定の接続先は `http://127.0.0.1:17869/mcp`（Streamable HTTP）です．
 
-表情設定，登録済みモーションの検索・再生，新規モーション生成，ボードへのURL・HTML表示などに対応します．MCPは認証なしのローカル接続専用です．LANやインターネットへ直接公開しないでください．
+表情設定，新規モーション生成・停止，ボードへのURL・HTML表示などに対応します．MCPは認証なしのローカル接続専用です．LANやインターネットへ直接公開しないでください．
 
 Realtime APIのFunction Callingに対応したサーバでは，「リアルタイムチャット設定…」の「Function Calling（ローカルのボード・身体操作を許可）」を有効にすると，会話用LLMがFusionVRMのローカルツールを選択できます．既存のMCPツール定義を再利用し，実行結果はWebSocket経由で返します．MCPポートの外部公開は不要です．詳細は [Realtime Function Calling](realtime.md#function-calling) を参照してください．
 

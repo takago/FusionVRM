@@ -65,6 +65,7 @@ class AudioIO:
         self.down=Resampler(self.in_fmt[0],RATE) if capture else None
         self.up=Resampler(RATE,self.out_fmt[0]) if playback else None
         self.mic=mic;self.speaker=speaker
+        self.capture_tap=None;self.raw_down=None
         if aec:
             if not (capture and playback):raise ValueError('AEC3には入出力の両方が必要です')
             import sounddevice as sd
@@ -134,6 +135,11 @@ class AudioIO:
             try:self.input.put_nowait(packet)
             except queue.Full:pass
             self.note('AEC3: 古い音声を破棄')
+    def _tap_raw(self, samples):
+        tap=getattr(self,'capture_tap',None)
+        if tap is None:return
+        if self.raw_down is None:self.raw_down=Resampler(self.in_fmt[0],RATE)
+        tap(pcm(self.raw_down.process(samples)))
     def read(self):
         chunks=[]
         while True:
@@ -149,9 +155,10 @@ class AudioIO:
                 chunks.append(self.aec_pending.popleft())
         if not chunks:return b''
         if self.aec is not None:
-            clean=[]
+            clean=[];raw_frames=[]
             for near,far,delay,stamp in chunks:
                 n=np.frombuffer(near,dtype='<i2').reshape(-1,self.in_fmt[1]).astype(np.float32).mean(axis=1).astype(np.int16)
+                if getattr(self,'capture_tap',None) is not None:raw_frames.append(n.copy())
                 f=np.frombuffer(far,dtype='<i2').reshape(-1,self.out_fmt[1]).astype(np.float32).mean(axis=1).astype(np.int16)
                 if monitor is not None:
                     ref=monitor.buffer.take(stamp,time.monotonic())
@@ -166,8 +173,10 @@ class AudioIO:
                         delay=max(0,min(500,self.aec_delay))
                 self.aec.stream_delay_ms=delay
                 clean.append(self.aec.process(n,f))
+            if raw_frames:self._tap_raw(np.concatenate(raw_frames))
             return pcm(self.down.process(np.concatenate(clean)))
         x=np.frombuffer(b''.join(chunks),dtype='<i2').reshape(-1,self.in_fmt[1]).astype(np.float32).mean(axis=1)
+        self._tap_raw(x)
         return pcm(self.down.process(x))
     def write(self,raw,*,response_id=None,item_id=None,content_index=0):
         key=(response_id,item_id,content_index) if response_id and item_id else None

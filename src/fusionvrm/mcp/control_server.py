@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.applications import Starlette
 from starlette.routing import Mount, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
-from fusionvrm.core.asset_manager import ROOT, motion_files, search_motions as catalog_search
+from fusionvrm.core.asset_manager import ROOT
 from fusionvrm.audio.lipsync import mouth_level
 
 def assets(folder,suffix):return {p.stem:p for p in sorted((ROOT/folder).glob('*'+suffix)) if p.is_file()}
@@ -57,7 +57,7 @@ def create_mcp(c, *, realtime=False):
         return await c.call('board_get_html',offset=int(bounded(offset,0,100000000)),limit=int(bounded(limit,1,8000)))
     @m.tool()
     async def generate_motion(prompt:str,play:bool=True,duration:float|None=None,save:bool=False)->dict:
-        """Generate a new VRMA via the configured external API and optionally play it. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only."""
+        """Generate a new VRMA for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play it. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only."""
         import tempfile
         if save or not play:
             result=await asyncio.to_thread(c.text_motion.generate,prompt,duration,save=True)
@@ -88,19 +88,6 @@ def create_mcp(c, *, realtime=False):
         p=assets('characters','.vrm').get(name)
         if not p:raise ValueError('unknown character')
         return await c.call('load',url=p.as_uri(),model=p.name)
-    @m.tool()
-    def list_motions(limit:int=50,offset:int=0)->dict:
-        """List installed motions with metadata and pagination."""
-        return catalog_search(limit=int(bounded(limit,1,100)),offset=int(bounded(offset,0,1000000)))
-    @m.tool()
-    def search_motions(query:str='',limit:int=30,offset:int=0)->dict:
-        """Search installed VRMA filenames and descriptions. Use returned name for play_motion."""
-        return catalog_search(query,int(bounded(limit,1,100)),int(bounded(offset,0,1000000)))
-    @m.tool()
-    async def play_motion(name:str,loop:bool=False,fade:float=.25,speed:float=1.0)->dict:
-        p=motion_files().get(name)
-        if not p:raise ValueError('unknown motion')
-        return await c.call('motion',url=p.as_uri(),name=name,loop=loop,fade=bounded(fade,0,5),speed=bounded(speed,.1,3))
     @m.tool()
     async def stop_motion(fade:float=.25)->dict:return await c.call('stop',fade=bounded(fade,0,5))
     @m.tool()

@@ -27,3 +27,5 @@ Silero VADの取得時には上流LICENSEを `models/LICENSE.silero-vad.txt` に
 ## FusionVRMアイコン
 
 `src/fusionvrm/resources/assets/fusionvrm.png` は本プロジェクト用に生成AIで作成した図案を縮小・整形したものです．外部のアイコン素材は使用していません．
+
+- VoxLock (Apache-2.0), https://github.com/arbazsiddiqui/voxlock — optional-at-runtime target-speaker extraction; installed as a Python dependency, model downloaded separately.

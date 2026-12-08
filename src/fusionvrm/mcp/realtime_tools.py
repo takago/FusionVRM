@@ -36,7 +36,7 @@ def normalize_result(result, name):
 # Deliberate allowlist: no profile switching, persistent settings or arbitrary tools.
 ALLOWED = frozenset(('get_state','board_show_url','board_show_html','board_show','board_hide',
                      'board_get_state','board_get_text','board_get_html',
-                     'generate_motion','list_motions','search_motions','play_motion','stop_motion',
+                     'generate_motion','stop_motion',
                      'set_expression','reset_expression','look_at','show_message'))
 
 class LocalTools:
@@ -57,7 +57,7 @@ class LocalTools:
             if tool.name == 'generate_motion':
                 schema = dict(schema, properties={k:v for k,v in schema.get('properties',{}).items() if k not in ('save','play')})
                 schema['additionalProperties'] = False
-            description = ('Generate and play a temporary VRMA using the configured Text-to-VRMA API. Duration is ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
+            description = ('Generate and play a NEW temporary VRMA for every requested body movement, using the configured Text-to-VRMA API. Never search for or reuse an installed motion. Preserve direction and speed. Duration is ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
             result.append(dict(type='function', name=tool.name, description=description, parameters=schema))
         if self.camera_request:
             result.append(dict(type='function',name='camera_capture',description='Your camera is your current visual sense. Capture a new image whenever the user asks what is visible now or refers to an object they are showing. Do not use old camera images to answer questions about the present. Do not capture for unrelated conversation. Requires user permission in FusionVRM Vision. Do not claim to see anything if capture fails. Call once per user turn. After success use the attached image without calling again. The timestamp is capture time, not current time. The image is temporary.',parameters={'type':'object','properties':{},'additionalProperties':False}))

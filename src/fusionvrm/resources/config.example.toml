@@ -11,8 +11,7 @@ max_audio_seconds = 12.0
 silence_seconds = 0.45
 stale_seconds = 5.0
 manual_override_seconds = 8.0
-# 毎回生成する（無効またはサーバ障害時は登録済みモーションから選択）
-generate_motion = true
+# AIモーションは常に新規生成する．生成に失敗した場合は再生しない．
 
 [stt]
 api_key = ""

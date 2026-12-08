@@ -104,6 +104,23 @@ class TestAutonomous(unittest.TestCase):
                 self.assertEqual(bool(submitted),not stale);self.assertFalse(files[0].exists())
                 self.assertFalse(a.motion_busy)
 
+    def test_generation_failure_does_not_use_catalog(self):
+        import queue
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from fusionvrm.motion.autonomous import Autonomous
+        a=Autonomous.__new__(Autonomous);a.closed=False;a.lock=threading.RLock();a.motion_busy=False
+        a.cfg={**DEFAULTS,'autonomous':{**DEFAULTS['autonomous'],'generate_motion':False},'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True}}
+        a.motions=queue.Queue();a.motions.put((1,0.,'wave',None));a.log=Mock();a.valid=lambda *_:True
+        def fail(*args,**kwargs):
+            a.closed=True
+            raise RuntimeError('server unavailable')
+        generate=Mock(side_effect=fail);submit=Mock()
+        a.ctl=SimpleNamespace(snapshot=lambda:{'motion':None},text_motion=SimpleNamespace(generate=generate),submit=submit)
+        a.motion_work()
+        generate.assert_called_once();submit.assert_not_called();self.assertFalse(a.motion_busy)
+        self.assertIn('生成失敗',a.log.call_args[0][0])
+
     def test_motion_frequency(self):
         from fusionvrm.motion.autonomous import motion_frequency_prompt
         with tempfile.TemporaryDirectory() as d:

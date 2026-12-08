@@ -16,7 +16,10 @@ if command -v dpkg-query >/dev/null 2>&1; then
 fi
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-if [[ -f package-lock.json ]]; then npm ci; else npm install; fi
+if ! .venv/bin/voxlock download; then
+    echo "VoxLockモデルの取得に失敗しました．後で .venv/bin/voxlock download を実行してください．" >&2
+fi
+npm install --include=optional
 npm run build
 if [[ "${1:-}" != "--no-vad" ]]; then .venv/bin/python setup_vad.py; fi
 printf '\nセットアップ完了．以下で起動してください．\nsource .venv/bin/activate\npython main.py\n'

@@ -32,7 +32,7 @@ def write_config(path, data):
 
 REASONING_EFFORTS = ('none','low','medium','high','auto')
 DEFAULTS = {
-    'autonomous': dict(enabled=False, emotion_enabled=True, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True, generate_motion=True),
+    'autonomous': dict(enabled=False, emotion_enabled=True, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True),
     'stt': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', language='ja', timeout=30.),
     'llm': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', temperature=.2, reasoning_effort='auto', timeout=30.),
     'text_to_vrma': dict(enabled=False, api_key='', url='http://127.0.0.1:8787/v1/motions', engine='openai', model='', refine=False, planner='none', duration=3., use_jev=False, timeout=120.),
@@ -50,7 +50,8 @@ def read_config(path=CONFIG_DIR/'config.toml'):
         if not isinstance(key,str) or any(ord(c)<32 or ord(c)>126 for c in key):
             raise ValueError(section+'.api_key must be a printable ASCII string')
     validate_reasoning_effort(cfg['llm']['reasoning_effort'])
-    for key in ('disposable','motion_cache','generate_motion'):
+    cfg['autonomous'].pop('generate_motion',None)  # obsolete: always generate
+    for key in ('disposable','motion_cache'):
         if not isinstance(cfg['autonomous'][key],bool): raise ValueError('autonomous.'+key+' must be boolean')
     a=cfg['autonomous']
     if a['motion_frequency'] not in ('low','normal','high'):raise ValueError('autonomous.motion_frequency must be low, normal or high')

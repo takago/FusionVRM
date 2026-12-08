@@ -16,7 +16,7 @@ from urllib.request import Request
 from fusionvrm.network.backend_http import read_backend
 from fusionvrm.core.config_store import (DEFAULTS, REASONING_EFFORTS, read_config, motion_config,
                           check_url, validate_reasoning_effort)
-from fusionvrm.motion.motion_policy import MotionPolicy, choose_registered
+from fusionvrm.motion.motion_policy import MotionPolicy
 
 from fusionvrm.core.paths import RESOURCES as ROOT
 EMOTIONS = ('happy','angry','sad','relaxed','surprised','neutral')
@@ -192,15 +192,10 @@ class Autonomous:
                     try:
                         t=time.monotonic()
                         r=self.ctl.text_motion.generate(prompt,duration,override=motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name)
-                        policy.recovered();self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
+                        self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
                     except Exception as exc:
-                        if str(exc)!='Motion generation already in progress':policy.failed()
-                        self.log('生成失敗・登録済みへ切り替え: '+str(exc)[:200])
-                if r is None:
-                    if not self.valid(epoch,stamp):continue
-                    r=choose_registered(prompt,self.cfg,request_json)
-                    if not r:self.log('登録済み: 適切な動作なし');continue
-                    self.log('登録済みモーション: '+r['name'])
+                        self.log('生成失敗: '+str(exc)[:200])
+                if r is None:continue
                 name,p=r['name'],Path(r['path'])
                 if self.valid(epoch,stamp) and not self.motion_blocked() and not self.ctl.snapshot()['motion']:
                     f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,url=p.as_uri(),name=name,loop=False,fade=.3,speed=1.)

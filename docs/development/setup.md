@@ -13,7 +13,7 @@ python main.py --paths
 python main.py
 ```
 
-VADを取得しない開発環境では `./setup.sh --no-vad` とします．旧版から移行する場合は，初期化・初回GUI起動前に `python main.py --migrate /path/to/old/FusionVRM` を実行します．開発版もインストール版と同じXDG設定を使用します．テスト用にはXDG環境変数を分離してください．
+`setup.sh` はVoxLockの標準INT8モデルも取得します（失敗時は警告して続行）．VADを取得しない開発環境では `./setup.sh --no-vad` とします．旧版から移行する場合は，初期化・初回GUI起動前に `python main.py --migrate /path/to/old/FusionVRM` を実行します．開発版もインストール版と同じXDG設定を使用します．テスト用にはXDG環境変数を分離してください．
 
 npmはJavaScript依存関係の管理，Viteはレンダラーのビルドを担当します．Pythonだけを編集した場合は再ビルド不要です．`renderer/`，`index.html`，`package.json` 等を変更した場合は `npm run build` を実行してください．生成物は `src/fusionvrm/resources/dist/` に配置されます．
 

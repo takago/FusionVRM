@@ -46,7 +46,7 @@ from fusionvrm.realtime.realtime_preferences import DEFAULT_PROMPT
 from fusionvrm.network.system_proxy import resolve_proxy
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-DEFAULTS = dict(function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', threshold=.5, speech_start_ms=160, prefix_padding_ms=300, silence_duration_ms=400)
+DEFAULTS = dict(voxlock=False, function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', threshold=.5, speech_start_ms=160, prefix_padding_ms=300, silence_duration_ms=400)
 
 def endpoint(url, model):
     p=urlsplit(url.strip())
@@ -65,6 +65,8 @@ def session_update(cfg, tools=None):
     if cfg['voice'].strip():session['audio']['output']={'voice':cfg['voice'].strip()}
     if tools:
         session['instructions'] += '\nツール実行結果がエラーで retryable=true かつ retry_remaining>0 の場合は，message とツール定義を参照し，引数を修正して再試行してください．成功済みの呼び出しは繰り返さないでください．board_busy の場合は時間をおいて再試行します．retryable=false または再試行上限の場合は再実行せず，成功したと装わず「すみません，うまく処理できませんでした」などと短く自然に伝えてください．回復できた場合は通常の回答に戻ってください．音声会話では必ず音声回答を返し，頭上表示だけで終わらせないでください．内部エラーや秘密情報は読み上げないでください．'
+        if any(tool.get('name')=='generate_motion' for tool in tools):
+            session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．停止・待機姿勢への復帰には stop_motion を使ってください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
         if any(tool.get('name')=='board_show_html' for tool in tools):
             session['instructions'] += '\nボード用HTMLではhtmlとbodyの背景を原則透明にしてください．必要な個別要素には背景色を使えます．'
         if any(tool.get('name')=='show_message' for tool in tools):

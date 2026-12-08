@@ -4,7 +4,6 @@ import json, queue, re, threading, time, tempfile
 from pathlib import Path
 from fusionvrm.motion.autonomous import request_json, decision_duration
 from fusionvrm.core.config_store import motion_config
-from fusionvrm.motion.motion_policy import choose_registered
 
 PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は待機姿勢に戻ります．JSONのみ: {"action":"none|motion|reset","motion_prompt":"","duration":3}'''
 
@@ -69,7 +68,7 @@ class UserMotion:
             try:
                 if not stop.result(timeout=10).get('ok'):continue
                 if action=='reset' or not self.valid(token):continue
-                m=self.auto.cfg['text_to_vrma'];a=self.auto.cfg['autonomous']
+                m=self.auto.cfg['text_to_vrma']
                 policy=self.auto.policy;r=None
                 if policy.generate_allowed(self.auto.cfg):
                     temp=temporary_motion_dir(prefix='fusionvrm-user-')
@@ -77,13 +76,11 @@ class UserMotion:
                     while self.valid(token):
                         try:
                             r=self.ctl.text_motion.generate(prompt,duration if m['engine']=='ardy' else None,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name)
-                            policy.recovered();self.auto.log('ユーザ動作生成完了: '+prompt);break
+                            self.auto.log('ユーザ動作生成完了: '+prompt);break
                         except Exception as exc:
                             if str(exc)=='Motion generation already in progress':time.sleep(.05);continue
-                            policy.failed();self.auto.log('生成失敗・登録済みへ切り替え: '+str(exc)[:200]);break
-                if r is None and self.valid(token):
-                    r=choose_registered(prompt,self.auto.cfg,request_json)
-                    if r:self.auto.log('ユーザ登録済みモーション: '+r['name'])
+                            self.auto.log('ユーザ動作生成失敗: '+str(exc)[:200]);break
+                else:self.auto.log('Text-to-VRMA が無効なため動作を生成できません')
                 if r is None:continue
                 if not self.valid(token):continue
                 with self.lock:
