@@ -70,9 +70,9 @@ X11では透明部分のクリックを背後へ透過します．Waylandなど�
 fusionvrm --init
 ```
 
-`~/.config/fusionvrm/config.toml` の `[autonomous]`，`[llm]`，`[stt]`，`[text_to_vrma]` を利用する機能に合わせて設定し，FusionVRMを再起動します．モーション生成には外部の [Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma) サーバを利用できます．
+「設定」の「LLM・STT設定…」「Text-to-VRMA設定…」を利用する機能に合わせて設定し，FusionVRMを再起動します．モーション生成には外部の [Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma) サーバを利用できます．
 
-AIによる身体動作は毎回新規生成します．生成失敗時は登録済みモーションへ切り替えません．手持ちのVRMAは `~/.local/share/fusionvrm/motions/` に配置できます．「モーションテスト…」では新規生成・再生後に任意で保存でき，Descriptionも編集できます．
+AIによる身体動作は毎回新規生成します．生成失敗時は登録済みモーションへ切り替えません．手持ちのVRMAは `~/.local/share/fusionvrm/motions/` に配置できます．「モーションテスト…」では新規生成・再生後に任意で保存でき．
 
 動作の判断や生成状況は「AIモーションモニター…」で確認できます．詳しい設定例は [AIモーションとText-to-VRMA](motion.md) を参照してください．
 
@@ -86,7 +86,7 @@ AIによる身体動作は毎回新規生成します．生成失敗時は登録
 
 ## MCPによる外部制御
 
-`~/.config/fusionvrm/config.toml` の `[mcp] enabled = true` を設定して再起動すると，ローカルのMCPクライアントからFusionVRMを操作できます．既定の接続先は `http://127.0.0.1:17869/mcp`（Streamable HTTP）です．
+「LLM・STT設定…」でローカルMCPを有効に設定して再起動すると，ローカルのMCPクライアントからFusionVRMを操作できます．既定の接続先は `http://127.0.0.1:17869/mcp`（Streamable HTTP）です．
 
 表情設定，新規モーション生成・停止，ボードへのURL・HTML表示などに対応します．MCPは認証なしのローカル接続専用です．LANやインターネットへ直接公開しないでください．
 
@@ -111,9 +111,8 @@ Function Callingに対応したOpenAI-Compat-GatewayとFusionVRM v0.12.2の組�
 
 | ファイル | 管理方法 |
 |---|---|
-| `~/.config/fusionvrm/config.json` | FusionVRMが自動管理．キャラクター情報，GUI設定，表示状態，Realtime接続設定などを保存．通常は直接編集不要． |
-| `~/.config/fusionvrm/config.toml` | ユーザが直接編集．LLM・STT・Text-to-VRMA・MCPなどの詳細設定． |
-| `config.example.toml` | 詳細設定のひな形． |
+| `~/.config/fusionvrm/config.json` | LLM・STT・Text-to-VRMA・MCPなどを含む共通設定． |
+| `config.example.json` | 詳細設定のひな形． |
 
 APIキーを含む設定ファイルは公開せず，Gitに登録しないでください．更新前には設定ファイルとVRM・VRMA素材をバックアップしてください．Linuxのシステムプロキシ除外設定にも対応しますが，PACへの完全対応ではありません．
 

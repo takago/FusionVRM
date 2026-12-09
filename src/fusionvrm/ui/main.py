@@ -14,7 +14,7 @@ from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
 import uvicorn
-from fusionvrm.core.asset_manager import valid_model, motion_files
+from fusionvrm.core.asset_manager import valid_model, motion_files, import_model
 
 from fusionvrm.ui.motion_test import MotionTest
 from fusionvrm.ui.lipsync_test import LipSyncTest
@@ -129,11 +129,11 @@ class Window(QWebEngineView):
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
         a=m.addAction('下部に受信状況を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
         m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self.active_realtime() and self.active_realtime().progress.phase in BUSY_PHASES))
-        m.addSeparator();fr=m.addMenu('表示範囲');fg=QActionGroup(fr);fg.setExclusive(True)
+        m.addSeparator();fr=m.addMenu('表示設定');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
             a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
         if not self.desktop_stage:fr.addSeparator();fr.addAction('横幅を自動調整',self.reset_width)
-        m.addAction('キャラクターの位置をリセット',self.reset_position)
+        fr.addAction('キャラクターの位置をリセット',self.reset_position)
         cm=m.addMenu('キャラクター');cg=QActionGroup(cm);cg.setExclusive(True)
         for profile in self.config['characters']:
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
@@ -141,8 +141,8 @@ class Window(QWebEngineView):
         m.addAction('Visionを非表示' if self.vision and self.vision.isVisible() else 'Visionを表示',self.toggle_vision)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力テスト…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime)
-        m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',lambda:QMessageBox.information(self,'FusionVRM','FusionVRM v'+(ROOT/'VERSION').read_text().strip()));m.addSeparator();m.addAction('終了',self.quit_app)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addSeparator();settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
+        m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
     def vision_capture(self,future):
         if future.cancelled():return
         try:
@@ -198,6 +198,22 @@ class Window(QWebEngineView):
         return self.realtime_dialog
     def open_realtime(self):
         d=self.realtime_instance();d.show();d.raise_();d.activateWindow()
+    def open_backend_settings(self,kind):
+        from fusionvrm.ui.settings_dialogs import BackendSettings
+        BackendSettings(self,kind).exec()
+    def open_proactive_settings(self):
+        from fusionvrm.ui.settings_dialogs import ProactiveSettings
+        ProactiveSettings(self).exec()
+    def open_notice_test(self):
+        from fusionvrm.ui.settings_dialogs import NoticeTest
+        NoticeTest(self).exec()
+    def open_about(self):
+        from fusionvrm.ui.about_dialog import AboutDialog
+        if getattr(self, "about_dialog", None) is None:
+            self.about_dialog = AboutDialog(self)
+        self.about_dialog.show()
+        self.about_dialog.raise_()
+        self.about_dialog.activateWindow()
     def open_chat_log(self):
         self.realtime_instance().open_log()
     def update_mode(self,mode):
@@ -234,7 +250,7 @@ class Window(QWebEngineView):
         self.send_realtime_status();self.save_view()
     def toggle_autonomy(self):
         if not self.ai_available():
-            QMessageBox.information(self,'FusionVRM','config.toml でAIモーションとLLMを有効にし，再起動してください．');return
+            QMessageBox.information(self,'FusionVRM','設定メニューのLLM設定でAIモーションとLLMを有効にし，再起動してください．');return
         self.autonomy.set_enabled(not self.autonomy.enabled);self.config['ai_motion']=self.autonomy.enabled;self.save_view()
     @Slot(str)
     def on_autonomy_log(self,msg):
@@ -245,7 +261,7 @@ class Window(QWebEngineView):
     def open_autonomy_monitor(self):
         if self.debug_dialog is None:
             self.debug_dialog=QDialog(self);self.debug_dialog.setWindowTitle('AIモーションモニター');self.debug_dialog.resize(650,400)
-            layout=QVBoxLayout(self.debug_dialog);layout.addWidget(QLabel('STT・LLM判定・モーション生成／再生のログ（直近100行）' if self.auto_cfg['debug']['enabled'] else 'ログ収集は無効です．config.toml の [debug] enabled を true にして再起動してください．'));self.debug_text=QPlainTextEdit();self.debug_text.setReadOnly(True);self.debug_text.setMaximumBlockCount(100);layout.addWidget(self.debug_text)
+            layout=QVBoxLayout(self.debug_dialog);layout.addWidget(QLabel('STT・LLM判定・モーション生成／再生のログ（直近100行）' if self.auto_cfg['debug']['enabled'] else 'ログ収集は無効です．config.json の debug.enabled を true にして再起動してください．'));self.debug_text=QPlainTextEdit();self.debug_text.setReadOnly(True);self.debug_text.setMaximumBlockCount(100);layout.addWidget(self.debug_text)
         self.debug_text.setPlainText('\n'.join(self.debug_lines));self.debug_dialog.show();self.debug_dialog.raise_();self.debug_dialog.activateWindow();self.debug_text.verticalScrollBar().setValue(self.debug_text.verticalScrollBar().maximum())
     def tray_activated(self, reason):
         if reason==QSystemTrayIcon.ActivationReason.Trigger:self.toggle_tray_visibility()
@@ -513,7 +529,8 @@ class Window(QWebEngineView):
         self.save_view()
         from copy import deepcopy
         profiles=deepcopy(self.config['characters']);ident=self.config['active_character']
-        next(q for q in profiles if q['id']==ident)['vrm']=str(p.resolve())
+        try: next(q for q in profiles if q['id']==ident)['vrm']=str(import_model(p))
+        except (OSError,ValueError) as e: QMessageBox.warning(self,'VRMコピー失敗',str(e));return
         self.switch_character(ident,profiles)
     def menu(self,pos):
         m=QMenu(self);self.populate_menu(m);m.exec(QCursor.pos())
@@ -564,9 +581,17 @@ def main(argv=None):
             initial=Path(name)
             if valid_model(initial):break
             QMessageBox.warning(None,'FusionVRM','有効なVRMファイルを選択してください．')
-    c.initial=initial.resolve()
+    try: c.initial=import_model(initial)
+    except (OSError,ValueError) as e:
+        QMessageBox.warning(None,'VRMコピー失敗',str(e));return
+    for entry in config['characters']:
+        if entry is profile or not entry.get('vrm'):continue
+        try: entry['vrm']=str(import_model(model_path(entry['vrm'])))
+        except (OSError,ValueError): pass  # preserve unavailable old references
+    
     profile['vrm']=str(c.initial)
     if not profile['name'] or profile['name']=='新しいキャラクター':profile['name']=c.initial.stem
+    write_config(CONFIG,config)  # persist managed model references before starting
     if a.no_monitor:
         config["operation_mode"]="idle"
     w=Window(c,config,auto_cfg,safe_view=a.safe_view,glass_browser=a.glass_browser,free_window=a.free_window,desktop_stage=not a.compact_window);server=None;t=None

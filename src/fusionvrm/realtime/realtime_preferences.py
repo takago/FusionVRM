@@ -7,6 +7,8 @@ DEFAULT_PROMPT = 'あなたの名前は「アイ」で親しみやすいキャ�
 
 def preferences(defaults, saved):
     cfg = {**defaults, **saved}
+    if cfg.get('proactive_host') not in ('127.0.0.1', '0.0.0.0'):
+        cfg['proactive_host'] = '127.0.0.1'
     if cfg['instructions'] == OLD_PROMPT:
         cfg['instructions'] = DEFAULT_PROMPT
     return cfg

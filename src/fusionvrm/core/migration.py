@@ -49,7 +49,11 @@ def migrate(source, report=print):
             dst=DATA_DIR/folder/src.relative_to(origin)
             if copy(src,dst) and folder=='characters': model_map[src.resolve()]=dst.resolve()
     toml=source/'config.toml'
-    if toml.is_file():copy(toml,CONFIG_DIR/'config.toml')
+    if toml.is_file():
+        target=CONFIG_DIR/'config.json'
+        if target.exists() and json.loads(target.read_text()).get('unified_config_version')==1:
+            counts['conflicts']+=1;report('CONFLICT (unified configuration already exists): '+str(target))
+        else:copy(toml,CONFIG_DIR/'config.toml')
     gui=source/'config.json'
     if gui.is_file():
         cfg=json.loads(gui.read_text(encoding='utf-8'))

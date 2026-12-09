@@ -8,7 +8,7 @@
 | PC音声に反応しない | 音声連動モード，`pactl info`，`pactl list short sources` |
 | VADモデルがない | `fusionvrm --download-vad` または音声連動設定の取得ボタン |
 | 口が動かない | リップシンクテスト，VRMの `aa` 表情 |
-| AIモーションが動かない | `~/.config/fusionvrm/config.toml` のLLM・STT・Text-to-VRMA設定とログ |
+| AIモーションが動かない | `~/.config/fusionvrm/config.json` のLLM・STT・Text-to-VRMA設定とログ |
 | 描画・起動エラー | `npm run build`，QtのX11依存ライブラリ，X11セッション |
 
 音声処理なしで切り分けるには `fusionvrm --no-monitor` を使用できます．

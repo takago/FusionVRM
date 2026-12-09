@@ -40,7 +40,7 @@ class TestMigration(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((self.cfg/'config.json').stat().st_mode),0o600)
         self.assertEqual(json.loads((self.old/'config.json').read_text()),self.legacy)
         self.assertIn('conflicts=0',self.cli('--migrate',self.old))
-        self.cli('--init');self.assertEqual((self.cfg/'config.toml').read_text(),'[llm]\nmodel="old"\n')
+        self.cli('--init');self.assertEqual((self.cfg/'config.toml').read_text(),'[llm]\nmodel="old"\n');self.assertEqual(json.loads((self.cfg/'config.json').read_text())['llm']['model'],'old')
     def test_conflicting_model_never_referenced_or_overwritten(self):
         (self.data/'characters').mkdir(parents=True);(self.data/'characters/a.vrm').write_bytes(b'other model')
         self.assertIn('CONFLICT',self.cli('--migrate',self.old,code=1))
@@ -48,7 +48,7 @@ class TestMigration(unittest.TestCase):
         self.assertEqual(cfg['characters'][0]['vrm'],str(self.old/'characters/a.vrm'))
         self.assertEqual((self.data/'characters/a.vrm').read_bytes(),b'other model')
     def test_existing_configuration_not_overwritten(self):
-        self.cli('--init');p=self.cfg/'config.toml';before=p.read_bytes()
+        self.cli('--init');p=self.cfg/'config.json';before=p.read_bytes()
         self.cli('--migrate',self.old,code=1);self.assertEqual(p.read_bytes(),before)
     def test_relative_xdg_is_ignored(self):
         from unittest.mock import patch

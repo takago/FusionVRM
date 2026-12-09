@@ -12,6 +12,8 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 
 [インストール](#インストールlinux-mint--ubuntu) ｜ [初回起動](#3初回起動の準備新規利用者) ｜ [音声対話とテスト](#音声対話の設定と確認) ｜ [開発者向け](#開発者向け) ｜ [ドキュメント](#ドキュメント)
 
+右クリックメニューまたはシステムトレイメニューの「FusionVRMについて…」から，バージョン，TAKAGO_LAB，GitHub，ライセンス情報を確認できます．会話中も開ける非モーダルダイアログです．
+
 ## デモ動画
 
 [FusionVRMの動画を見る（YouTube）](https://www.youtube.com/watch?v=Lx7I9qF3LtU)
@@ -158,21 +160,38 @@ fusionvrm
 
 v0.14.9ではマイク側のAEC3・VoxLock・送信準備を専用スレッドで処理し，応答タイムアウトからの復旧，作業前音声の再生待ち失敗時の接続維持，明示的モーション優先を改善しました．詳細は [変更内容](BUILD_STATUS.md) を参照してください．
 
+## 設定メニュー
+
+右クリックまたはトレイメニューから設定します．基本設定にTOMLの手動編集は不要です．
+
+| メニュー | 内容 | 反映時期 |
+|---|---|---|
+| キャラクター設定 | VRM・名前・Voice ID・性格 | 保存時 |
+| 表示設定 | 表示範囲・位置リセット | 即時 |
+| LLM・STT設定 | API URL・キー・モデル一覧取得・自律動作・MCP等 | 再起動 |
+| Text-to-VRMA設定 | API URL・キー・エンジン・生成条件 | 再起動 |
+| 音声連動設定 | PC再生音連動 | 従来どおり |
+| リアルタイムチャット設定 | Realtime接続・AEC3・VoxLock・VAD | 再接続 |
+| 能動通知設定 | 通知API・キーの表示／コピー／再生成・割り込み | 再接続 |
+
+LLM/STTのモデル一覧取得は `/models` の接続確認を兼ねます．推論そのものの確認ではありません．Text-to-VRMAは設定保存・再起動後に「テスト」→「モーションテスト…」で生成を確認できます．モーション登録一覧やDescription管理は廃止し，VRMAのファイル保存・手動再生は残しています．能動通知の試験は「テスト」→「能動通知テスト…」から行います．
+
+VRMは初回選択・キャラクター登録・ドラッグ＆ドロップ時に専用フォルダへコピーします．既存の外部VRM参照も読み取れるものは初回起動時に取り込みます．同名で内容が異なるファイルは別名にし，元ファイルや既存の素材は削除しません．
+
 ## 設定・アバターの保存場所
 
 | 保存先（XDG既定値） | 内容 |
 |---|---|
-| `~/.config/fusionvrm/config.toml` | STT・LLM・モーション・MCP等の詳細設定 |
-| `~/.config/fusionvrm/config.json` | GUI設定・キャラクター・Realtime API設定 |
+| `~/.config/fusionvrm/config.json` | 全般・LLM/STT・モーション・キャラクター・Realtime API設定 |
 | `~/.config/fusionvrm/board.ini` | ボード設定 |
-| `~/.local/share/fusionvrm/characters/` | VRMの推奨配置先 |
+| `~/.local/share/fusionvrm/characters/` | 登録VRMのコピー先 |
 | `~/.local/share/fusionvrm/motions/` | VRMAモーション |
 | `~/.local/share/fusionvrm/models/` | VADモデル等 |
 | `~/.local/share/fusionvrm/voice/enrollment.wav` | VoxLock登録音声（個人情報として管理） |
 | `~/.cache/fusionvrm/` | キャッシュ |
 | `~/.local/state/fusionvrm/` | 状態保存用 |
 
-`--init` はフォルダと `config.toml` を作成します．GUI設定は保存時などに作成されます．XDG環境変数を変更している場合は `fusionvrm --paths` で実際の場所を確認してください．APIキーを含む設定ファイルは公開しないでください．
+`--init` はフォルダと `config.json` を作成します．旧TOMLは初回にJSONへ統合し，移行前のファイルを `.pre-v0153.bak` として保存します．旧TOMLは削除せず，以後は参照しません．XDG環境変数を変更している場合は `fusionvrm --paths` で実際の場所を確認してください．APIキーを含む設定ファイルは公開しないでください．
 
 起動できない場合は `fusionvrm --doctor` で依存関係を確認し，[トラブルシューティング](docs/user/troubleshooting.md) を参照してください．
 
@@ -225,3 +244,11 @@ git status
 
 MITライセンス（[LICENSE](LICENSE)）．第三者ライブラリ・モデルの条件は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください．VRM・VRMA素材は同梱しません．
 
+
+## 能動通知（試験機能）
+
+「設定」→「能動通知設定…」の「能動通知を有効にする」をONにして接続すると，FusionVRMが外部プログラムからのイベントを受け付け，空き時間にAIから音声で通知します．初期値はOFFです．Gateway側には標準Realtime APIの `response.create`（応答単位の `instructions`，`output_modalities`，`tool_choice`），手動応答制御（`server_vad.create_response=false`）への対応が必要です．Criticalによる中断は別途許可し，`response.cancel` と `conversation.item.truncate` にも対応したGatewayを使用してください．
+
+通知APIの待ち受けは既定で `127.0.0.1` です．信頼できるLANから通知を受ける場合は設定で `0.0.0.0` を選択できます．APIキー認証は必須で，HTTPは暗号化されません．
+
+詳しい設定，curlの例，優先度，制約は [能動通知ガイド](docs/user/proactive.md) を参照してください．カメラの自律観察は未実装です．独立した画像分析用の内部クライアントを用意していますが，通常の会話への自動接続は次の段階です．

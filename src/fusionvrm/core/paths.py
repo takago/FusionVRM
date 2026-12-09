@@ -41,7 +41,8 @@ def create_private(path, data):
 
 def initialize():
     ensure_dirs()
-    return create_private(CONFIG_DIR/'config.toml', (RESOURCES/'config.example.toml').read_bytes())
+    from .config_store import initialize_config
+    return initialize_config(CONFIG_DIR/'config.json')
 
 
 def temporary_motion_dir(**kwargs):

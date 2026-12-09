@@ -1,4 +1,4 @@
-"""Application-owned JSON state and user-owned TOML backend configuration."""
+"""Unified JSON settings; TOML is read only for legacy import."""
 import json
 import os
 import tempfile
@@ -32,7 +32,7 @@ def write_config(path, data):
 
 REASONING_EFFORTS = ('none','low','medium','high','auto')
 DEFAULTS = {
-    'autonomous': dict(enabled=False, emotion_enabled=True, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True),
+    'autonomous': dict(enabled=False, emotion_enabled=False, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True),
     'stt': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', language='ja', timeout=30.),
     'llm': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', temperature=.2, reasoning_effort='auto', timeout=30.),
     'text_to_vrma': dict(enabled=False, api_key='', url='http://127.0.0.1:8787/v1/motions', engine='openai', model='', refine=False, planner='none', duration=3., use_jev=False, timeout=120.),
@@ -42,8 +42,40 @@ DEFAULTS = {
     'debug': dict(enabled=True),
 }
 
-def read_config(path=CONFIG_DIR/'config.toml'):
-    raw=tomllib.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+def initialize_config(path=CONFIG, legacy=None):
+    from fusionvrm.core.paths import create_private
+    path=Path(path); legacy=Path(legacy) if legacy is not None else path.with_name('config.toml')
+    raw=read_gui_config(path)
+    if not isinstance(raw,dict): raise ValueError('config.json must contain an object')
+    if raw.get('unified_config_version') == 1: return False
+    old=tomllib.loads(legacy.read_text(encoding='utf-8')) if legacy.exists() else {}
+    merged=dict(raw)
+    for key, defaults in DEFAULTS.items():
+        merged[key]={**defaults,**old.get(key,{}),**raw.get(key,{})}
+    for key,value in old.items():
+        if key not in merged: merged[key]=value
+    validate_config(merged)
+    for original in (path,legacy):
+        if original.exists():
+            backup=original.with_name(original.name+'.pre-v0153.bak')
+            if not create_private(backup,original.read_bytes()) and backup.read_bytes()!=original.read_bytes():
+                raise ValueError('Existing migration backup differs: '+str(backup))
+    merged['unified_config_version']=1
+    write_config(path,merged)
+    return True
+
+
+def read_config(path=CONFIG):
+    path=Path(path)
+    if path.suffix=='.toml':
+        raw=tomllib.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    else:
+        initialize_config(path)
+        raw=read_gui_config(path)
+    return validate_config(raw)
+
+
+def validate_config(raw):
     cfg={k:{**v,**raw.get(k,{})} for k,v in DEFAULTS.items()}
     for section in ('stt','llm','text_to_vrma'):
         key=cfg[section]['api_key']

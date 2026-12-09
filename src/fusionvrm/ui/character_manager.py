@@ -2,7 +2,7 @@
 from copy import deepcopy
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QListWidget,QLineEdit,QPlainTextEdit,QPushButton,QFileDialog,QMessageBox,QDialogButtonBox)
 from fusionvrm.character.character_profiles import new_profile,duplicate,model_path
-from fusionvrm.core.asset_manager import valid_model
+from fusionvrm.core.asset_manager import valid_model, import_model
 
 class CharacterManager(QDialog):
     def __init__(self, owner):
@@ -46,4 +46,8 @@ class CharacterManager(QDialog):
         for p in self.profiles:
             if not p['name'] or not p['vrm'] or not valid_model(model_path(p['vrm'])):
                 QMessageBox.warning(self,'キャラクター管理',p['name']+'：名前と有効なVRMファイルを指定してください．');return
+        try:
+            for p in self.profiles: p['vrm']=str(import_model(model_path(p['vrm'])))
+        except (OSError,ValueError) as e:
+            QMessageBox.warning(self,'VRMコピー失敗',str(e));return
         self.selected=self.profiles[self.current]['id'];super().accept()

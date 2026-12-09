@@ -55,3 +55,28 @@ def search_motions(query='',limit=30,offset=0):
         if not all(w in (name+' '+str(info['description'])).casefold() for w in words):continue
         results.append(info)
     return {'total':len(results),'offset':offset,'motions':results[offset:offset+limit]}
+
+
+def import_model(source, root=None):
+    """Copy a valid local GLB to managed storage, without overwriting assets."""
+    import hashlib, os, shutil, tempfile
+    source=Path(source).expanduser().resolve()
+    root=Path(root or ROOT/'characters').resolve()
+    if source.suffix.lower()!='.vrm' or not valid_model(source):
+        raise ValueError('有効なVRMファイルを指定してください．')
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if source.is_relative_to(root): return source
+    def digest(p):
+        with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+    sha=digest(source)
+    fd,tmp=tempfile.mkstemp(prefix='.vrm-',dir=root)
+    try:
+        with os.fdopen(fd,'wb') as out, source.open('rb') as inp: shutil.copyfileobj(inp,out)
+        if digest(Path(tmp))!=sha or not valid_model(Path(tmp)): raise ValueError('VRM changed during import')
+        for name in (source.stem+'.vrm',source.stem+'-'+sha[:16]+'.vrm',sha+'.vrm'):
+            target=root/name
+            try: os.link(tmp,target);return target
+            except FileExistsError:
+                if not target.is_symlink() and target.is_file() and digest(target)==sha:return target
+        raise FileExistsError('VRM import name conflict')
+    finally: Path(tmp).unlink(missing_ok=True)

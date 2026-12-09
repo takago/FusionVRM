@@ -33,7 +33,7 @@ class TextMotion:
     def update(self, **values):
         with self.lock:
             values.pop('mode',None)
-            if self.connection is not None and values: raise ValueError('Edit config.toml and restart to change API settings')
+            if self.connection is not None and values: raise ValueError('Edit config.json and restart to change API settings')
             c={**self.config,**values}; self.validate(c)
             self.path.parent.mkdir(parents=True,exist_ok=True); tmp=self.path.with_suffix('.tmp'); tmp.write_text(json.dumps({} if self.connection is not None else c,ensure_ascii=False,indent=2),encoding='utf-8'); tmp.replace(self.path); self.config=c
     def begin_priority(self):

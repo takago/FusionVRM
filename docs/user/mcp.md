@@ -1,6 +1,6 @@
 # MCP・外部PCM入力
 
-`~/.config/fusionvrm/config.toml` を直接編集し，`[mcp] enabled = true` を設定して再起動します．接続先は `http://127.0.0.1:17869/mcp`（Streamable HTTP）です．認証なしのローカル接続専用です．LANやインターネットには公開しないでください．
+「設定」→「LLM・STT設定…」でローカルMCPを有効に設定して再起動します．接続先は `http://127.0.0.1:17869/mcp`（Streamable HTTP）です．認証なしのローカル接続専用です．LANやインターネットには公開しないでください．
 
 | 主なツール | 機能 |
 |---|---|
