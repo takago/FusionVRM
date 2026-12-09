@@ -14,6 +14,12 @@ if command -v dpkg-query >/dev/null 2>&1; then
         exit 1
     fi
 fi
+for cmd in ffmpeg ffprobe; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo '動画生成・変換を利用する場合は sudo apt install ffmpeg を実行してください．' >&2
+        break
+    fi
+done
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 if ! .venv/bin/voxlock download; then

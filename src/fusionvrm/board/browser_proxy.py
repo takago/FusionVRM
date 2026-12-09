@@ -9,7 +9,7 @@ from fusionvrm.board.board import validate_url, MAX_HTML
 
 class BrowserProxy(QObject):
     def __init__(self,owner,glass=False):
-        super().__init__(owner); self.owner=owner; self.glass=glass; self.active=False; self.suppressed=False; self.desired_visible=False; self.status='未表示'; self.buffer=b''; self.callbacks={}; self.counter=0
+        super().__init__(owner); self.owner=owner; self.glass=glass; self.active=False; self.suppressed=False; self.desired_visible=False; self.status='未表示'; self.source_kind='empty';self.media_type=None;self.media_id=None; self.buffer=b''; self.callbacks={}; self.counter=0;self.display_seq=0;self.pending_display=None
         self.process=QProcess(self); self.process.readyReadStandardOutput.connect(self.read); self.process.readyReadStandardError.connect(self.stderr); self.process.finished.connect(self.finished); self.process.errorOccurred.connect(self.error)
     def geometry(self): return self.owner.browser_geometry()
     def send(self,op,**kw):
@@ -24,7 +24,15 @@ class BrowserProxy(QObject):
                 env.insert('QT_OPENGL','software')
             self.process.setProcessEnvironment(env)
             self.process.start(sys.executable,['-u','-m','fusionvrm.board.browser_process']+(['--glass'] if self.glass else []))
-        if op in ('navigate','html','show'):self.desired_visible=True
+        if op in ('navigate','html','media'):
+            self.display_seq+=1;self.pending_display=self.display_seq;kw['display_seq']=self.display_seq
+        if op in ('navigate','html'):
+            self.source_kind='url' if op=='navigate' else 'html';self.media_type=None;self.media_id=None
+            if hasattr(self.owner,'media'):self.owner.media.set_board(None)
+        if op=='media':
+            self.source_kind='media';self.media_type=kw['kind'];self.media_id=kw['media_id']
+            if hasattr(self.owner,'media'):self.owner.media.set_board(None)
+        if op in ('navigate','html','show','media'):self.desired_visible=True
         elif op=='hide':self.desired_visible=False
         self.process.write((json.dumps(dict(op=op,geometry=self.geometry(),suppressed=self.suppressed,**kw),ensure_ascii=True)+'\n').encode())
     def read(self):
@@ -33,8 +41,21 @@ class BrowserProxy(QObject):
             line,self.buffer=self.buffer.split(b'\n',1)
             try: d=json.loads(line)
             except ValueError: continue
+            ack=d.get('display_ack')
+            stale=(self.pending_display is not None and ack!=self.pending_display) or (ack is not None and ack!=self.display_seq)
+            if stale:
+                if 'request' in d:
+                    cb=self.callbacks.pop(d['request'],None)
+                    if cb:cb(d.get('report'))
+                continue
+            if ack is not None:self.pending_display=None
             if 'status' in d:self.status=d['status']
+            if 'source_kind' in d:self.source_kind=d['source_kind']
+            if 'media_type' in d:self.media_type=d['media_type']
+            if 'media_id' in d:self.media_id=d['media_id']
             if 'desired_visible' in d:self.desired_visible=bool(d['desired_visible'])
+            if hasattr(self.owner,'media') and ('source_kind' in d or 'media_id' in d or 'desired_visible' in d):
+                self.owner.media.set_board(self.media_id if self.desired_visible and self.source_kind=='media' and '失敗' not in self.status else None)
             if 'active' in d:self.active=bool(d['active']); self.owner.board_layout(self.active)
             if 'request' in d:
                 cb=self.callbacks.pop(d['request'],None)
@@ -42,19 +63,25 @@ class BrowserProxy(QObject):
     def stderr(self):
         print(bytes(self.process.readAllStandardError()).decode(errors='replace'),end='',file=sys.stderr,flush=True)
     def finished(self,code,status):
-        self.active=False; self.desired_visible=False; self.owner.board_layout(False); self.status=f'ブラウザ終了 (exit={code})'; print(self.status,flush=True)
+        self.pending_display=None;self.active=False; self.desired_visible=False; self.source_kind='empty';self.media_id=None;self.media_type=None
+        if hasattr(self.owner,'media'):self.owner.media.set_board(None)
+        self.owner.board_layout(False); self.status=f'ブラウザ終了 (exit={code})'; print(self.status,flush=True)
         callbacks,self.callbacks=self.callbacks,{}
         for cb in callbacks.values():cb(None)
     def error(self,error):
         self.status='ブラウザプロセス: '+self.process.errorString(); print(self.status,flush=True)
         if self.process.state()==QProcess.ProcessState.NotRunning:
-            self.active=False;self.desired_visible=False;self.owner.board_layout(False)
+            self.pending_display=None;self.active=False;self.desired_visible=False;self.source_kind="empty";self.media_id=None;self.media_type=None
+            if hasattr(self.owner,"media"):self.owner.media.set_board(None)
+            self.owner.board_layout(False)
             callbacks,self.callbacks=self.callbacks,{}
             for cb in callbacks.values():cb(None)
     def navigate(self,url):validate_url(url); self.status='読込要求'; self.send('navigate',url=url)
     def html(self,source):
         if len(source.encode())>MAX_HTML:raise ValueError('HTML exceeds 512 KiB')
         self.status='読込要求'; self.send('html',html=source)
+    def media(self,path,kind,ident,name=None):
+        self.status='メディア表示要求';self.send('media',path=str(path),kind=kind,media_id=ident,name=name)
     def set_suppressed(self,value):
         self.suppressed=bool(value)
         if self.process.state()!=QProcess.ProcessState.NotRunning:self.send('suppress')

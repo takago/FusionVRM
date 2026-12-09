@@ -85,6 +85,12 @@ class VisionWindow(QWidget):
         try:
             from PySide6.QtMultimedia import QMediaDevices
             for device in QMediaDevices.videoInputs():self.devices.addItem(device.description(),device)
+            selected=self.settings.value('camera_id','')
+            if not selected:
+                default=QMediaDevices.defaultVideoInput()
+                if not default.isNull():selected=bytes(default.id()).hex()
+            for i in range(self.devices.count()):
+                if bytes(self.devices.itemData(i).id()).hex()==selected:self.devices.setCurrentIndex(i);break
         except Exception as e:self.status.setText('カメラ列挙失敗: '+type(e).__name__)
     def refresh_screens(self):
         self.screens.clear()
@@ -94,7 +100,7 @@ class VisionWindow(QWidget):
         try:
             device=self.devices.currentData()
             if device is None:raise ValueError('カメラがありません')
-            self.camera=CameraProcess(bytes(device.id()).hex());self.auto_camera.setEnabled(True);self.sequence=0;self.camera_btn.setText('カメラ停止');self.view.setCurrentIndex(0);self.status.setText('カメラ起動中')
+            self.camera=CameraProcess(bytes(device.id()).hex());self.settings.setValue('camera_id',bytes(device.id()).hex());self.settings.sync();self.auto_camera.setEnabled(True);self.sequence=0;self.camera_btn.setText('カメラ停止');self.view.setCurrentIndex(0);self.status.setText('カメラ起動中');self.auto_camera.setChecked(True)
         except Exception as e:self.stop_camera();self.status.setText(str(e))
     def stop_camera(self):
         camera,self.camera=self.camera,None
@@ -245,7 +251,7 @@ class VisionWindow(QWidget):
         self.camera_status.setText(self.status.text())
         now=time.monotonic()
         if self.camera and self.camera.process.poll() is not None:
-            self.stop_camera();self.status.setText('カメラプロセスが終了しました')
+            self.stop_camera();self.status.setText('カメラプロセスが終了しました');self.owner.ctl.dispatch.emit(dict(op='show_message',text='カメラが停止しました',duration=3.,style='normal'))
         if self.capture_request:
             future,requested,_,_=self.capture_request
             if future is not None and future.cancelled():self.fail_capture('Capture cancelled')

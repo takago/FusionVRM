@@ -59,5 +59,24 @@
   },
   "debug": {
     "enabled": true
+  },
+  "media": {
+    "enabled": false,
+    "base_url": "",
+    "api_key": "",
+    "image_model": "",
+    "edit_model": "",
+    "video_model": "",
+    "image_size": "1024x1024",
+    "video_size": "",
+    "video_seconds": "",
+    "timeout": 900,
+    "parallel": 1,
+    "output_dir": "",
+    "notify": true,
+    "auto_show": true,
+    "gpu": true,
+    "multiple_edits": false,
+    "result_origins": ""
   }
 }

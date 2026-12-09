@@ -14,16 +14,21 @@
 #receive-progress{display:flex;align-items:center;gap:7px;position:absolute;z-index:11;transform:translate(-50%,-100%);pointer-events:none;user-select:none;white-space:nowrap;max-width:calc(100vw - 8px);font:500 12px sans-serif;color:#c3d5e4;text-shadow:0 1px 3px #102030,0 0 5px #102030;opacity:0;transition:opacity .2s ease}#receive-progress.visible{opacity:1}
 #receive-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 #cancel-response{display:grid;place-items:center;}
-#cancel-response::after{content:'';background:currentColor;}
-#receive-progress{display:grid;grid-template-columns:repeat(3,28px);gap:7px;}
-#receive-progress button{width:28px;height:28px;border:0;background:none;border-radius:0;padding:3px;color:#a5a5a5;pointer-events:none;filter:drop-shadow(0 1px 2px #102030);cursor:pointer;}
-#receive-progress.visible button{pointer-events:auto;}
+
+#receive-progress{display:grid;grid-template-columns:repeat(5,28px);grid-template-rows:28px 22px;gap:7px;}
+#receive-progress button{width:28px;height:28px;border:0;background:none;border-radius:5px;padding:3px;color:#a5a5a5;pointer-events:none;filter:drop-shadow(0 1px 2px #102030);cursor:pointer;}
+#receive-progress.visible #media-tasks{pointer-events:auto;}
+#receive-progress button:not(#media-tasks){opacity:0;transition:opacity .2s ease;}
+#receive-progress.controls-visible button:not(#media-tasks){opacity:1;pointer-events:auto;}
 #receive-progress button:disabled{cursor:default;}
 #receive-progress button svg{width:100%;height:100%;}
+#receive-progress #generated-folder{color:#d4a44d;}
+#receive-progress #media-tasks{grid-column:1/-1;width:auto;height:22px;color:#d0d5dc;font:500 12px sans-serif;white-space:nowrap;text-shadow:0 1px 3px #102030;}
+#receive-progress #media-tasks[hidden]{display:none;}
 #receive-progress button[data-state=ready]{color:#69df9b;}
 #receive-progress #cancel-response[data-state=stop]{color:#ff7777;}
 #receive-progress #cancel-response[data-state=off]{color:#a5a5a5;}
-#cancel-response::after{width:15px;height:15px;border-radius:1px;}#receive-progress #cancel-response:hover{background:none;}
+#receive-progress button:not(#media-tasks):not(:disabled):hover{background:rgba(24,26,30,.32);}
 #realtime-status[data-phase=notification]{color:#ffe0a3;}#realtime-status[data-phase=critical]{color:#ff9696;}#realtime-status[data-phase=critical] .status-dots{display:none;}#realtime-status[data-phase=activity] .status-dots,#realtime-status[data-phase=notification] .status-dots,#realtime-status[data-phase=count] .status-dots{display:none;}
 #realtime-status .notice-secondary{display:block;color:#ffe0a3;font-size:.8em;}#realtime-status .notice-secondary[data-critical=yes]{color:#ff9696;}#realtime-status .notice-secondary[hidden]{display:none;}
 </style></head><body><div id="msg">VRMを選択してください</div><script type="module" src="/renderer/avatar.js"></script></body></html>

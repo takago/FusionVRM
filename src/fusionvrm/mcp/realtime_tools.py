@@ -40,8 +40,9 @@ ALLOWED = frozenset(('get_state','board_show_url','board_show_html','board_show'
                      'set_expression','reset_expression','look_at','show_message'))
 
 class LocalTools:
-    def __init__(self, registry, camera_request=None):
+    def __init__(self, registry, camera_request=None, media_tools=None):
         self.registry = registry
+        self.media_tools=media_tools;self.media_names=set()
         self.camera_request=camera_request
         self.image_sender=None
         self.names = set()
@@ -63,6 +64,8 @@ class LocalTools:
             result.append(dict(type='function',name='camera_capture',description='Your camera is your current visual sense. Capture a new image whenever the user asks what is visible now or refers to an object they are showing. Do not use old camera images to answer questions about the present. Do not capture for unrelated conversation. Requires user permission in FusionVRM Vision. Do not claim to see anything if capture fails. Call once per user turn. After success use the attached image without calling again. The timestamp is capture time, not current time. The image is temporary.',parameters={'type':'object','properties':{},'additionalProperties':False}))
         if self.camera_request:
             result.append(dict(type='function',name='get_current_time',description='Return current local system date and time. Use for time questions, never camera timestamps.',parameters={'type':'object','properties':{},'additionalProperties':False}))
+        if self.media_tools:
+            extra=self.media_tools.definitions();self.media_names={t['name'] for t in extra};result.extend(extra)
         self.names = {t['name'] for t in result}
         self.schemas = {t['name']: t['parameters'] for t in result}
         return result
@@ -96,6 +99,8 @@ class LocalTools:
                     missing = [k for k in schema.get('required', []) if k not in args]
                     return encode_failure('missing_argument', 'Required fields: '+', '.join(missing), True)
                 return encode_failure('invalid_argument', f'Field {field}: violates schema constraint {err.validator}. Correct according to the tool schema.', True)
+            if name in self.media_names:
+                return json.dumps(self.media_tools.execute(name,args),ensure_ascii=False,allow_nan=False)
             if name=='get_current_time':
                 return json.dumps({'ok':True,'datetime':datetime.now().astimezone().isoformat(timespec='seconds')})
             if name=='camera_capture':

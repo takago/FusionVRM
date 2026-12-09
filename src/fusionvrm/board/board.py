@@ -1,8 +1,9 @@
 """Isolated browser surface. All Qt operations run on the GUI thread."""
 import re
 from fusionvrm.board.settings import board_settings
+from fusionvrm.board.icons import vector_icon
 from collections import deque
-from PySide6.QtCore import Qt, QUrl, QTimer, QPoint, QEvent, QRect
+from PySide6.QtCore import Qt, QUrl, QTimer, QPoint, QEvent, QRect, QSize
 from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QHBoxLayout, QLabel, QWidget, QFrame, QMenu, QCheckBox, QSlider
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
@@ -109,11 +110,13 @@ class MiniBrowser(QWidget):
         self.handle.setToolTip('左ドラッグで移動／ダブルクリックで位置リセット')
         self.handle.setCursor(Qt.CursorShape.SizeAllCursor)
         header.addWidget(self.handle, 1)
+        self.hide_button=QPushButton(panel);self.hide_button.setIcon(vector_icon("close"));self.hide_button.setIconSize(QSize(18,18));self.hide_button.setAccessibleName("ボードを非表示");self.hide_button.setFixedSize(28,24);self.hide_button.setToolTip("ボードを非表示");self.hide_button.clicked.connect(self.hide_board);header.addWidget(self.hide_button);self.hide_button.setStyleSheet("QPushButton { background: transparent; padding: 0; border: none; } QPushButton:hover { background: rgba(255,255,255,35); border-radius: 4px; }")
         content.addLayout(header)
         self.view = QWebEngineView(panel)
         if glass:self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         content.addWidget(self.view, 1)
         self.content_layout = content
+        self.media_panel=None;self.media_type=None;self.media_id=None
         self.grips=[CornerGrip(self,left,top) for left,top in ((True,True),(False,True),(True,False),(False,False))]
         self.handle.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.handle.customContextMenuRequested.connect(self.board_menu)
@@ -215,7 +218,7 @@ class MiniBrowser(QWidget):
     def toggle_fullscreen(self):
         if self._page_fullscreen:
             self.exit_fullscreen()
-        elif self.active:
+        elif self.active and self.source_kind!='media':
             self.page().runJavaScript("""(() => {
                 const video = document.querySelector('video');
                 const target = video || document.documentElement;
@@ -223,10 +226,12 @@ class MiniBrowser(QWidget):
             })()""")
 
     def on_load_started(self):
+        if self.source_kind=='media':return
         self.revision += 1
         self.status = '読込中'
 
     def on_loaded(self, ok):
+        if self.source_kind=='media':return
         if self.page().url().scheme() in ('http','https') and self.source_kind!='url':
             self.source_kind='url';self.appearance(self._opacity,self._frame)
         self.status = '読込完了' if ok else '読込失敗（URL・埋め込み制限等を確認）'
@@ -268,8 +273,9 @@ class MiniBrowser(QWidget):
         self.active = True
         self.show()
         self.page().setVisible(True)
-        self.page().setAudioMuted(False)
+        self.page().setAudioMuted(self.source_kind=='media')
         self.raise_()
+        if self.source_kind=='media' and self.media_panel:self.media_panel.schedule_video()
         self.owner.board_layout(True)
 
     def hide_board(self):
@@ -279,11 +285,31 @@ class MiniBrowser(QWidget):
         self.active = False
         self.exit_fullscreen()
         self.page().setAudioMuted(True)
+        if self.media_panel:self.media_panel.pause()
         self.hide()
         self.owner.board_layout(False)
 
+    def clear_media(self):
+        if self.media_panel:self.media_panel.clear();self.media_panel.hide()
+        self.media_type=None;self.media_id=None;self.view.show()
+
+    def media_failed(self,message):
+        self.status=message;self.owner.board_layout(self.active)
+
+    def media(self,path,kind,ident,name=None):
+        from fusionvrm.board.media_panel import MediaPanel
+        self.exit_fullscreen();self.revision+=1;self.source_kind='media';self.media_type=kind;self.media_id=ident
+        self.view.stop();self.page().setAudioMuted(True);self.view.hide()
+        if self.media_panel is None:
+            self.media_panel=MediaPanel(self.panel,self.media_failed);self.content_layout.insertWidget(1,self.media_panel,1)
+        try:
+            self.media_panel.set_media(path,kind,name);self.media_panel.show();self.status='読込完了';self.show_board()
+        except Exception:
+            self.media_panel.clear();self.media_panel.hide();self.status='メディア表示失敗';self.show_board();raise
+
     def navigate(self, url):
         u = validate_url(url)
+        self.clear_media()
         self.exit_fullscreen()
         self.status = '読込中'
         self.page().console_log.clear()
@@ -295,6 +321,7 @@ class MiniBrowser(QWidget):
 
     def html(self, source):
         if len(source.encode('utf-8')) > MAX_HTML: raise ValueError('HTML exceeds 512 KiB')
+        self.clear_media()
         self.exit_fullscreen()
         self.status = '読込中'
         self.page().console_log.clear()

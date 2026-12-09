@@ -67,7 +67,7 @@ def endpoint(url, model):
 
 def session_update(cfg, tools=None):
     td={k:cfg[k] for k in ('threshold','speech_start_ms','prefix_padding_ms','silence_duration_ms')}
-    td.update(type='server_vad',create_response=not (cfg.get('proactive') or any(t.get('name')=='camera_capture' for t in (tools or []))),interrupt_response=cfg['interrupt'])
+    td.update(type='server_vad',create_response=not (cfg.get('proactive') or cfg.get('media_notifications') or any(t.get('name')=='camera_capture' for t in (tools or []))),interrupt_response=cfg['interrupt'])
     session=dict(type='realtime',instructions=cfg['instructions'],audio={'input':{'turn_detection':td,'transcription':{'language':'ja'}}})
     if cfg.get('text_test'):
         session['audio']['input']['turn_detection']=None
@@ -84,6 +84,8 @@ def session_update(cfg, tools=None):
         if any(tool.get('name')=='camera_capture' for tool in tools):
             session['instructions'] += '\n現在の視界について尋ねられた場合は過去のカメラ画像や説明から推測せず，camera_capture で新しい画像を取得してください．視覚情報が不要な会話では撮影しません．現在の質問で既に撮影した場合は再撮影せず，その画像で一度だけ回答してください．撮影時刻は現在時刻ではありません．現在時刻には get_current_time を使用してください．撮影失敗時には現在の視界を確認できなかったと伝えてください．'
         session['instructions'] += '\nカメラ撮影，検索，モーション生成，ボード操作などの作業を始める前に，短い自然な返事（例：ちょっと見てみるね）を通常の音声回答として出力してからツールを呼び出してください．同じユーザ指示の途中では返事を繰り返さず，結果を待って報告してください．時刻取得など瞬時の処理は返事不要です．作業完了前に完了したと言わないでください．'
+        if any(t.get('name') in ('generate_image','edit_image','generate_video') for t in tools):
+            session['instructions'] += '\n画像・動画の生成はユーザから明確に依頼された場合のみ行い，受け付けたタスクは完了したと言わず，完了通知を待ってください．「この画像」など現在の画像を指す依頼では current_board を使用し，過去の画像IDを流用しません．過去の画像や複数画像をユーザが明示した場合のみ list_media で確認し reference_selection=explicit を使います．画像編集・動画化の対象を推測しないでください．生成プロンプトは関連する会話履歴と最新の訂正，選択中の生成ガイドを反映し，context に関連要点だけ，prompt に最終プロンプトだけを記述します．ガイド自体を生成APIに送らないでください．参照画像の実際の内容が見えていない場合は推測しません．結果の再表示は show_media を使用し，ファイル名やIDの推測をしないでください．'
         session.update(tools=tools,tool_choice='auto')
         if {'board_get_state','board_get_text','board_get_html'} <= {tool.get('name') for tool in tools}:
             session['instructions'] += ('\n\n現在のボードについて尋ねられたら推測せず，board_get_state または board_get_text で確認してください．'
@@ -113,11 +115,12 @@ class Transport:
         self.cfg=cfg;self.key=key;self.event=event;self.finished=finished;self.tools=tools
         self.url=endpoint(cfg['url'],cfg['model']);self.out=Outbox();self.stop_event=threading.Event()
         self.notifications=None;self.playback_state=None;self.analysis_lane=None;self.mic_muted=threading.Event();self.mic_lock=threading.Lock();self.notice_active=False
-        if cfg.get('proactive') and not cfg.get('text_test'):
+        if (cfg.get('proactive') or cfg.get('media_notifications')) and not cfg.get('text_test'):
             from fusionvrm.proactive.events import EventQueue
             self.notifications=EventQueue(on_received=lambda e:self.event(self,{'type':'local.proactive_received','event':e}))
-            from fusionvrm.proactive.analysis import AnalysisLane
-            self.analysis_lane=AnalysisLane(cfg,key)
+            if cfg.get('proactive'):
+                from fusionvrm.proactive.analysis import AnalysisLane
+                self.analysis_lane=AnalysisLane(cfg,key)
         self.proxy,self.proxy_diagnostic=resolve_proxy(self.url)
         self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self):
@@ -433,7 +436,7 @@ class Transport:
                     nonlocal user_busy,quiet_since,modality,pending,pending_calls,sent_calls,current_response,continuation_requested,camera_for_next,turn_task,request_id,response_deadline,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
                     async def dispatch_notice():
                         nonlocal interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
-                        if not self.notifications or not session_ready or self.playback_state is None:return
+                        if self.stop_event.is_set() or not self.notifications or not session_ready or self.playback_state is None:return
                         now=time.monotonic()
                         if interrupting:
                             if interrupting=='ack' and interrupt_ack:interrupting=None;interrupt_ack=False
@@ -469,6 +472,21 @@ class Transport:
                         try:e=self.out.get_nowait()
                         except queue.Empty:
                             await dispatch_notice();await asyncio.sleep(.01);continue
+                        if e.get('type')=='local.text_turn':
+                            text=e.get('text','').strip()
+                            if not text or not session_ready or user_busy or current_response or continuation_requested or interrupting or (pending and not pending.done()) or (turn_task and not turn_task.done()) or camera_tasks or (self.playback_state and self.playback_state()[0]):
+                                self.event(self,{'type':'local.text_rejected'});continue
+                            schedule_cleanup()
+                            if not await wait_cleanup():return
+                            if user_busy or current_response or continuation_requested:
+                                self.event(self,{'type':'local.text_rejected'});continue
+                            if turns:turns.reset()
+                            await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
+                            item,response=text_turn(text,True)
+                            await ws.send(json.dumps(item))
+                            modality=['audio'];camera_for_next=False
+                            await request_response(response)
+                            self.event(self,{'type':'local.text_accepted','text':text});continue
                         if e.get('type')=='local.mic_clear':
                             user_busy=False;quiet_since=time.monotonic()
                             await ws.send(json.dumps({'type':'input_audio_buffer.clear'}));continue

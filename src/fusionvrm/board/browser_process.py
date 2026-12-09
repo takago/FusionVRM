@@ -18,7 +18,7 @@ class Owner:
     def y(self): return self.geometry[1]
     def width(self): return self.geometry[2]
     def screen(self): return QApplication.screenAt(QPoint(self.x()+self.width()//2,self.y()+40)) or QApplication.primaryScreen()
-    def board_layout(self,visible): send(active=visible,desired_visible=self.board.desired_visible if self.board else visible)
+    def board_layout(self,visible): send(active=visible,desired_visible=self.board.desired_visible if self.board else visible,source_kind=self.board.source_kind if self.board else 'empty',media_type=self.board.media_type if self.board else None,media_id=self.board.media_id if self.board else None,status=self.board.status if self.board else '未表示')
 
 class Commands(QObject):
     received = Signal(str)
@@ -53,6 +53,7 @@ class Commands(QObject):
                 if b.status=='読込中':
                     if 'request' in d:send(request=d['request'],report={'ok':False,'accepted':False,'retryable':True,'error':'board loading; retry later','status':b.status})
                     else:send(status='読込中（新しい表示要求を受理できません）')
+                    send(display_ack=d.get('display_seq'),status=b.status,active=b.active,desired_visible=b.desired_visible,source_kind=b.source_kind,media_type=b.media_type,media_id=b.media_id)
                     return
                 self.load_request=d.get('request')
                 if op=='navigate':b.navigate(d['url'])
@@ -63,6 +64,9 @@ class Commands(QObject):
                         if self.load_request==request:
                             self.load_request=None;send(request=request,report={'ok':False,'accepted':True,'error':'page load timeout','status':b.status});b.view.stop()
                     QTimer.singleShot(30000,expire)
+            elif op=='media':
+                if self.load_request is not None:send(request=self.load_request,report={'ok':False,'accepted':True,'error':'media replaced pending page'})
+                self.load_request=None;b.media(d['path'],d['kind'],d['media_id'],d.get('name'))
             elif op=='suppress':pass
             elif op=='show': b.show_board()
             elif op=='hide': b.hide_board()
@@ -72,15 +76,17 @@ class Commands(QObject):
             elif op=='diagnose': b.page().runJavaScript(d['script'],lambda result:send(report=result,request=d['request']))
             elif op=='logs': send(report='\n'.join(b.page().console_log),request=d['request'])
             else: raise ValueError('unknown browser command')
-            send(status=b.status,active=b.active,desired_visible=b.desired_visible)
+            send(display_ack=d.get('display_seq'),status=b.status,active=b.active,desired_visible=b.desired_visible,source_kind=b.source_kind,media_type=b.media_type,media_id=b.media_id)
         except Exception as e:
             if 'request' in d:
                 if self.load_request==d['request']:self.load_request=None
                 send(report={'ok':False,'error':type(e).__name__},request=d['request'])
             else: send(status=str(e))
+            if 'display_seq' in d:send(display_ack=d['display_seq'],status='メディア表示失敗' if d.get('op')=='media' else '表示要求失敗',source_kind='empty',media_id=None,media_type=None)
 
     def loaded(self,ok):
-        send(status=self.board.status)
+        if self.board.source_kind=='media':return
+        send(status=self.board.status,source_kind=self.board.source_kind,media_type=self.board.media_type,media_id=self.board.media_id)
         request,self.load_request=self.load_request,None
         if request is not None:
             send(request=request,report={'ok':bool(ok),'accepted':True,'status':self.board.status,'visible':self.board.active,'scope':'main page; individual resources not verified'})
@@ -90,6 +96,8 @@ class Commands(QObject):
         def reply(**result): send(report=result,request=request)
         if b is None:
             reply(ok=op=='board_get_state',visible=False,status='未表示',error='no board content' if op!='board_get_state' else None); return
+        if b.source_kind=='media':
+            reply(ok=op=='board_get_state',visible=b.active,status=b.status,source_kind='media',media_type=b.media_type,media_id=b.media_id,error=None if op=='board_get_state' else 'local media: DOM unavailable');return
         url=b.page().url()
         # setHtml uses data: URLs which may contain the entire document.
         kind='url' if url.scheme() in ('http','https') else b.source_kind

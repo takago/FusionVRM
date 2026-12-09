@@ -111,11 +111,12 @@ class RealtimeDialog(QDialog):
             if cfg.get('function_calling'):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.window.ctl,realtime=True),camera_request=self.window.request_vision_capture)
+                tools=LocalTools(create_mcp(self.window.ctl,realtime=True),camera_request=self.window.request_vision_capture,media_tools=self.window.media_tools)
             cfg['local_preamble_gate']=True
+            cfg['media_notifications']=bool(self.window.media.cfg['enabled'] and self.window.media.cfg['notify'])
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
             self.window.prepare_realtime()
-            self.window.config['realtime']=common_config(cfg);self.window.config['realtime_auto_start']=self.auto_start.isChecked()
+            self.window.config['realtime']=common_config({k:v for k,v in cfg.items() if k!='media_notifications'});self.window.config['realtime_auto_start']=self.auto_start.isChecked()
             if not self.window.save_view():raise RuntimeError('設定の保存に失敗しました')
             self.cfg=cfg
             if self.window.lipsync_test:self.window.lipsync_test.stop()
@@ -134,8 +135,9 @@ class RealtimeDialog(QDialog):
                 transport.playback_state=lambda:(audio.state()[0],transport.ui_notice_ready)
                 transport.ui_notice_ready=False
                 try:
-                    self.event_server=EventServer(transport.notifications,cfg['proactive_port'],cfg['proactive_token'],host=cfg['proactive_host']);self.event_server.start()
-                    self.log.appendPlainText(f"通知API: {cfg['proactive_host']}:{cfg['proactive_port']}")
+                    if cfg.get('proactive'):
+                        self.event_server=EventServer(transport.notifications,cfg['proactive_port'],cfg['proactive_token'],host=cfg['proactive_host']);self.event_server.start()
+                        self.log.appendPlainText(f"通知API: {cfg['proactive_host']}:{cfg['proactive_port']}")
                 except (OSError,ValueError) as e:
                     self.log.appendPlainText('通知API開始失敗: '+type(e).__name__+'（会話は継続）')
             self.capture_worker=ChatCapture(self.audio,self.isolation,transport,not cfg['aec'] and cfg['mute_playback']);self.mic_muted=False;self.notice_playback=False;self.notice_received_at=0.;self.notice_priority='';self.capture_worker.start();self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.deadline=time.monotonic()+15
@@ -237,6 +239,15 @@ class RealtimeDialog(QDialog):
         if t is not self.transport:return
         kind=e.get('type');rid=e.get('response_id')
         if self.mic_muted and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):return
+        if kind in ('local.text_accepted','local.text_rejected'):
+            accepted=kind=='local.text_accepted'
+            if accepted:
+                text=e['text'];self.character.user(text,source='Text',explicit_motion=not bool(t.tools));self.log.appendPlainText('User：'+text)
+                if not self.progress.response:self.progress.begin(True)
+                self.status.setText('応答生成中')
+            dialog=getattr(self.window,'text_input',None)
+            if dialog:dialog.result(t,accepted)
+            return
         if kind=='local.proactive_received':
             event=e['event'];self.notice_received_at=time.monotonic();self.notice_priority=event.priority;self.record_notice(f'通知受信 [{event.priority}] {event.source}: {event.message}');return
         if kind=='local.proactive_status':

@@ -42,6 +42,8 @@ class Window(QWebEngineView):
     monitor_status_signal = Signal(str)
     monitor_meter = Signal(float,float)
     autonomy_log = Signal(str)
+    media_changed = Signal(object)
+    media_show_requested = Signal(str)
     def __init__(self,ctl,config,auto_cfg,safe_view=False,glass_browser=False,free_window=True,desktop_stage=True):
         super().__init__();self.motion_test=None;self.lipsync_test=None;self.ctl=ctl;self.config=config;self.setWindowTitle('FusionVRM');self.setWindowFlags(Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.Tool);self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground);self.page().setBackgroundColor(QColor(0,0,0,0));self.resize(420,680);self.move(100,100)
         if free_window and QApplication.platformName()=='xcb':
@@ -49,7 +51,7 @@ class Window(QWebEngineView):
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,True)
         self.channel=QWebChannel(self.page());self.channel.registerObject('bridge',ctl.bridge);self.page().setWebChannel(self.channel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.menu)
-        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response);ctl.bridge.mic_requested.connect(self.toggle_mic);ctl.bridge.camera_requested.connect(self.toggle_camera_permission)
+        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response);ctl.bridge.mic_requested.connect(self.toggle_mic);ctl.bridge.text_requested.connect(self.open_text_input);ctl.bridge.camera_requested.connect(self.toggle_camera_permission)
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg={"framing":"full","zoom":1.,"yaw":0.,"pitch":0.,"idle":"natural","idle_strength":100,"idle_motion":"","input_shape":True,"auto_width":True,**config.get("view",{})}
         self.view_cfg['input_shape']=True
@@ -105,6 +107,15 @@ class Window(QWebEngineView):
         self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
         self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
         self.receive_progress_enabled=bool(config.get('receive_progress_enabled',True));self._receive_label=None;self._can_cancel=False;self._controls=None;self._tray_key=None;self._tray_icons={}
+        self.body_mask=None;self._media_dialog=None;self._quit_confirming=False
+        from fusionvrm.media.notices import CompletionOutbox
+        self._media_notices=CompletionOutbox()
+        from fusionvrm.media.tasks import TaskManager
+        from fusionvrm.media.tools import MediaTools
+        self.media=TaskManager(DATA_DIR,config.get('media'),auto_cfg['llm'],self.media_changed.emit)
+        self.media_tools=MediaTools(self.media,self.media_show_requested.emit)
+        self.media_changed.connect(self.on_media_changed,Qt.ConnectionType.QueuedConnection);self.media_show_requested.connect(self.show_media,Qt.ConnectionType.QueuedConnection)
+        ctl.bridge.board_requested.connect(self.toggle_board);ctl.bridge.folder_requested.connect(self.open_generated_folder);ctl.bridge.tasks_requested.connect(self.open_media_tasks)
         self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
         self.realtime_dialog=None;self.debug_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
         self.audio_dialog=None;self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
@@ -128,6 +139,7 @@ class Window(QWebEngineView):
         m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.triggered.connect(self.toggle_autonomy)
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
         a=m.addAction('カーソル重ね時に受信文字数を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
+        m.addAction('テキスト対話…',self.open_text_input)
         m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self._can_cancel))
         m.addSeparator();fr=m.addMenu('表示設定');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
@@ -141,8 +153,47 @@ class Window(QWebEngineView):
         m.addAction('カメラ・画像入力を非表示' if self.vision and self.vision.isVisible() else 'カメラ・画像入力を表示',self.toggle_vision)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力テスト…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addSeparator();settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('能動通知設定…',self.open_proactive_settings);settings.addAction('カメラ設定…',self.open_camera_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
-        m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('能動通知履歴…',lambda:self.realtime_instance().open_notice_history());m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('カメラ設定…',self.open_camera_settings);settings.addSeparator();settings.addAction('画像・動画生成設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
+        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('会話ログ…',self.open_chat_log);m.addAction('能動通知履歴…',lambda:self.realtime_instance().open_notice_history());m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
+    def open_media_settings(self):
+        from fusionvrm.ui.media_dialog import MediaSettings
+        MediaSettings(self).exec()
+    def open_media_tasks(self):
+        from fusionvrm.ui.media_dialog import MediaTasks
+        if self._media_dialog is None:self._media_dialog=MediaTasks(self)
+        self._media_dialog.show();self._media_dialog.raise_();self._media_dialog.activateWindow();self._media_dialog.refresh()
+    def open_generated_folder(self):
+        from PySide6.QtGui import QDesktopServices
+        try:
+            p=self.media.output_dir();p.mkdir(parents=True,exist_ok=True,mode=0o700);QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
+        except OSError as e:QMessageBox.warning(self,'生成物フォルダ',str(e))
+    @Slot(str)
+    def show_media(self,ident):
+        if self.quitting:return
+        try:
+            ident,r=self.media.resolve(ident);self.ensure_board().media(r['path'],r['kind'],ident,r['name'])
+        except Exception as e:self.ctl.dispatch.emit(dict(op='show_message',text='メディアを表示できません',duration=3.,style='normal'))
+    @Slot(object)
+    def on_media_changed(self,row):
+        if self.quitting:return
+        state=row['state'];kind=row['kind'];imported=kind.startswith('import_')
+        if state not in ('completed','failed','cancelled'):return
+        if state=='completed':
+            if imported or (self.media.cfg['auto_show'] and not self._tray_hidden and (not self.board or not self.board.desired_visible or self.board.source_kind=='empty' or (self.board.source_kind=='media' and self.board.media_type=='image'))):self.show_media(row['media_id'])
+            text='素材を受け取りました' if imported else row['title']+'が完了しました'
+        elif state=='failed':text=row['title']+'に失敗しました'
+        else:text=row['title']+'を中止しました'
+        session=self.active_realtime()
+        if not session or (session.progress.phase not in BUSY_PHASES and not getattr(session,'listening',False) and session.progress.phase not in ('listen','recognize','error')):
+            self.ctl.dispatch.emit(dict(op='show_message',text=text,duration=3.,style='normal'))
+        if not imported and state!='cancelled' and self.media.cfg['notify']:
+            self._media_notices.add(dict(source='media-task',message=text+('．生成物フォルダで確認できます．' if state=='completed' else '．タスク履歴で確認してください．'),priority='normal',dedup_key=row['id'],expires_in=3600))
+        self.refresh_feedback()
+    def flush_media_notices(self):
+        # Keep not-yet-enqueued events across Realtime disconnection. Never start HTTP ingress for internal jobs.
+        d=self.realtime_dialog
+        queue=d.transport.notifications if d and d.ready and d.transport and d.transport.notifications else None
+        self._media_notices.flush(queue)
     def vision_capture(self,future):
         if future.cancelled():return
         try:
@@ -158,13 +209,26 @@ class Window(QWebEngineView):
             self.vision=VisionWindow(self)
         self.vision.show_camera_settings()
     def toggle_camera_permission(self):
-        if self.vision and self.vision.camera and self.vision.auto_camera.isEnabled():
-            self.vision.auto_camera.setChecked(not self.vision.auto_camera.isChecked())
-        else:
-            self.open_camera_settings()
+        if self.vision is None:
+            from fusionvrm.vision.window import VisionWindow
+            self.vision=VisionWindow(self)
+        if self.vision.camera and not self.vision.auto_camera.isChecked():
+            self.vision.auto_camera.setChecked(True)
+        else:self.vision.toggle_camera()
+        if not self.vision.camera and self.vision.status.text()!='カメラ停止中':
+            self.ctl.dispatch.emit(dict(op='show_message',text=self.vision.status.text(),duration=4.,style='normal'))
         self.refresh_feedback()
+    def open_text_input(self):
+        if self.quitting or self.character_switching:return
+        if not self.realtime_dialog or not self.realtime_dialog.transport:self.set_mode('chat')
+        if not getattr(self,'text_input',None):
+            from fusionvrm.ui.text_input import TextInput
+            self.text_input=TextInput(self)
+        self.text_input.show();self.text_input.raise_();self.text_input.activateWindow();self.text_input.entry.setFocus()
     def toggle_mic(self):
-        if self.realtime_dialog and self.realtime_dialog.transport:self.realtime_dialog.toggle_mic()
+        if self.realtime_dialog and self.realtime_dialog.transport:
+            if self.realtime_dialog.ready:self.realtime_dialog.toggle_mic()
+        else:self.set_mode('chat')
         self.refresh_feedback()
     def toggle_vision(self):
         if self.vision is None:
@@ -320,7 +384,7 @@ class Window(QWebEngineView):
             self.hide();print('Desktop stage input shaping failed; use --compact-window',flush=True);return
         self.move_avatar(point)
     def refresh_feedback(self):
-        self.refresh_stage_geometry()
+        self.refresh_stage_geometry();self.flush_media_notices()
         session=self.active_realtime();phase=session.progress.phase if session else self.realtime_status_state[0]
         if phase=='error' and time.monotonic()-self.realtime_status_stamp>4:phase=''
         playing=bool(session and session.audio and session.audio.state()[0])
@@ -342,7 +406,7 @@ class Window(QWebEngineView):
         elif notices:
             recent=time.monotonic()-getattr(session,'notice_received_at',0)<1.2
             notice=('⚠ 緊急通知' if critical else ('🔔 通知を受信' if recent else '🔔 通知を保留中'))+f'（{len(notices)}件）'
-        controls=dict(ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
+        controls=dict(board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
         if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
             self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()
         state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))
@@ -369,7 +433,12 @@ class Window(QWebEngineView):
         if self.vision and self.vision.camera:tooltip+=' / カメラON'
         self.tray.setToolTip(tooltip)
     def quit_app(self):
-        if self.quitting:return
+        if self.quitting or self._quit_confirming:return
+        if self.media.count():
+            self._quit_confirming=True
+            try:
+                if QMessageBox.question(self,'FusionVRM終了',f'実行中・待機中の作業が{self.media.count()}件あります．中止して終了しますか？（サーバ側は継続する場合があります）')!=QMessageBox.StandardButton.Yes:return
+            finally:self._quit_confirming=False
         self.quitting=True
         self.save_view(); QApplication.instance().quit()
     def save_view(self):
@@ -445,6 +514,10 @@ class Window(QWebEngineView):
         self.view_cfg.update(yaw=yaw%360,pitch=max(-65.,min(65.,pitch)));self.save_view()
     @Slot(str)
     def apply_mask(self,raw):
+        try:
+            body=json.loads(raw)
+            self.body_mask=(body['width'],body['height'],body['body_rects']) if 'body_rects' in body else None
+        except (ValueError,TypeError,KeyError):self.body_mask=None
         if not self.shape or not self.view_cfg['input_shape'] or self.quitting or not self.isVisible() or self._width_adjusting or time.monotonic()<self._mask_resume_at:return
         try:
             d=json.loads(raw);wid=int(self.winId());ratio=self.devicePixelRatioF()
@@ -586,12 +659,29 @@ class Window(QWebEngineView):
         elif camera:self.camera_zoom(k)
         else:self.zoom(k)
 
+    def drop_paths(self,e):
+        from fusionvrm.media.client import IMAGE_EXT,VIDEO_EXT
+        if not e.mimeData().hasUrls() or not (e.possibleActions() & Qt.DropAction.CopyAction):return []
+        return [Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in IMAGE_EXT|VIDEO_EXT|{'.vrm'}][:16]
+    def on_body(self,e):
+        if not self.body_mask:return self.safe_view # explicitly selected diagnostic mode only
+        w,h,rects=self.body_mask;p=e.position();x=p.x()*w/max(1,self.width());y=p.y()*h/max(1,self.height())
+        return any(a<=x<a+c and b<=y<b+d for a,b,c,d in rects)
     def dragEnterEvent(self,e):
-        if e.mimeData().hasUrls():e.acceptProposedAction()
+        if self.drop_paths(e):e.setDropAction(Qt.DropAction.CopyAction);e.accept()
+        else:e.ignore()
+    def dragMoveEvent(self,e):
+        if self.drop_paths(e) and self.on_body(e):e.setDropAction(Qt.DropAction.CopyAction);e.accept()
+        else:e.ignore()
     def dropEvent(self,e):
-        for u in e.mimeData().urls():
-            p=Path(u.toLocalFile());
-            if p.suffix.lower()=='.vrm' and p.is_file():self.load_model(p);e.acceptProposedAction();break
+        paths=self.drop_paths(e)
+        if not paths or not self.on_body(e):e.ignore();return
+        try:
+            vrm=next((p for p in paths if p.suffix.lower()=='.vrm'),None)
+            if vrm:self.load_model(vrm)
+            else:self.media.import_files(paths)
+            e.setDropAction(Qt.DropAction.CopyAction);e.accept();self.refresh_feedback()
+        except Exception as ex:QMessageBox.warning(self,'ファイル取り込み',str(ex));e.ignore()
 
 def main(argv=None):
     faulthandler.enable()
@@ -637,6 +727,7 @@ def main(argv=None):
         if w.realtime_chat_test:w.realtime_chat_test.chat.disconnect()
         if w.vision:w.vision.shutdown()
         if w.board:w.board.shutdown()
+        if not w.media.close():print('メディア処理が終了していないため一時ファイルを保持します',flush=True)
         if w.realtime_dialog:w.realtime_dialog.stop()
         w.autonomy.close();w.tray.hide()
         if server:server.should_exit=True

@@ -11,8 +11,8 @@ export function buttonMaskRect(rect, viewportWidth, viewportHeight, w, h) {
 // Only two visual states for permissions; availability affects the action, not colour.
 export function controlStates(ear, camera, canCancel) {
     return {
-        ear: {on:ear==='ready', disabled:!['ready','muted'].includes(ear), title:({ready:'聴覚有効：クリックで無効',muted:'聴覚無効：クリックで有効',connecting:'接続中'})[ear]||'音声入力：利用不可'},
-        camera: {on:camera==='ready', disabled:false, title:({ready:'撮影許可：クリックで禁止',muted:'撮影禁止：クリックで許可'})[camera]||'カメラ未起動：クリックで設定を開く'},
+        ear: {on:ear==='ready', disabled:ear==='connecting', title:({ready:'聴覚有効：クリックで無効',muted:'聴覚無効：クリックで有効',connecting:'接続中'})[ear]||'未接続：クリックでリアルタイムチャット開始'},
+        camera: {on:camera==='ready', disabled:false, title:({ready:'カメラ有効：クリックで停止',muted:'撮影禁止：クリックで許可'})[camera]||'カメラ未起動：クリックで開始・撮影許可'},
         stop: {on:!!canCancel, disabled:!canCancel, title:canCancel?'応答を中断':'中断する応答はありません'}
     };
 }

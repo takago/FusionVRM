@@ -28,18 +28,23 @@ function animatedExpression(n){return Boolean(action?.isRunning()&&motionExpress
 let framing="full", cameraZoom=1, cameraYaw=0, cameraPitch=0, maskEnabled=true, idleMode="natural", idleStrength=1, idleBlend=0, idlePhase=Math.random()*6.28, idleURL=null, idleAction=null, idleGeneration=0, bounds=null, framingBottom={}, lastMask=0;
 let cameraSway=0, desktopStage=false, anchorX=0, anchorY=0, avatarHeight=680;
 const statusHUD=createRealtimeStatus();const receiveHUD=document.createElement("div");receiveHUD.id="receive-progress";const receiveText=document.createElement('span');receiveText.id='receive-text';
-const cancelButton=document.createElement('button');cancelButton.id='cancel-response';cancelButton.type='button';cancelButton.title='応答生成を中断';cancelButton.setAttribute('aria-label','応答生成を中断');cancelButton.disabled=true;cancelButton.dataset.state="off";
+const cancelButton=document.createElement('button');cancelButton.id='cancel-response';cancelButton.type='button';cancelButton.title='応答生成を中断';cancelButton.setAttribute('aria-label','応答生成を中断');cancelButton.disabled=true;cancelButton.dataset.state="off";cancelButton.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>';
 cancelButton.addEventListener('click',e=>{e.stopPropagation();if(!cancelButton.disabled)bridge?.cancelResponse();});
-const earButton=document.createElement('button'),cameraButton=document.createElement('button');
+const earButton=document.createElement('button'),cameraButton=document.createElement('button'),boardButton=document.createElement('button');
+const boardPath='<rect x="3" y="4" width="18" height="14" rx="1"/><path d="M12 18v3M8 21h8"/>'; 
 const earPath='<path d="M6 9a6 6 0 1 1 12 0c0 4-5 5-5 9a3 3 0 0 1-6 0M9 9a3 3 0 0 1 6 0c0 2-3 3-3 5"/>';
 const cameraPath='<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>';
 function setIcon(button,state,path){button.dataset.state=state.on?'ready':'off';button.disabled=state.disabled;button.title=state.title;button.setAttribute('aria-label',state.title);button.setAttribute('aria-pressed',String(state.on));button.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${path}${!state.on?'<path d="M3 3l18 18"/>':''}</svg>`;}
-for(const b of [earButton,cameraButton]){b.type='button';b.className='avatar-control';}
-function updateControls(c){const states=controlStates(c.ear,c.camera,c.can_cancel);setIcon(earButton,states.ear,earPath);setIcon(cameraButton,states.camera,cameraPath);cancelButton.disabled=states.stop.disabled;cancelButton.dataset.state=states.stop.on?'stop':'off';cancelButton.title=states.stop.title;cancelButton.setAttribute('aria-label',states.stop.title);}
+for(const b of [earButton,cameraButton,boardButton]){b.type='button';b.className='avatar-control';}
+function updateControls(c){const states=controlStates(c.ear,c.camera,c.can_cancel);setIcon(earButton,states.ear,earPath);setIcon(cameraButton,states.camera,cameraPath);setIcon(boardButton,{on:!!c.board,disabled:false,title:c.board?"ボードを非表示":"ボードを表示"},boardPath);cancelButton.disabled=states.stop.disabled;cancelButton.dataset.state=states.stop.on?'stop':'off';cancelButton.title=states.stop.title;cancelButton.setAttribute('aria-label',states.stop.title);}
 updateControls({});
 earButton.addEventListener('click',e=>{e.stopPropagation();if(!earButton.disabled)bridge?.toggleMic();});cameraButton.addEventListener('click',e=>{e.stopPropagation();bridge?.toggleCamera();});
-let hoverPoint=null,bodyHover=false,maskRows=null;
-receiveHUD.append(earButton,cameraButton,cancelButton);document.body.append(receiveHUD);let headTopOffset=.15;const headPoint=new THREE.Vector3(), headBase=new THREE.Vector3();
+boardButton.addEventListener('click',e=>{e.stopPropagation();bridge?.toggleBoard();});
+let hoverPoint=null,bodyHover=false,maskRows=null,controlsUntil=0;
+const folderButton=document.createElement('button');folderButton.type='button';folderButton.id='generated-folder';folderButton.title='生成物フォルダを開く';folderButton.setAttribute('aria-label',folderButton.title);folderButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>';folderButton.addEventListener('click',e=>{e.stopPropagation();bridge?.openGeneratedFolder();});
+const taskButton=document.createElement('button');taskButton.type='button';taskButton.id='media-tasks';taskButton.hidden=true;taskButton.title='作業・生成物を確認';taskButton.addEventListener('click',e=>{e.stopPropagation();bridge?.openMediaTasks();});
+function updateTasks(n){n=Number.isInteger(n)&&n>0?n:0;taskButton.hidden=!n;taskButton.textContent=n?`作業中：${n}件`:'';}
+receiveHUD.append(earButton,cameraButton,boardButton,cancelButton,folderButton,taskButton);document.body.append(receiveHUD);let headTopOffset=.15;const headPoint=new THREE.Vector3(), headBase=new THREE.Vector3();
 const msg=document.getElementById('msg');const clock=new THREE.Clock();let time=0;
 function resize(){const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();fit();}
 let frameTransition=null, currentFrame=null;
@@ -103,7 +108,7 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'receive_progress':receiveText.textContent=c.text||'';updateControls(c);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;if(vrm&&(action||poseTransition)){const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();restorePose(from);beginPoseTransition(from,c.fade??RETURN_SECONDS);}break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;desktopStage=!!c.stage;anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
+async function command(c){switch(c.op){case 'receive_progress':receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;if(vrm&&(action||poseTransition)){const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();restorePose(from);beginPoseTransition(from,c.fade??RETURN_SECONDS);}break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;desktopStage=!!c.stage;anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);time+=dt;if(vrm){const playing=action?.isRunning();if(idleAction){if(!playing&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!playing&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'?1:0;
 idleBlend+=(idleTarget-idleBlend)*Math.min(1,dt*3);
 const p=idlePose(time,idleStrength*idleBlend,idlePhase);
@@ -143,7 +148,10 @@ statusHUD.hover(bodyHover?receiveText.textContent:'');statusHUD.update(statusAnc
 const receiveHalf=Math.min(innerWidth/2,receiveHUD.offsetWidth/2+4);
 receiveHUD.style.left=`${Math.max(receiveHalf,Math.min(innerWidth-receiveHalf,desktopStage?anchorX:innerWidth/2))}px`;
 receiveHUD.style.top=`${Math.max(20,Math.min(innerHeight-6,desktopStage?anchorY+avatarHeight/2-8:innerHeight-8))}px`;
-receiveHUD.classList.toggle('visible',!!(statusAnchor&&(!earButton.hidden||!cameraButton.hidden||!cancelButton.hidden)));
+if(bodyHover||[earButton,cameraButton,boardButton,cancelButton,folderButton].some(b=>b.matches(':hover')))controlsUntil=performance.now()+1000;
+const controlsVisible=!!statusAnchor&&performance.now()<controlsUntil;
+receiveHUD.classList.toggle('controls-visible',controlsVisible);
+receiveHUD.classList.toggle('visible',!!statusAnchor&&(controlsVisible||!taskButton.hidden));
 updateMask();
 }
 const maskCanvas=document.createElement('canvas');
@@ -166,12 +174,12 @@ function stageMaskPixels(w,h){
 }
 function controlMasks(w,h){
     if(!receiveHUD.classList.contains('visible'))return [];
-    return [earButton,cameraButton,cancelButton].filter(b=>!b.hidden).map(b=>buttonMaskRect(b.getBoundingClientRect(),innerWidth,innerHeight,w,h)).filter(Boolean);
+    return [earButton,cameraButton,boardButton,cancelButton,folderButton,taskButton].filter(b=>!b.hidden&&(b===taskButton||receiveHUD.classList.contains('controls-visible'))).map(b=>buttonMaskRect(b.getBoundingClientRect(),innerWidth,innerHeight,w,h)).filter(Boolean);
 }
 function updateMask(){
-    if(!bridge||!maskEnabled||time-lastMask<.12||dragPointer!==null)return;
+    if(!bridge||time-lastMask<.12||dragPointer!==null)return;
     lastMask=time;
-    if(!vrm||msg.textContent){bridge.mask(JSON.stringify(desktopStage?{width:1,height:1,rects:[]}:{full:true}));return;}
+    if(!vrm||msg.textContent){maskRows=null;if(maskEnabled)bridge.mask(JSON.stringify(desktopStage?{width:1,height:1,rects:[]}:{full:true}));return;}
     const w=Math.min(desktopStage?256:112,Math.max(1,Math.round(innerWidth/6))),h=Math.min(desktopStage?256:160,Math.max(1,Math.round(innerHeight/6)));
     if(maskCanvas.width!==w||maskCanvas.height!==h){maskCanvas.width=w;maskCanvas.height=h;}
     try{
@@ -188,8 +196,8 @@ function updateMask(){
             }
         }
         maskRows={w,h,rects:rects.slice()};rects.push(...controlMasks(w,h));
-        bridge.mask(JSON.stringify((rects.length||desktopStage)?{width:w,height:h,rects}:{full:true}));
-    }catch(e){maskRows=null;bridge.mask(JSON.stringify(desktopStage?{width:w,height:h,rects:controlMasks(w,h)}:{full:true}));}
+        if(maskEnabled)bridge.mask(JSON.stringify((rects.length||desktopStage)?{width:w,height:h,rects,body_rects:maskRows.rects}:{full:true}));
+    }catch(e){maskRows=null;if(maskEnabled)bridge.mask(JSON.stringify(desktopStage?{width:w,height:h,rects:controlMasks(w,h)}:{full:true}));}
 }
 async function prepareIdle(){
     const gen=++idleGeneration,model=vrm;idleAction?.stop();idleAction=null;
@@ -208,30 +216,41 @@ document.head.appendChild(channelScript);
 // Drag via QWebChannel instead of a native application-wide Qt event filter.
 const canvas=renderer.domElement;
 canvas.style.touchAction='none';
-let dragPointer=null,dragButton=null,lastX=0,lastY=0,lastMiddleClick=0,middleTravel=0;
+let dragPointer=null,dragButton=null,lastX=0,lastY=0,lastMiddleClick=0,middleTravel=0,leftTravel=0,lastLeftClick=0,leftClickX=0,leftClickY=0,leftBody=false;
 canvas.tabIndex=0;
 function saveOrbit(){bridge?.orbit(cameraYaw,cameraPitch);}
 function resetOrbit(){cameraYaw=0;cameraPitch=0;fit();saveOrbit();}
 function dragMessage(phase,e){bridge?.drag(phase,Math.round(e.screenX),Math.round(e.screenY));}
 canvas.addEventListener('pointermove',e=>{hoverPoint={x:e.clientX,y:e.clientY};});canvas.addEventListener('pointerleave',()=>{hoverPoint=null;});window.addEventListener('blur',()=>{hoverPoint=null;});
+receiveHUD.addEventListener('pointermove',()=>{controlsUntil=performance.now()+1000;});
 canvas.addEventListener('pointerdown',e=>{
     if(![0,1].includes(e.button)||!bridge||dragPointer!==null)return;
     dragPointer=e.pointerId;
     canvas.setPointerCapture(e.pointerId);
-    dragButton=e.button;lastX=e.screenX;lastY=e.screenY;middleTravel=0;
-    if(dragButton===0)dragMessage('start',e);
+    dragButton=e.button;lastX=e.screenX;lastY=e.screenY;middleTravel=0;leftTravel=0;
+    if(dragButton===0){
+        leftBody=!!(maskRows&&maskRows.rects.some(([x,y,w,h])=>{const px=e.clientX*maskRows.w/innerWidth,py=e.clientY*maskRows.h/innerHeight;return px>=x&&px<x+w&&py>=y&&py<y+h;}));
+        dragMessage('start',e);
+    }else lastLeftClick=0;
     e.preventDefault();
 });
 canvas.addEventListener('pointermove',e=>{
     if(e.pointerId!==dragPointer)return;
     if(!(e.buttons&(dragButton===1?4:1))){finishDrag(e);return;}
-    if(dragButton===0)dragMessage('move',e);
+    if(dragButton===0){leftTravel+=Math.hypot(e.screenX-lastX,e.screenY-lastY);lastX=e.screenX;lastY=e.screenY;dragMessage('move',e);}
     else{middleTravel+=Math.hypot(e.screenX-lastX,e.screenY-lastY);cameraYaw=((cameraYaw-(e.screenX-lastX)*.4)%360+360)%360;cameraPitch=THREE.MathUtils.clamp(cameraPitch+(e.screenY-lastY)*.4,-65,65);lastX=e.screenX;lastY=e.screenY;fit();}
 });
 function finishDrag(e){
     if(e.pointerId!==dragPointer)return;
     dragPointer=null;
-    if(dragButton===0)dragMessage('end',e);else{
+    if(dragButton===0){
+        dragMessage('end',e);
+        if(leftBody&&e.type==='pointerup'&&leftTravel<=5&&Math.hypot(e.screenX-lastX,e.screenY-lastY)<=5){
+            const now=performance.now();
+            if(lastLeftClick&&now-lastLeftClick<450&&Math.hypot(e.screenX-leftClickX,e.screenY-leftClickY)<=12){lastLeftClick=0;bridge?.openTextInput();}
+            else{lastLeftClick=now;leftClickX=e.screenX;leftClickY=e.screenY;}
+        }else lastLeftClick=0;
+    }else{
         if(e.type==='pointerup'&&middleTravel<=5){const now=performance.now();if(lastMiddleClick&&now-lastMiddleClick<350){resetOrbit();lastMiddleClick=0;}else{lastMiddleClick=now;saveOrbit();}}else{lastMiddleClick=0;saveOrbit();}
     }
     dragButton=null;
@@ -239,6 +258,7 @@ function finishDrag(e){
 }
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,finishDrag);
 window.addEventListener('blur',()=>{
+    lastLeftClick=0;
     if(dragPointer===null)return;
     const id=dragPointer;dragPointer=null;if(dragButton===0)bridge?.drag('end',0,0);else{lastMiddleClick=0;saveOrbit();}dragButton=null;
     if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);

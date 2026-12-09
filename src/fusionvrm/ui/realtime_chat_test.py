@@ -46,7 +46,7 @@ class BoardChat(QWidget):
             if cfg.get('function_calling'):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True),camera_request=self.owner.request_vision_capture)
+                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True),camera_request=self.owner.request_vision_capture,media_tools=self.owner.media_tools)
             cfg['local_preamble_gate']=True
             transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit,tools=tools)
             self.owner.set_mode('idle');self.character.start();self.response=None;self.blocked.clear();self.progress.clear()

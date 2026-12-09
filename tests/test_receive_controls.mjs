@@ -14,3 +14,5 @@ assert.equal(controlStates('off','off',false).camera.disabled,false);
 assert.equal(controlStates('off','muted',false).camera.on,false);
 assert.equal(controlStates('ready','ready',true).stop.disabled,false);
 assert.equal(controlStates('ready','ready',false).stop.disabled,true);
+assert.equal(controlStates('off','off',false).ear.disabled,false);
+assert.match(controlStates('off','off',false).camera.title,/開始/);
