@@ -66,7 +66,7 @@ class AudioIO:
         self.down=Resampler(self.in_fmt[0],RATE) if capture else None
         self.up=Resampler(RATE,self.out_fmt[0]) if playback else None
         self.mic=mic;self.speaker=speaker
-        self.capture_tap=None;self.raw_down=None
+        self.capture_tap=None;self.raw_down=None;self.capture_muted=False
         if aec:
             if not (capture and playback):raise ValueError('AEC3には入出力の両方が必要です')
             import sounddevice as sd
@@ -107,11 +107,11 @@ class AudioIO:
         except Exception:self.close();raise
     def capture_callback(self,data,frames,t,status):
         if status:self.note('マイク: '+str(status))
-        try:self.input.put_nowait(bytes(data))
+        try:self.input.put_nowait(bytes(len(data)) if getattr(self,'capture_muted',False) else bytes(data))
         except queue.Full:
             try:self.input.get_nowait()
             except queue.Empty:pass
-            try:self.input.put_nowait(bytes(data))
+            try:self.input.put_nowait(bytes(len(data)) if getattr(self,'capture_muted',False) else bytes(data))
             except queue.Full:pass
             self.note('マイク入力キュー満杯: 古い音声を破棄')
     def play_callback(self,data,frames,t,status):
@@ -128,7 +128,7 @@ class AudioIO:
         if frames!=self.in_fmt[0]//100:
             self.note('AEC3: unexpected frame size');return
         stamp=time.monotonic()+max(-.5,min(0.,t.inputBufferAdcTime-getattr(t,'currentTime',t.inputBufferAdcTime)))
-        packet=(bytes(indata),bytes(outdata),delay,stamp)
+        packet=(bytes(len(indata)) if getattr(self,'capture_muted',False) else bytes(indata),bytes(outdata),delay,stamp)
         try:self.input.put_nowait(packet)
         except queue.Full:
             try:self.input.get_nowait()

@@ -2,7 +2,7 @@
 import time
 from PySide6.QtCore import Qt,QTimer,QSettings,QBuffer,QIODevice,QPoint,QRectF,QUrl
 from PySide6.QtGui import QImage,QPainter,QColor,QFont,QKeySequence,QShortcut
-from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QVBoxLayout,QHBoxLayout,QPushButton,QComboBox,QCheckBox,QSlider,QFileDialog,QSizeGrip,QPlainTextEdit)
+from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QVBoxLayout,QHBoxLayout,QPushButton,QComboBox,QCheckBox,QSlider,QFileDialog,QSizeGrip,QPlainTextEdit,QDialog,QFormLayout,QDialogButtonBox)
 from fusionvrm.core.paths import CONFIG_DIR,RESOURCES
 from fusionvrm.vision.capture_sound import capture_pcm
 from fusionvrm.vision.protocol import attachment_event,attachment_status,MAX_IMAGE_BYTES
@@ -31,19 +31,20 @@ class Preview(QLabel):
 class VisionWindow(QWidget):
     def __init__(self,owner):
         super().__init__(None,Qt.WindowType.Tool|Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowStaysOnTopHint)
-        self.owner=owner;self.setWindowTitle('FusionVRM Vision');self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground);self.setAcceptDrops(True)
+        self.owner=owner;self.setWindowTitle('FusionVRM カメラ・画像入力');self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground);self.setAcceptDrops(True)
         CONFIG_DIR.mkdir(parents=True,exist_ok=True);self.settings=QSettings(str(CONFIG_DIR/'vision.ini'),QSettings.Format.IniFormat)
         self.resize(520,440);geometry=self.settings.value('geometry')
         if geometry:self.restoreGeometry(geometry)
         if not any(s.availableGeometry().intersects(self.geometry()) for s in QApplication.screens()):self.move(QApplication.primaryScreen().availableGeometry().topLeft()+QPoint(40,40))
         self.camera=None;self.preview_future=None;self.capture_future=None;self.sequence=0;self.input_encoded=None;self.live=QImage();self.input_image=QImage();self.input_text='';self.input_camera=False;self.input_stamp='';self.live_stamp='';self.sent_image=QImage();self.sent_text='';self.sent_stamp='';self.pending=None;self.last_frame=0.;self.capture_request=None;self.manual_pending=False;self.drag=None
-        layout=QVBoxLayout(self);head=QHBoxLayout();layout.addLayout(head);title=QLabel('FusionVRM Vision');head.addWidget(title);head.addStretch();self.close_btn=QPushButton('×');head.addWidget(self.close_btn);self.close_btn.clicked.connect(self.hide)
-        row=QHBoxLayout();layout.addLayout(row);self.devices=QComboBox();row.addWidget(self.devices,1);self.button(row,'更新',self.enumerate_cameras);self.camera_btn=self.button(row,'カメラ開始',self.toggle_camera)
+        layout=QVBoxLayout(self);head=QHBoxLayout();layout.addLayout(head);title=QLabel('カメラ・画像入力');head.addWidget(title);head.addStretch();self.close_btn=QPushButton('×');head.addWidget(self.close_btn);self.close_btn.clicked.connect(self.hide)
+        self.camera_settings=QDialog(owner);self.camera_settings.setWindowTitle('カメラ設定');self.camera_settings.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);settings_layout=QVBoxLayout(self.camera_settings);row=QHBoxLayout();settings_layout.addLayout(row);self.devices=QComboBox();row.addWidget(self.devices,1);self.button(row,'更新',self.enumerate_cameras);self.camera_btn=self.button(row,'カメラ開始',self.toggle_camera)
+        row=QHBoxLayout();layout.addLayout(row);self.button(row,'カメラ設定…',self.show_camera_settings)
         row=QHBoxLayout();layout.addLayout(row);self.view=QComboBox();self.view.addItems(['ライブ映像','入力内容','AIに送信した内容']);row.addWidget(self.view,1);self.view.currentIndexChanged.connect(self.refresh)
         self.preview=Preview();layout.addWidget(self.preview,1);self.text=QPlainTextEdit();self.text.setReadOnly(True);self.text.hide();layout.addWidget(self.text,1)
         row=QHBoxLayout();layout.addLayout(row);self.button(row,'撮影',self.capture);self.button(row,'画像ファイル',self.open_image);self.button(row,'貼り付け',self.paste);self.screens=QComboBox();row.addWidget(self.screens);self.button(row,'画面取得',self.screen_capture)
         row=QHBoxLayout();layout.addLayout(row);self.button(row,'AIに送信',self.send);self.button(row,'消去',self.clear)
-        self.sound_enabled=QCheckBox('撮影音');self.sound_enabled.setChecked(self.settings.value('capture_sound',True,type=bool));layout.addWidget(self.sound_enabled)
+        self.sound_enabled=QCheckBox('撮影音');self.sound_enabled.setChecked(self.settings.value('capture_sound',True,type=bool));settings_layout.addWidget(self.sound_enabled);self.sound_enabled.toggled.connect(lambda _:self.save())
         self.capture_sound=None
         self.capture_pcm=capture_pcm()
         try:
@@ -52,12 +53,18 @@ class VisionWindow(QWidget):
             self.capture_sound.setSource(QUrl.fromLocalFile(str(RESOURCES/'assets'/'vision_pipo.wav')))
             self.capture_sound.setVolume(.7)
         except Exception:pass
-        self.auto_camera=QCheckBox('AIによるカメラ撮影を許可');layout.addWidget(self.auto_camera)
+        self.auto_camera=QCheckBox('AIによるカメラ撮影を許可');settings_layout.addWidget(self.auto_camera);self.auto_camera.setEnabled(False);self.auto_camera.toggled.connect(self.permission_changed)
+        self.camera_status=QLabel('カメラ停止中');settings_layout.addWidget(self.camera_status);self.camera_status.setWordWrap(True)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close);settings_layout.addWidget(buttons);buttons.rejected.connect(self.camera_settings.hide)
         self.status=QLabel('カメラ停止中');self.status.setWordWrap(True);layout.addWidget(self.status)
         row=QHBoxLayout();layout.addLayout(row);row.addWidget(QLabel('背景'));self.opacity=QSlider(Qt.Orientation.Horizontal);self.opacity.setRange(0,100);self.opacity.setValue(int(self.settings.value('opacity',25)));self.opacity.valueChanged.connect(self.update);row.addWidget(self.opacity);row.addWidget(QSizeGrip(self))
         self.shortcut=QShortcut(QKeySequence.StandardKey.Paste,self);self.shortcut.activated.connect(self.paste)
         self.setStyleSheet('QLabel,QCheckBox {color:white;} QPushButton,QComboBox,QPlainTextEdit {color:#eee;background:#30353b;}')
         self.enumerate_cameras();self.refresh_screens();self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(67)
+    def show_camera_settings(self):
+        self.camera_settings.show();self.camera_settings.raise_();self.camera_settings.activateWindow()
+    def permission_changed(self,allowed):
+        if not allowed and self.capture_request and self.capture_request[0] is not None:self.fail_capture('Camera permission revoked')
     def button(self,row,text,fn):
         b=QPushButton(text);row.addWidget(b);b.clicked.connect(fn);return b
     def paintEvent(self,e):
@@ -72,7 +79,7 @@ class VisionWindow(QWidget):
     def hideEvent(self,e):
         self.save();self.live=QImage();self.live_stamp='';self.last_frame=0.;self.refresh();super().hideEvent(e)
     def closeEvent(self,e):e.ignore();self.hide()
-    def shutdown(self):self.save();self.stop_camera();self.timer.stop()
+    def shutdown(self):self.camera_settings.hide();self.save();self.stop_camera();self.timer.stop()
     def enumerate_cameras(self):
         self.devices.clear()
         try:
@@ -87,12 +94,12 @@ class VisionWindow(QWidget):
         try:
             device=self.devices.currentData()
             if device is None:raise ValueError('カメラがありません')
-            self.camera=CameraProcess(bytes(device.id()).hex());self.sequence=0;self.camera_btn.setText('カメラ停止');self.view.setCurrentIndex(0);self.status.setText('カメラ起動中')
+            self.camera=CameraProcess(bytes(device.id()).hex());self.auto_camera.setEnabled(True);self.sequence=0;self.camera_btn.setText('カメラ停止');self.view.setCurrentIndex(0);self.status.setText('カメラ起動中')
         except Exception as e:self.stop_camera();self.status.setText(str(e))
     def stop_camera(self):
         camera,self.camera=self.camera,None
         if camera:camera.close()
-        self.fail_capture('Camera stopped');self.preview_future=None;self.live=QImage();self.last_frame=0.;self.live_stamp='';self.camera_btn.setText('カメラ開始');self.auto_camera.setChecked(False);self.refresh();self.status.setText('カメラ停止中')
+        self.fail_capture('Camera stopped');self.preview_future=None;self.live=QImage();self.last_frame=0.;self.live_stamp='';self.camera_btn.setText('カメラ開始');self.auto_camera.setChecked(False);self.auto_camera.setEnabled(False);self.refresh();self.status.setText('カメラ停止中')
     def fail_capture(self,message):
         request,self.capture_request=self.capture_request,None
         f,self.capture_future=self.capture_future,None
@@ -235,6 +242,7 @@ class VisionWindow(QWidget):
         if self.pending or self.capture_request:self.status.setText('送信処理中です');return
         self.input_encoded=None;self.input_image=QImage();self.input_text='';self.input_camera=False;self.input_stamp='';self.sent_image=QImage();self.sent_text='';self.sent_stamp='';self.pending=None;self.refresh();self.status.setText('ローカル表示を消去しました（会話履歴は保持）')
     def tick(self):
+        self.camera_status.setText(self.status.text())
         now=time.monotonic()
         if self.camera and self.camera.process.poll() is not None:
             self.stop_camera();self.status.setText('カメラプロセスが終了しました')

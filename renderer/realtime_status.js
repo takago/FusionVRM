@@ -9,18 +9,24 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
     const line=document.createElement('div'),label=document.createElement('span');line.append(label);
     const dots=document.createElement('span');dots.className='status-dots';
     for(let i=0;i<3;i++){const dot=document.createElement('span');dot.textContent='.';dot.style.animationDelay=`${i*.2}s`;dots.append(dot);}
-    line.append(dots);hud.append(line);document.body.append(hud);
-    let phase='',start=0,position=null,lastThought=null,statusText='',notice=null;
+    const supplemental=document.createElement('span');supplemental.className='notice-secondary';supplemental.hidden=true;
+    line.append(dots,supplemental);hud.append(line);document.body.append(hud);
+    let phase='',start=0,position=null,lastThought=null,statusText='',notice=null,notification='',hoverText='',activity='' ;
     function chooseThought(){const candidates=thoughts.filter(t=>t!==lastThought);lastThought=candidates[Math.floor(random()*candidates.length)];return lastThought;}
     function current(){
         const seconds=Math.max(0,(clock()-start)/1000);
         if(notice&&clock()>=notice.until)notice=null;
         if(phase==='error'&&seconds<4)return {phase,text:statusText,ready:true};
+        if(notification&&!['listen','recognize','tool_failed'].includes(phase))return {phase:notification.startsWith('⚠')?'critical':'notification',text:notification,ready:true};
+        if(activity&&!['listen','recognize','tool_failed'].includes(phase))return {phase:'activity',text:activity,ready:true};
         if(notice)return {phase:notice.style,text:notice.text,ready:true};
+        if(hoverText&&['think','answer','tool','board','board_read','motion','retry'].includes(phase))return {phase:'count',text:hoverText,ready:true};
         return phase&&phase!=='error'?{phase,text:statusText,ready:['listen','recognize','retry','tool_failed'].includes(phase)||seconds>=1}:null;
     }
     function paint(value){
         if(!value){hud.classList.remove('visible');position=null;return;}
+        const extra=['listen','recognize','error','tool_failed'].includes(value.phase)?(notification||activity):'';
+        supplemental.hidden=!extra;supplemental.textContent=extra;supplemental.dataset.critical=extra.startsWith('⚠')?'yes':'no';
         if(label.textContent!==value.text)label.textContent=value.text;
         if(hud.dataset.phase!==value.phase)hud.dataset.phase=value.phase;
     }
@@ -47,5 +53,5 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
         else{const f=1-Math.exp(-dt*15);position.x+=(x-position.x)*f;position.y+=(y-position.y)*f;}
         hud.style.left=`${position.x}px`;hud.style.top=`${position.y}px`;hud.classList.add('visible');
     }
-    return {set,message,update};
+    return {set,message,update,notice:value=>{notification=value;},hover:value=>{hoverText=value;},activity:value=>{activity=value;}};
 }

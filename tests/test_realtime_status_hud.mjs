@@ -56,3 +56,20 @@ test('comic message is plain text, survives status clear, expires, and recogniti
   view.set('error');view.update(anchor,.016);assert.equal(hud.dataset.phase,'error');
   assert.throws(()=>view.message('x'.repeat(41),5,'normal'));
 });
+
+test('hover counts and proactive notices preserve listening and error priority',()=>{
+  const view=createRealtimeStatus(()=>0),hud=document.body.children.at(-1),label=hud.children[0].children[0],anchor={x:400,y:200,headPixels:60};
+  view.set('think',4);view.hover('受信中：128 文字');view.update(anchor,.016);assert.equal(label.textContent,'受信中：128 文字');
+  view.notice('通知を保留中（2件）');view.update(anchor,.016);assert.equal(label.textContent,'通知を保留中（2件）');
+  view.set('listen');view.update(anchor,.016);assert.equal(label.textContent,'聴いています');assert.equal(hud.children[0].children[2].textContent,'通知を保留中（2件）');
+  view.set('error');view.update(anchor,.016);assert.equal(label.textContent,'応答エラー');
+  view.set('think',4);view.notice('');view.hover('');view.update(anchor,.016);assert.equal(label.textContent,'えーと');
+});
+
+test('camera activity is text, and does not displace listening or errors',()=>{
+  const view=createRealtimeStatus(()=>0),hud=document.body.children.at(-1),label=hud.children[0].children[0],anchor={x:400,y:200,headPixels:60};
+  view.set('think',4);view.activity('撮影中');view.update(anchor,.016);assert.equal(label.textContent,'撮影中');
+  view.set('listen');view.update(anchor,.016);assert.equal(label.textContent,'聴いています');assert.equal(hud.children[0].children[2].textContent,'撮影中');
+  view.set('error');view.update(anchor,.016);assert.equal(label.textContent,'応答エラー');
+  view.activity('');view.set('think',4);view.update(anchor,.016);assert.equal(label.textContent,'えーと');
+});

@@ -5,3 +5,12 @@ assert.deepEqual(buttonMaskRect({left:-5,top:590,right:15,bottom:620},400,600,10
 assert.equal(buttonMaskRect({left:401,top:200,right:426,bottom:226},400,600,100,150),null);
 assert.equal(buttonMaskRect(null,400,600,100,150),null);
 console.log('receive controls OK');
+const {controlStates}=await import('../renderer/receive_controls.js');
+assert.equal(controlStates('ready','ready',true).ear.on,true);
+assert.equal(controlStates('muted','muted',false).ear.disabled,false);
+assert.equal(controlStates('connecting','off',false).ear.on,false);
+assert.equal(controlStates('connecting','off',false).ear.disabled,true);
+assert.equal(controlStates('off','off',false).camera.disabled,false);
+assert.equal(controlStates('off','muted',false).camera.on,false);
+assert.equal(controlStates('ready','ready',true).stop.disabled,false);
+assert.equal(controlStates('ready','ready',false).stop.disabled,true);

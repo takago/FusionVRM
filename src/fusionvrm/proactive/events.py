@@ -22,9 +22,10 @@ class Event:
     dedup_key: str
 
 class EventQueue:
-    def __init__(self, limit=64, clock=time.monotonic):
+    def __init__(self, limit=64, clock=time.monotonic, on_received=None):
         self.limit, self.clock = limit, clock
         self.lock = threading.Lock()
+        self.on_received=on_received
         self.items = []
         self.seen = {}
 
@@ -51,11 +52,17 @@ class EventQueue:
             e = Event(uuid.uuid4().hex, source, message, priority, now, now+ttl, dedup)
             self.items.append(e)
             if key: self.seen[key] = e.expires
-            return e
+        if self.on_received:self.on_received(e)
+        return e
 
     def _prune(self, now):
         self.items[:] = [e for e in self.items if e.expires > now]
         self.seen = {k:v for k,v in self.seen.items() if v > now}
+
+    def snapshot(self):
+        with self.lock:
+            self._prune(self.clock())
+            return tuple(self.items)
 
     def peek(self):
         with self.lock:

@@ -49,7 +49,7 @@ class Window(QWebEngineView):
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,True)
         self.channel=QWebChannel(self.page());self.channel.registerObject('bridge',ctl.bridge);self.page().setWebChannel(self.channel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.menu)
-        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response)
+        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response);ctl.bridge.mic_requested.connect(self.toggle_mic);ctl.bridge.camera_requested.connect(self.toggle_camera_permission)
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg={"framing":"full","zoom":1.,"yaw":0.,"pitch":0.,"idle":"natural","idle_strength":100,"idle_motion":"","input_shape":True,"auto_width":True,**config.get("view",{})}
         self.view_cfg['input_shape']=True
@@ -104,7 +104,7 @@ class Window(QWebEngineView):
         self.vision=None;self.vision_capture_requested.connect(self.vision_capture,Qt.ConnectionType.QueuedConnection);self.tool_test=None;self.tool_monitor=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
         self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
         self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
-        self.receive_progress_enabled=bool(config.get('receive_progress_enabled',True));self._receive_label=None;self._can_cancel=False;self._tray_key=None;self._tray_icons={}
+        self.receive_progress_enabled=bool(config.get('receive_progress_enabled',True));self._receive_label=None;self._can_cancel=False;self._controls=None;self._tray_key=None;self._tray_icons={}
         self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
         self.realtime_dialog=None;self.debug_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
         self.audio_dialog=None;self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
@@ -127,8 +127,8 @@ class Window(QWebEngineView):
             a=m.addAction(title);a.setCheckable(True);group.addAction(a);a.setChecked(self.mode==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_mode(v))
         m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.triggered.connect(self.toggle_autonomy)
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
-        a=m.addAction('下部に受信状況を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
-        m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self.active_realtime() and self.active_realtime().progress.phase in BUSY_PHASES))
+        a=m.addAction('カーソル重ね時に受信文字数を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
+        m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self._can_cancel))
         m.addSeparator();fr=m.addMenu('表示設定');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
             a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
@@ -138,11 +138,11 @@ class Window(QWebEngineView):
         for profile in self.config['characters']:
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
-        m.addAction('Visionを非表示' if self.vision and self.vision.isVisible() else 'Visionを表示',self.toggle_vision)
+        m.addAction('カメラ・画像入力を非表示' if self.vision and self.vision.isVisible() else 'カメラ・画像入力を表示',self.toggle_vision)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力テスト…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addSeparator();settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
-        m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addSeparator();settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('能動通知設定…',self.open_proactive_settings);settings.addAction('カメラ設定…',self.open_camera_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
+        m.addSeparator();m.addAction('会話ログ…',self.open_chat_log);m.addAction('能動通知履歴…',lambda:self.realtime_instance().open_notice_history());m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
     def vision_capture(self,future):
         if future.cancelled():return
         try:
@@ -152,6 +152,20 @@ class Window(QWebEngineView):
     def request_vision_capture(self):
         from concurrent.futures import Future
         future=Future();self.vision_capture_requested.emit(future);return future
+    def open_camera_settings(self):
+        if self.vision is None:
+            from fusionvrm.vision.window import VisionWindow
+            self.vision=VisionWindow(self)
+        self.vision.show_camera_settings()
+    def toggle_camera_permission(self):
+        if self.vision and self.vision.camera and self.vision.auto_camera.isEnabled():
+            self.vision.auto_camera.setChecked(not self.vision.auto_camera.isChecked())
+        else:
+            self.open_camera_settings()
+        self.refresh_feedback()
+    def toggle_mic(self):
+        if self.realtime_dialog and self.realtime_dialog.transport:self.realtime_dialog.toggle_mic()
+        self.refresh_feedback()
     def toggle_vision(self):
         if self.vision is None:
             from fusionvrm.vision.window import VisionWindow
@@ -277,7 +291,7 @@ class Window(QWebEngineView):
         return None
     def cancel_realtime_response(self):
         session=self.active_realtime()
-        if session and session.progress.phase in BUSY_PHASES:session.cancel_response()
+        if session and (session.progress.phase in BUSY_PHASES or (session.audio and session.audio.state()[0])):session.cancel_response()
     def show_cancel_notice(self):
         self.refresh_feedback()
         if self.realtime_status_enabled:self.ctl.dispatch.emit(dict(op="show_message",text="中断しました",duration=2.0,style="normal"))
@@ -285,7 +299,7 @@ class Window(QWebEngineView):
         self.receive_progress_enabled=bool(checked);self.config['receive_progress_enabled']=bool(checked)
         self.refresh_feedback();self.save_view()
     def send_receive_progress(self):
-        self.ctl.dispatch.emit(dict(op="receive_progress",text=self._receive_label or "",can_cancel=self._can_cancel))
+        self.ctl.dispatch.emit(dict(op="receive_progress",text=self._receive_label or "",can_cancel=self._can_cancel,**(self._controls or {})))
     @staticmethod
     def screen_rects():
         return [(r.x(),r.y(),r.width(),r.height()) for screen in QApplication.screens() for r in [screen.geometry()] if r.width()>0 and r.height()>0]
@@ -311,9 +325,26 @@ class Window(QWebEngineView):
         if phase=='error' and time.monotonic()-self.realtime_status_stamp>4:phase=''
         playing=bool(session and session.audio and session.audio.state()[0])
         label=session.progress.receive_label() if session and self.receive_progress_enabled else ''
-        can_cancel=bool(session and phase in BUSY_PHASES)
-        if label!=self._receive_label or can_cancel!=self._can_cancel:
-            self._receive_label=label;self._can_cancel=can_cancel;self.send_receive_progress()
+        can_cancel=bool(session and (phase in BUSY_PHASES or playing))
+        voice=self.realtime_dialog if self.realtime_dialog and self.realtime_dialog.transport else None
+        ear=('muted' if voice.mic_muted else 'ready') if voice and voice.ready and voice.capture_worker else ('connecting' if voice and not voice.ready else 'off')
+        camera='off';camera_activity=''
+        if self.vision and self.vision.camera:
+            camera='ready' if self.vision.auto_camera.isChecked() else 'muted'
+            if self.vision.capture_request:camera_activity='撮影中'
+            elif self.vision.pending and self.vision.pending[1].get('local_camera'):camera_activity='画像受付待ち'
+        notices=session.transport.notifications.snapshot() if session and getattr(session.transport,'notifications',None) else ()
+        notice='';critical=any(e.priority=='critical' for e in notices)
+        if session and (getattr(session.transport,'notice_active',False) or (playing and getattr(session,'notice_playback',False))):
+            notice='🔔 お知らせ中' if playing else '🔔 通知を確認中'
+            if getattr(session,'notice_priority','')=='critical':notice='⚠ 緊急通知：'+('お知らせ中' if playing else '確認中')
+            if notices:notice+=f'（保留{len(notices)}件）'
+        elif notices:
+            recent=time.monotonic()-getattr(session,'notice_received_at',0)<1.2
+            notice=('⚠ 緊急通知' if critical else ('🔔 通知を受信' if recent else '🔔 通知を保留中'))+f'（{len(notices)}件）'
+        controls=dict(ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
+        if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
+            self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()
         state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))
         pulse=state=='busy' and int(time.monotonic()*2)%2==0
         key=(state,self._tray_hidden,pulse)

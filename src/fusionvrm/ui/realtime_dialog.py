@@ -4,6 +4,7 @@ import os
 import time
 import queue
 import threading
+from collections import deque
 from fusionvrm.audio.chat_capture import ChatCapture
 from fusionvrm.audio.voice_isolation import VoiceIsolation, SAMPLE, record_sample, save_sample
 from PySide6.QtCore import QTimer, Signal, Qt
@@ -24,6 +25,7 @@ class RealtimeDialog(QDialog):
     def __init__(self,window):
         super().__init__(window);self.window=window;self.ctl=window.ctl;self.setWindowTitle('リアルタイムチャット設定');self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);self.resize(650,780)
         self.event_server=None;self.capture_worker=None;self.isolation=None;self.enrolling=False;self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.owns_audio=False
+        self.mic_muted=False;self.notice_history=deque(maxlen=100);self.notice_playback=False;self.notice_received_at=0.;self.notice_priority=''
         self.character=RealtimeCharacter(window)
         self.preamble=PlaybackGate()
         self.progress=RealtimeStatus(window.show_realtime_status)
@@ -136,7 +138,7 @@ class RealtimeDialog(QDialog):
                     self.log.appendPlainText(f"通知API: {cfg['proactive_host']}:{cfg['proactive_port']}")
                 except (OSError,ValueError) as e:
                     self.log.appendPlainText('通知API開始失敗: '+type(e).__name__+'（会話は継続）')
-            self.capture_worker=ChatCapture(self.audio,self.isolation,transport,not cfg['aec'] and cfg['mute_playback']);self.capture_worker.start();self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.deadline=time.monotonic()+15
+            self.capture_worker=ChatCapture(self.audio,self.isolation,transport,not cfg['aec'] and cfg['mute_playback']);self.mic_muted=False;self.notice_playback=False;self.notice_received_at=0.;self.notice_priority='';self.capture_worker.start();self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.deadline=time.monotonic()+15
             self.set_fields_enabled(False);self.status.setText('接続中');self.timer.start();transport.start();self.window.update_mode('chat')
         except Exception as e:
             self.stop();self.report_error(str(e))
@@ -205,8 +207,28 @@ class RealtimeDialog(QDialog):
         if t is self.transport:
             msg=(self.capture_worker.error if self.capture_worker else None) or msg
             self.stop();self.report_error(msg)
+    def record_notice(self,text):
+        line=time.strftime('%H:%M:%S')+' '+text
+        self.notice_history.append(line);self.log.appendPlainText(line)
+        if getattr(self,'notice_view',None) is not None:self.notice_view.setPlainText('\n'.join(self.notice_history))
+    def open_notice_history(self):
+        if getattr(self,'notice_dialog',None) is None:
+            self.notice_dialog=QDialog(self.window);self.notice_dialog.setWindowTitle('能動通知履歴（今回の起動中）');self.notice_dialog.resize(550,350)
+            layout=QVBoxLayout(self.notice_dialog);self.notice_view=QPlainTextEdit();self.notice_view.setReadOnly(True);layout.addWidget(self.notice_view)
+        self.notice_view.setPlainText('\n'.join(self.notice_history));self.notice_dialog.show();self.notice_dialog.raise_()
+    def toggle_mic(self):
+        if not self.capture_worker or not self.ready:return
+        self.mic_muted=not self.mic_muted
+        try:self.capture_worker.set_muted(self.mic_muted)
+        except queue.Full:self.stop();self.report_error('音声入力制御キュー満杯');return
+        if self.mic_muted:
+            self.listening=False
+            if self.progress.phase in ('listen','recognize'):self.progress.clear()
+        self.log.appendPlainText('音声入力: '+('無効' if self.mic_muted else '有効'))
     def cancel_response(self):
         if not self.transport:return
+        if self.response_done and not self.transport.notice_active and self.progress.phase not in ('think','tool','board','board_read','motion','retry','answer','tool_failed') and self.audio and self.audio.state()[0]:
+            self.notice_playback=False;self.interrupt_audio(self.transport);self.window.show_cancel_notice();return
         try:self.transport.cancel_response()
         except queue.Full:self.log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
     def on_event(self,t,e):
@@ -214,9 +236,15 @@ class RealtimeDialog(QDialog):
         if vision:vision.on_event(t,e)
         if t is not self.transport:return
         kind=e.get('type');rid=e.get('response_id')
+        if self.mic_muted and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):return
+        if kind=='local.proactive_received':
+            event=e['event'];self.notice_received_at=time.monotonic();self.notice_priority=event.priority;self.record_notice(f'通知受信 [{event.priority}] {event.source}: {event.message}');return
         if kind=='local.proactive_status':
-            self.log.appendPlainText(e.get('message',''));return
+            self.record_notice(e.get('message',''))
+            if e.get('stage')=='start':self.notice_playback=True;self.notice_priority=e.get('priority','normal')
+            return
         if kind=='local.proactive_interrupt':
+            self.notice_playback=False
             if rid:self.blocked.add(rid)
             if self.response:self.blocked.add(self.response)
             self.character.boundary();ok=self.interrupt_audio(t);self.progress.clear();self.response=None;self.response_done=True
@@ -225,6 +253,7 @@ class RealtimeDialog(QDialog):
             except queue.Full:self.log.appendPlainText('通知中断確認の送信失敗')
             return
         if kind=='local.response_cancelled':
+            self.notice_playback=False
             if rid:self.blocked.add(rid)
             if self.response:self.blocked.add(self.response)
             self.character.boundary();self.interrupt_audio(t);self.progress.clear();self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice();return
@@ -237,6 +266,7 @@ class RealtimeDialog(QDialog):
             if self.capture_worker:self.capture_worker.ready.set()
             self.status.setText('会話中')
         elif kind=='input_audio_buffer.speech_started':
+            if self.cfg['interrupt']:self.notice_playback=False
             self.listening=True;self.status.setText('発話中')
             if self.cfg['interrupt']:
                 if self.response:self.blocked.add(self.response)
@@ -274,6 +304,9 @@ class RealtimeDialog(QDialog):
         elif kind=='response.function_call_arguments.done':self.log.appendPlainText('ツール呼び出し：'+str(e.get('name','')))
         elif kind=='response.done':
             r=e['response']
+            if r.get('status')=='failed':
+                self.notice_playback=False
+                self.log.appendPlainText('応答エラー：'+str(r.get('status_details') or r.get('error') or '詳細なし')[:2000])
             if r['id']==self.response and r['id'] not in self.blocked:
                 self.response_done=True
                 if e.get('local_playback_gate'):self.preamble.arm(e['local_playback_gate'])
@@ -281,9 +314,10 @@ class RealtimeDialog(QDialog):
                     self.character.boundary()
                     if self.cfg['interrupt']:self.interrupt_audio(t)
                 elif r['id'] not in self.blocked:self.character.flush()
-                self.status.setText('ツール実行中' if e.get('local_tools_pending') else '会話中')
+                self.status.setText('応答エラー' if r.get('status')=='failed' else ('ツール実行中' if e.get('local_tools_pending') else '会話中'))
         elif kind in ('error','conversation.item.input_audio_transcription.failed'):
             msg=e.get('error',{}).get('message',kind);self.log.appendPlainText('エラー：'+msg)
+            self.log.appendPlainText('エラー詳細：'+str(e.get('error') or {})[:2000])
             if not self.ready:self.stop();self.report_error(msg)
             else:self.status.setText('エラー（接続維持）')
     def tick(self):
@@ -306,6 +340,7 @@ class RealtimeDialog(QDialog):
                     if v['input']>=4 or v['output']>=4 or v['max_ms']>=40:self.log.appendPlainText(f"VoxLock: 入力 {v['input']} / 出力 {v['output']} / 平均 {v['mean_ms']:.1f}ms / 最大 {v['max_ms']:.1f}ms")
                 if d['queued_seconds']>=1 or d['dropped_seconds'] or q['dropped'] or q['audio']>=32:self.log.appendPlainText(f"音声キュー: 再生 {d['queued_seconds']:.1f}秒 / 破棄 {d['dropped_seconds']:.1f}秒 / 送信 {q['audio']}件 / 送信破棄 {q['dropped']}件")
             playing,level=self.audio.state()
+            if self.notice_playback and not self.transport.notice_active and not playing:self.notice_playback=False
             if self.transport.notifications:self.transport.ui_notice_ready=self.ready and not self.listening and self.progress.phase not in ('listen','recognize')
             if playing:self.status.setText('AI発話中');self.progress.playing()
             elif self.was_playing:self.status.setText('会話中')

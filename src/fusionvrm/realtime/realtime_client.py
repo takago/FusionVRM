@@ -38,6 +38,9 @@ class Outbox:
             if self.is_audio(e):self.audio_count-=1
             else:self.control_count-=1
             return e
+    def discard_audio(self):
+        with self.lock:
+            self.items=deque(e for e in self.items if not self.is_audio(e));self.audio_count=0
     def diagnostics(self):
         with self.lock:return dict(audio=self.audio_count,control=self.control_count,dropped=self.dropped)
 
@@ -109,10 +112,10 @@ class Transport:
     def __init__(self,cfg,key,event,finished,tools=None):
         self.cfg=cfg;self.key=key;self.event=event;self.finished=finished;self.tools=tools
         self.url=endpoint(cfg['url'],cfg['model']);self.out=Outbox();self.stop_event=threading.Event()
-        self.notifications=None;self.playback_state=None;self.analysis_lane=None
+        self.notifications=None;self.playback_state=None;self.analysis_lane=None;self.mic_muted=threading.Event();self.mic_lock=threading.Lock();self.notice_active=False
         if cfg.get('proactive') and not cfg.get('text_test'):
             from fusionvrm.proactive.events import EventQueue
-            self.notifications=EventQueue()
+            self.notifications=EventQueue(on_received=lambda e:self.event(self,{'type':'local.proactive_received','event':e}))
             from fusionvrm.proactive.analysis import AnalysisLane
             self.analysis_lane=AnalysisLane(cfg,key)
         self.proxy,self.proxy_diagnostic=resolve_proxy(self.url)
@@ -126,7 +129,15 @@ class Transport:
     def cancel_response(self):
         # Private queue command: never sent to the provider.
         self.send({"type":"local.cancel_response"})
-    def audio(self,pcm):self.send({'type':'input_audio_buffer.append','audio':base64.b64encode(pcm).decode('ascii')})
+    def set_mic_muted(self, muted):
+        with self.mic_lock:
+            if muted:
+                self.mic_muted.set();self.out.discard_audio()
+                self.send({'type':'local.mic_clear'})
+            else:self.mic_muted.clear()
+    def audio(self,pcm):
+        with self.mic_lock:
+            if not self.mic_muted.is_set():self.send({'type':'input_audio_buffer.append','audio':base64.b64encode(pcm).decode('ascii')})
     def run(self):
         error='切断しました'
         try:asyncio.run(self.connect())
@@ -292,12 +303,15 @@ class Transport:
                             await ws.send(json.dumps(session_update(self.cfg,definitions)))
                         kind=e.get('type')
                         if kind=='session.updated':session_ready=True
+                        if self.mic_muted.is_set() and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
+                            continue
+                        if kind=='input_audio_buffer.cleared':user_busy=False;quiet_since=time.monotonic()
                         if kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped'):
                             user_busy=True;quiet_since=time.monotonic()
                         if kind in ('conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
                             user_busy=False;quiet_since=time.monotonic()
                         if kind=='response.done' and interrupting and e.get('response',{}).get('id')==interrupting:
-                            current_response=None;response_deadline=None;interrupting='ack';notice_response=None
+                            current_response=None;response_deadline=None;interrupting='ack';notice_response=None;self.notice_active=False
                             done_ids.add(e['response']['id'])
                             for item in e['response'].get('output',[]):
                                 if item.get('type')=='function_call' and item.get('call_id'):
@@ -317,7 +331,7 @@ class Transport:
                             err=e.get('error') or {}
                             # Match explicit request errors; some compatible servers omit event_id.
                             if continuation_requested and (err.get('event_id')==request_id or (not err.get('event_id') and not current_response)):
-                                continuation_requested=False;request_id=None;response_deadline=None;notice_request=False
+                                continuation_requested=False;request_id=None;response_deadline=None;notice_request=False;self.notice_active=False
                             if self.cfg.get('text_test') and current_response:
                                 interrupted.add(current_response);current_response=None;response_deadline=None
                         if current_response and e.get('response_id')==current_response and kind.startswith('response.'):
@@ -346,7 +360,7 @@ class Transport:
                             if notice_request:notice_response=rid;notice_request=False
                             LOG.add(source,'response.created',response_id=rid)
                         if kind=='input_audio_buffer.speech_started' and self.cfg['interrupt']:
-                            notice_request=False
+                            notice_request=False;self.notice_active=False
                             if interrupting:notice_request=False
                             if turn_task and not turn_task.done():turn_task.cancel()
                             if current_response:interrupted.add(current_response)
@@ -372,12 +386,13 @@ class Transport:
                             if rid and rid in done_ids:continue
                             if rid:done_ids.add(rid)
                             if rid in interrupted:
-                                if notice_response==rid:notice_response=None
+                                if notice_response==rid:notice_response=None;self.notice_active=False
                                 self.event(self,e);continue
                             if current_response and rid!=current_response:continue
                             if rid==current_response:current_response=None;response_deadline=None
                         if kind=='response.done' and notice_response and e.get('response',{}).get('id')==notice_response:
-                            notice_response=None
+                            notice_response=None;self.notice_active=False
+                            self.event(self,{'type':'local.proactive_status','message':'通知応答終了: '+str(e.get('response',{}).get('status'))})
                             # Never dispatch local tool calls from a notification.
                             if any(x.get('type')=='function_call' for x in e.get('response',{}).get('output',[])):
                                 for x in e['response']['output']:
@@ -415,7 +430,7 @@ class Transport:
                             schedule_cleanup()
                         self.event(self,e)
                 async def send():
-                    nonlocal modality,pending,pending_calls,sent_calls,current_response,continuation_requested,camera_for_next,turn_task,request_id,response_deadline,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
+                    nonlocal user_busy,quiet_since,modality,pending,pending_calls,sent_calls,current_response,continuation_requested,camera_for_next,turn_task,request_id,response_deadline,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
                     async def dispatch_notice():
                         nonlocal interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
                         if not self.notifications or not session_ready or self.playback_state is None:return
@@ -447,17 +462,21 @@ class Transport:
                         if not self.notifications.take(event):return
                         from fusionvrm.proactive.events import notification_request
                         if turns:turns.reset()
-                        notice_request=True;last_notice=now
+                        notice_request=True;last_notice=now;self.notice_active=True
+                        self.event(self,{'type':'local.proactive_status','message':'通知開始: '+event.source+' / '+event.priority,'stage':'start','priority':event.priority})
                         await request_response(notification_request(event,self.cfg['instructions']))
-                        self.event(self,{'type':'local.proactive_status','message':'通知開始: '+event.source+' / '+event.priority})
                     while True:
                         try:e=self.out.get_nowait()
                         except queue.Empty:
                             await dispatch_notice();await asyncio.sleep(.01);continue
+                        if e.get('type')=='local.mic_clear':
+                            user_busy=False;quiet_since=time.monotonic()
+                            await ws.send(json.dumps({'type':'input_audio_buffer.clear'}));continue
+                        if self.out.is_audio(e) and self.mic_muted.is_set():continue
                         if e.get('type')=='local.proactive_ack':
                             interrupt_ack=True;continue
                         if e.get('type')=='local.cancel_response':
-                            notice_request=False
+                            notice_request=False;self.notice_active=False
                             if interrupting:notice_request=False
                             # Cancel a running local batch and close outstanding function
                             # calls with explicit error results, without requesting follow-up.
@@ -505,7 +524,7 @@ class Transport:
                         if interrupting:
                             interrupting=None;notices_disabled=True
                             self.event(self,{'type':'local.proactive_status','message':'中断確認タイムアウト: この接続の能動通知を停止しました'})
-                        notice_request=False
+                        notice_request=False;self.notice_active=False
                         current_response=None;continuation_requested=False;request_id=None;response_deadline=None
                         cancel={'type':'response.cancel'}
                         if rid:cancel['response_id']=rid
