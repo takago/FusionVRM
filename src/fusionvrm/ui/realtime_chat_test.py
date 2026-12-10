@@ -46,7 +46,7 @@ class BoardChat(QWidget):
             if cfg.get('function_calling'):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True),camera_request=self.owner.request_vision_capture,media_tools=self.owner.media_tools)
+                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True),camera_request=self.owner.request_vision_capture,media_tools=self.owner.media_tools,camera_enabled=self.owner.camera_tool_enabled())
             cfg['local_preamble_gate']=True
             transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit,tools=tools)
             self.owner.set_mode('idle');self.character.start();self.response=None;self.blocked.clear();self.progress.clear()
@@ -108,7 +108,8 @@ class BoardChat(QWidget):
         if kind=='local.tool_retry':self.status.setText(f"やり直しています（{e.get('attempt',0)}/2）")
         elif kind=='local.tool_failed':self.preamble.clear();self.status.setText('ツール実行失敗')
         elif kind=='local.tool_recovered':self.status.setText('回答を準備中')
-        elif kind=='session.updated':self.ready=True;self.status.setText('接続中')
+        elif kind=='session.updated':
+            if not self.ready:self.ready=True;self.status.setText('接続中')
         elif kind=='response.created':
             self.character.boundary();self.response=e.get('response',{}).get('id');self.text_stream=None;self.log.appendPlainText('AI：')
         elif kind in ('response.output_text.delta','response.output_audio_transcript.delta'):

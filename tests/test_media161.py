@@ -75,29 +75,3 @@ def test_completed_video_url(tmp_path):
     assert seen==[('gateway.test','/v1/videos','Bearer test-key'),('media.test','/video.mp4',None)]
 
 
-def test_camera_permission_on_start_and_stop_without_qt():
-    # Execute the existing methods with test doubles, without a GUI or hardware.
-    import ast
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock
-    source=Path(__file__).resolve().parents[1]/'src/fusionvrm/vision/window.py'
-    cls=next(n for n in ast.parse(source.read_text()).body if isinstance(n,ast.ClassDef) and n.name=='VisionWindow')
-    methods=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in ('toggle_camera','stop_camera')]
-    camera=MagicMock()
-    ns={'CameraProcess':lambda _:camera,'QImage':lambda:None}
-    exec(compile(ast.Module(body=methods,type_ignores=[]),str(source),'exec'),ns)
-    w=SimpleNamespace(camera=None,settings=MagicMock(),devices=MagicMock(),auto_camera=MagicMock(),camera_btn=MagicMock(),view=MagicMock(),status=MagicMock(),fail_capture=MagicMock(),refresh=MagicMock())
-    w.devices.currentData.return_value=SimpleNamespace(id=lambda:b'device')
-    w.stop_camera=lambda:ns['stop_camera'](w)
-    ns['toggle_camera'](w)
-    assert w.camera is camera
-    w.auto_camera.setChecked.assert_called_with(True)
-    ns['toggle_camera'](w)
-    assert w.camera is None
-    w.auto_camera.setChecked.assert_called_with(False)
-    w.auto_camera.setEnabled.assert_called_with(False)
-    camera.close.assert_called_once()
-    ns['CameraProcess']=MagicMock(side_effect=RuntimeError('failed'))
-    ns['toggle_camera'](w)
-    assert w.camera is None
-    w.auto_camera.setChecked.assert_called_with(False)

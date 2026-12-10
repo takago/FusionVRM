@@ -5,6 +5,7 @@ No network listener or reverse connection is needed for this adapter.
 import asyncio
 import json
 import time
+import threading
 from datetime import datetime
 from jsonschema import Draft202012Validator
 from urllib.parse import urlsplit
@@ -25,6 +26,8 @@ def normalize_result(result, name):
         if not failed and isinstance(playback, dict) and playback.get("ok") is False:
             return failure("playback_failed", "Motion playback failed; do not regenerate automatically.")
         if failed:
+            if name == "board_show_url" and result.get("error") == "remote_media_failed":
+                return failure("remote_media_failed", str(result.get("message", "Remote media fetch failed."))[:200])
             if result.get("accepted") is False and result.get("retryable") is True and result.get("error") == "board loading; retry later":
                 return failure("board_busy", "Board is loading; request was not accepted. Retry after a short delay.", True)
             if result.get("accepted") is True and str(result.get("status", "")).startswith("読込失敗"):
@@ -40,13 +43,23 @@ ALLOWED = frozenset(('get_state','board_show_url','board_show_html','board_show'
                      'set_expression','reset_expression','look_at','show_message'))
 
 class LocalTools:
-    def __init__(self, registry, camera_request=None, media_tools=None):
+    def __init__(self, registry, camera_request=None, media_tools=None, camera_enabled=True):
         self.registry = registry
         self.media_tools=media_tools;self.media_names=set()
         self.camera_request=camera_request
+        self._camera_enabled=threading.Event()
+        self.set_camera_enabled(camera_enabled)
         self.image_sender=None
         self.names = set()
         self.schemas = {}
+
+    @property
+    def camera_enabled(self):
+        return bool(self.camera_request and self._camera_enabled.is_set())
+
+    def set_camera_enabled(self, enabled):
+        if enabled:self._camera_enabled.set()
+        else:self._camera_enabled.clear()
 
     async def definitions(self):
         result = []
@@ -60,7 +73,7 @@ class LocalTools:
                 schema['additionalProperties'] = False
             description = ('Generate and play a NEW temporary VRMA for every requested body movement, using the configured Text-to-VRMA API. Never search for or reuse an installed motion. Preserve direction and speed. Duration is ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
             result.append(dict(type='function', name=tool.name, description=description, parameters=schema))
-        if self.camera_request:
+        if self.camera_enabled:
             result.append(dict(type='function',name='camera_capture',description='Your camera is your current visual sense. Capture a new image whenever the user asks what is visible now or refers to an object they are showing. Do not use old camera images to answer questions about the present. Do not capture for unrelated conversation. Requires user permission in FusionVRM Vision. Do not claim to see anything if capture fails. Call once per user turn. After success use the attached image without calling again. The timestamp is capture time, not current time. The image is temporary.',parameters={'type':'object','properties':{},'additionalProperties':False}))
         if self.camera_request:
             result.append(dict(type='function',name='get_current_time',description='Return current local system date and time. Use for time questions, never camera timestamps.',parameters={'type':'object','properties':{},'additionalProperties':False}))
@@ -73,6 +86,8 @@ class LocalTools:
     async def execute(self, item):
         name = item.get('name')
         try:
+            if name=='camera_capture' and not self.camera_enabled:
+                return encode_failure('camera_disabled','Local camera is disabled. Do not retry or claim to see it.')
             if name not in self.names:
                 return encode_failure('unknown_tool', 'Choose an available tool from the registered definitions.', True)
             raw = item.get('arguments', '')
@@ -107,6 +122,7 @@ class LocalTools:
                 if not self.image_sender:return encode_failure('camera_unavailable','Camera image transport is unavailable.')
                 try:
                     event=await asyncio.wait_for(asyncio.wrap_future(self.camera_request()),3)
+                    if not self.camera_enabled:return encode_failure('camera_disabled','Local camera permission was revoked.')
                     if not await self.image_sender(event):return encode_failure('image_rejected','Server did not acknowledge the camera image. Do not claim to have seen it.')
                 except Exception:
                     return encode_failure('camera_unavailable','Camera access is disabled, camera is not ready, or image input is unsupported.')
@@ -183,6 +199,8 @@ class ToolTurns:
         for i,item in enumerate(calls):
             if self.terminal or self.rounds>8 or i>=16:
                 output=encode_failure('tool_limit', 'Tool execution limit reached; report failure without further calls.')
+            elif item.get('name')=='camera_capture' and not getattr(self.tools,'camera_enabled',True):
+                output=encode_failure('camera_disabled','Local camera is disabled. Do not retry or reuse old images.')
             elif item.get('name')=='camera_capture' and self.camera_result is not None:
                 self.camera_repeated=True
                 output=self.camera_result

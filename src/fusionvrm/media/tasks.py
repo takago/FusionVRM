@@ -160,7 +160,7 @@ class TaskManager:
             self.jobs[ident]=j;self.queue.append(j);self.order.append(ident);self._persist();self.cv.notify_all()
             return dict(row)
 
-    def import_files(self,paths):
+    def import_files(self,paths,*,remote_token=None):
         results=[]
         for p in paths:
             p=Path(p);ext=p.suffix.lower()
@@ -173,7 +173,7 @@ class TaskManager:
                 if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=limit:raise MediaError('ファイル形式またはサイズが未対応です')
                 with self.cv:
                     if self.import_bytes+info.st_size>2*1024**3 or sum(j['source'] is not None and j['public']['state'] not in ('failed','cancelled') for j in self.jobs.values())>=64:raise MediaError('参照素材のセッション上限（2 GiB / 64件）に達しました')
-                    row=self._submit('import_image' if ext in IMAGE_EXT else 'import_video',source=(p.name,f,limit,info.st_size));self.import_bytes+=info.st_size
+                    row=self._submit('import_image' if ext in IMAGE_EXT else 'import_video',source=(p.name,f,limit,info.st_size),metadata={'remote_token':remote_token} if remote_token else None);self.import_bytes+=info.st_size
                 results.append(row)
             except BaseException:f.close();raise
         return results

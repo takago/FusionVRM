@@ -178,11 +178,19 @@ class Window(QWebEngineView):
         if self.quitting:return
         state=row['state'];kind=row['kind'];imported=kind.startswith('import_')
         if state not in ('completed','failed','cancelled'):return
+        if row.get('remote_token') and (not self.board or row['remote_token']!=self.board.remote_token):
+            self.refresh_feedback();return
         if state=='completed':
-            if imported or (self.media.cfg['auto_show'] and not self._tray_hidden and (not self.board or not self.board.desired_visible or self.board.source_kind=='empty' or (self.board.source_kind=='media' and self.board.media_type=='image'))):self.show_media(row['media_id'])
+            if row.get('remote_token'):
+                if self.board:self.board.remote_completed(row,row['remote_token'])
+            elif not (self.board and self.board.remote_token) and (imported or (self.media.cfg['auto_show'] and not self._tray_hidden and (not self.board or not self.board.desired_visible or self.board.source_kind=='empty' or (self.board.source_kind=='media' and self.board.media_type=='image')))):self.show_media(row['media_id'])
             text='素材を受け取りました' if imported else row['title']+'が完了しました'
-        elif state=='failed':text=row['title']+'に失敗しました'
-        else:text=row['title']+'を中止しました'
+        elif state=='failed':
+            if row.get('remote_token') and self.board:self.board.remote_completed(row,row['remote_token'])
+            text=row['title']+'に失敗しました'
+        else:
+            if row.get('remote_token') and self.board:self.board.remote_completed(row,row['remote_token'])
+            text=row['title']+'を中止しました'
         session=self.active_realtime()
         if not session or (session.progress.phase not in BUSY_PHASES and not getattr(session,'listening',False) and session.progress.phase not in ('listen','recognize','error')):
             self.ctl.dispatch.emit(dict(op='show_message',text=text,duration=3.,style='normal'))
@@ -203,6 +211,11 @@ class Window(QWebEngineView):
     def request_vision_capture(self):
         from concurrent.futures import Future
         future=Future();self.vision_capture_requested.emit(future);return future
+    def camera_tool_enabled(self):
+        return bool(self.vision and self.vision.camera_ready() and self.vision.auto_camera.isChecked())
+    def camera_permission_changed(self):
+        session=self.active_realtime()
+        if session and session.transport:session.transport.set_camera_enabled(self.camera_tool_enabled())
     def open_camera_settings(self):
         if self.vision is None:
             from fusionvrm.vision.window import VisionWindow
@@ -212,11 +225,9 @@ class Window(QWebEngineView):
         if self.vision is None:
             from fusionvrm.vision.window import VisionWindow
             self.vision=VisionWindow(self)
-        if self.vision.camera and not self.vision.auto_camera.isChecked():
+        if self.vision.camera_ready() and not self.vision.auto_camera.isChecked():
             self.vision.auto_camera.setChecked(True)
         else:self.vision.toggle_camera()
-        if not self.vision.camera and self.vision.status.text()!='カメラ停止中':
-            self.ctl.dispatch.emit(dict(op='show_message',text=self.vision.status.text(),duration=4.,style='normal'))
         self.refresh_feedback()
     def open_text_input(self):
         if self.quitting or self.character_switching:return
@@ -394,7 +405,8 @@ class Window(QWebEngineView):
         ear=('muted' if voice.mic_muted else 'ready') if voice and voice.ready and voice.capture_worker else ('connecting' if voice and not voice.ready else 'off')
         camera='off';camera_activity=''
         if self.vision and self.vision.camera:
-            camera='ready' if self.vision.auto_camera.isChecked() else 'muted'
+            camera=('ready' if self.vision.auto_camera.isChecked() else 'muted') if self.vision.camera_ready() else 'starting'
+            if camera=='starting':camera_activity='カメラ起動確認中'
             if self.vision.capture_request:camera_activity='撮影中'
             elif self.vision.pending and self.vision.pending[1].get('local_camera'):camera_activity='画像受付待ち'
         notices=session.transport.notifications.snapshot() if session and getattr(session.transport,'notifications',None) else ()
@@ -430,7 +442,7 @@ class Window(QWebEngineView):
         tooltip='FusionVRM — '+{'busy':'処理中','speaking':'AI発話中','listening':'音声入力・認識中','error':'エラー','connected':'接続中','idle':'待機','hidden':'待機'}[state]
         if self._tray_hidden:tooltip+='（非表示）'
         if label:tooltip+='\n'+label
-        if self.vision and self.vision.camera:tooltip+=' / カメラON'
+        if self.vision and self.vision.camera_ready():tooltip+=' / カメラON'
         self.tray.setToolTip(tooltip)
     def quit_app(self):
         if self.quitting or self._quit_confirming:return
@@ -679,7 +691,9 @@ class Window(QWebEngineView):
         try:
             vrm=next((p for p in paths if p.suffix.lower()=='.vrm'),None)
             if vrm:self.load_model(vrm)
-            else:self.media.import_files(paths)
+            else:
+                if self.board:self.board.cancel_remote()
+                self.media.import_files(paths)
             e.setDropAction(Qt.DropAction.CopyAction);e.accept();self.refresh_feedback()
         except Exception as ex:QMessageBox.warning(self,'ファイル取り込み',str(ex));e.ignore()
 

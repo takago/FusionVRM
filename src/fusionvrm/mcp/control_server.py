@@ -30,7 +30,7 @@ def create_mcp(c, *, realtime=False):
         return await c.call('show_message',**validate_message(text,duration,style))
     @m.tool()
     async def board_show_url(url:str)->dict:
-        """Open an HTTP(S) page on the local desktop avatar's browser board. Returns the main page load result; individual resources are not verified."""
+        """Open an HTTP(S) page or direct image/video URL on the local avatar board. Pass signed URLs exactly as returned, including their query string. Direct media is downloaded and converted asynchronously; queued status is not confirmation of display. Ordinary pages return main document load status."""
         return await c.call('board_show_url',url=url)
     @m.tool()
     async def board_show_html(html:str)->dict:

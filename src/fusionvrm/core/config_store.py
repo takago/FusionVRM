@@ -47,13 +47,18 @@ def initialize_config(path=CONFIG, legacy=None):
     path=Path(path); legacy=Path(legacy) if legacy is not None else path.with_name('config.toml')
     raw=read_gui_config(path)
     if not isinstance(raw,dict): raise ValueError('config.json must contain an object')
-    if raw.get('unified_config_version') == 1: return False
+    if raw.get('unified_config_version') == 1:
+        if 'chrono' not in raw: return False
+        raw.pop('chrono')  # retired direct external event integration
+        write_config(path,raw)
+        return True
     old=tomllib.loads(legacy.read_text(encoding='utf-8')) if legacy.exists() else {}
     merged=dict(raw)
     for key, defaults in DEFAULTS.items():
         merged[key]={**defaults,**old.get(key,{}),**raw.get(key,{})}
     for key,value in old.items():
         if key not in merged: merged[key]=value
+    merged.pop('chrono',None)
     validate_config(merged)
     for original in (path,legacy):
         if original.exists():

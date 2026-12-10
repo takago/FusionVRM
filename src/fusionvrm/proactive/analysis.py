@@ -28,7 +28,8 @@ class AnalysisLane:
                 e=json.loads(await ws.recv())
                 if e.get('type')=='error': raise RuntimeError('analysis session rejected')
                 if e.get('type')=='session.updated': break
-            await ws.send(json.dumps({'type':'response.create','event_id':'evt_'+uuid.uuid4().hex,'response':{'conversation':'none','output_modalities':['text'],'tool_choice':'none','instructions':instructions,'input':[{'type':'message','role':'user','content':content}]}}))
+            response={'conversation':'none','output_modalities':['text'],'tool_choice':'none','tools':[],'instructions':instructions,'input':[{'type':'message','role':'user','content':content}]}
+            await ws.send(json.dumps({'type':'response.create','event_id':'evt_'+uuid.uuid4().hex,'response':response}))
             rid=None;parts=[];size=0
             async for raw in ws:
                 e=json.loads(raw);kind=e.get('type')
@@ -43,6 +44,7 @@ class AnalysisLane:
                 elif kind=='response.done' and rid and e.get('response',{}).get('id')==rid:
                     r=e['response']
                     if r.get('status')!='completed' or any(x.get('type')=='function_call' for x in r.get('output',[])): raise RuntimeError('analysis failed')
+                    if any(x.get('type')=='mcp_call' for x in r.get('output',[])):raise RuntimeError('unexpected MCP call in tool-free analysis')
                     if not parts:
                         parts=[c.get('text','') for item in r.get('output',[]) for c in item.get('content',[]) if c.get('type')=='output_text']
                     result=''.join(parts)

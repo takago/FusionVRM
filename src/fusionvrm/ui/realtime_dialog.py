@@ -111,12 +111,12 @@ class RealtimeDialog(QDialog):
             if cfg.get('function_calling'):
                 from fusionvrm.mcp.control_server import create_mcp
                 from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.window.ctl,realtime=True),camera_request=self.window.request_vision_capture,media_tools=self.window.media_tools)
+                tools=LocalTools(create_mcp(self.window.ctl,realtime=True),camera_request=self.window.request_vision_capture,media_tools=self.window.media_tools,camera_enabled=self.window.camera_tool_enabled())
             cfg['local_preamble_gate']=True
             cfg['media_notifications']=bool(self.window.media.cfg['enabled'] and self.window.media.cfg['notify'])
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
             self.window.prepare_realtime()
-            self.window.config['realtime']=common_config({k:v for k,v in cfg.items() if k!='media_notifications'});self.window.config['realtime_auto_start']=self.auto_start.isChecked()
+            self.window.config['realtime']=common_config({k:v for k,v in cfg.items() if k != 'media_notifications'});self.window.config['realtime_auto_start']=self.auto_start.isChecked()
             if not self.window.save_view():raise RuntimeError('設定の保存に失敗しました')
             self.cfg=cfg
             if self.window.lipsync_test:self.window.lipsync_test.stop()
@@ -273,9 +273,10 @@ class RealtimeDialog(QDialog):
         elif kind=='local.tool_failed':self.preamble.clear();self.status.setText('ツール実行失敗')
         elif kind=='local.tool_recovered':self.status.setText('回答を準備中')
         elif kind=='session.updated':
-            self.ready=True
-            if self.capture_worker:self.capture_worker.ready.set()
-            self.status.setText('会話中')
+            if not self.ready:
+                self.ready=True
+                if self.capture_worker:self.capture_worker.ready.set()
+                self.status.setText('会話中')
         elif kind=='input_audio_buffer.speech_started':
             if self.cfg['interrupt']:self.notice_playback=False
             self.listening=True;self.status.setText('発話中')

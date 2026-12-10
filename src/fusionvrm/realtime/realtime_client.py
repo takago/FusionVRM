@@ -65,9 +65,11 @@ def endpoint(url, model):
     if not model.strip(): raise ValueError('Realtimeモデルを指定してください')
     return urlunsplit((p.scheme,p.netloc,p.path or '/v1/realtime',urlencode([(k,v) for k,v in parse_qsl(p.query) if k!='model']+[('model',model.strip())]),''))
 
-def session_update(cfg, tools=None):
+def session_update(cfg, tools=None, controlled_audio=None):
     td={k:cfg[k] for k in ('threshold','speech_start_ms','prefix_padding_ms','silence_duration_ms')}
-    td.update(type='server_vad',create_response=not (cfg.get('proactive') or cfg.get('media_notifications') or any(t.get('name')=='camera_capture' for t in (tools or []))),interrupt_response=cfg['interrupt'])
+    if controlled_audio is None:
+        controlled_audio=bool(cfg.get('proactive') or cfg.get('media_notifications') or any(t.get('name')=='camera_capture' for t in (tools or [])))
+    td.update(type='server_vad',create_response=not controlled_audio,interrupt_response=cfg['interrupt'])
     session=dict(type='realtime',instructions=cfg['instructions'],audio={'input':{'turn_detection':td,'transcription':{'language':'ja'}}})
     if cfg.get('text_test'):
         session['audio']['input']['turn_detection']=None
@@ -77,6 +79,8 @@ def session_update(cfg, tools=None):
         session['instructions'] += '\nツール実行結果がエラーで retryable=true かつ retry_remaining>0 の場合は，message とツール定義を参照し，引数を修正して再試行してください．成功済みの呼び出しは繰り返さないでください．board_busy の場合は時間をおいて再試行します．retryable=false または再試行上限の場合は再実行せず，成功したと装わず「すみません，うまく処理できませんでした」などと短く自然に伝えてください．回復できた場合は通常の回答に戻ってください．音声会話では必ず音声回答を返し，頭上表示だけで終わらせないでください．内部エラーや秘密情報は読み上げないでください．'
         if any(tool.get('name')=='generate_motion' for tool in tools):
             session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．停止・待機姿勢への復帰には stop_motion を使ってください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
+        if any(tool.get('name')=='board_show_url' for tool in tools):
+            session['instructions'] += '\nMCPなどから取得した直接の画像・動画URLは board_show_url に渡してください．署名付きURLはクエリを含めて一切書き換えず，HTMLのvideoタグなどで代用しないでください．URLの署名を読み上げないでください．status=queued はダウンロード後の変換・表示待ちであり，表示済みと伝えないでください．同じURLを自動再試行・連続呼び出ししないでください．'
         if any(tool.get('name')=='board_show_html' for tool in tools):
             session['instructions'] += '\nボード用HTMLではhtmlとbodyの背景を原則透明にしてください．必要な個別要素には背景色を使えます．'
         if any(tool.get('name')=='show_message' for tool in tools):
@@ -138,6 +142,8 @@ class Transport:
                 self.mic_muted.set();self.out.discard_audio()
                 self.send({'type':'local.mic_clear'})
             else:self.mic_muted.clear()
+    def set_camera_enabled(self, enabled):
+        if self.tools and hasattr(self.tools,'set_camera_enabled'):self.tools.set_camera_enabled(enabled)
     def audio(self,pcm):
         with self.mic_lock:
             if not self.mic_muted.is_set():self.send({'type':'input_audio_buffer.append','audio':base64.b64encode(pcm).decode('ascii')})
@@ -155,7 +161,10 @@ class Transport:
                 turns=ToolTurns(self.tools) if self.tools else None
                 definitions=await self.tools.definitions() if self.tools else None
                 pending=None
-                controlled_audio=not self.cfg.get('text_test') and (self.notifications is not None or any(d.get('name')=='camera_capture' for d in (definitions or [])))
+                # Keep audio turn ownership stable across camera toggles.
+                controlled_audio=not self.cfg.get('text_test') and (self.notifications is not None or bool(getattr(self.tools,'camera_request',None)) or any(d.get('name')=='camera_capture' for d in (definitions or [])))
+                tool_update_lock=asyncio.Lock()
+                published_camera=None
                 from fusionvrm.vision.protocol import CameraHistory,operation_status
                 image_waiters={}
                 camera_history=CameraHistory()
@@ -179,6 +188,8 @@ class Transport:
                     accepted=False;reason=None
                     try:
                         async with camera_lock:
+                            if not manual and not getattr(self.tools,'camera_enabled',True):
+                                reason='camera_disabled';return False
                             camera_for_next=False
                             accepted=await camera_history.replace(wire,exchange_item)
                             reason=camera_history.error
@@ -202,8 +213,25 @@ class Transport:
                 notice_request=False;notice_response=None;response_has_calls=False
                 start_timeout=float(self.cfg.get('response_start_timeout',45))
                 idle_timeout=float(self.cfg.get('response_idle_timeout',120))
+                async def refresh_camera_tools(initial=False):
+                    nonlocal definitions,published_camera
+                    async with tool_update_lock:
+                        enabled=getattr(self.tools,'camera_enabled',None)
+                        if not initial and (not session_ready or enabled is None or enabled==published_camera):return
+                        if self.tools and enabled is not None:
+                            definitions=await self.tools.definitions()
+                            enabled=any(d.get('name')=='camera_capture' for d in definitions)
+                        update=session_update(self.cfg,definitions,controlled_audio=controlled_audio)
+                        if not initial:
+                            # Do not reset VAD, voice, conversation or other session settings.
+                            session=update['session']
+                            update['session']={k:session[k] for k in ('instructions','tools','tool_choice') if k in session}
+                        await ws.send(json.dumps(update))
+                        published_camera=enabled
+                        if not initial:LOG.add(source,'カメラツール更新',enabled=enabled)
                 async def request_response(event):
                     nonlocal continuation_requested,request_id,response_deadline
+                    await refresh_camera_tools()
                     event=dict(event);event.setdefault('event_id','evt_'+uuid.uuid4().hex)
                     request_id=event['event_id'];continuation_requested=True
                     response_deadline=time.monotonic()+start_timeout
@@ -303,7 +331,7 @@ class Transport:
                         e=json.loads(raw)
                         if e.get('type')=='session.created':
                             if e.get('session',{}).get('type')!='realtime':raise ValueError('ASR-only model')
-                            await ws.send(json.dumps(session_update(self.cfg,definitions)))
+                            await refresh_camera_tools(initial=True)
                         kind=e.get('type')
                         if kind=='session.updated':session_ready=True
                         if self.mic_muted.is_set() and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
@@ -469,6 +497,7 @@ class Transport:
                         self.event(self,{'type':'local.proactive_status','message':'通知開始: '+event.source+' / '+event.priority,'stage':'start','priority':event.priority})
                         await request_response(notification_request(event,self.cfg['instructions']))
                     while True:
+                        await refresh_camera_tools()
                         try:e=self.out.get_nowait()
                         except queue.Empty:
                             await dispatch_notice();await asyncio.sleep(.01);continue

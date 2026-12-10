@@ -1,5 +1,6 @@
 """Bounded in-memory diagnostics shared by Realtime and local tool tests."""
 import json
+import re
 import threading
 import time
 from collections import deque
@@ -21,6 +22,8 @@ class ToolLog:
         # No HTTP headers, tokens, raw transport errors or full session objects.
         def short(v):
             if not isinstance(v,str): v=json.dumps(v,ensure_ascii=False,default=str)
+            # Never retain URL query credentials in the diagnostic monitor.
+            v=re.sub(r'(https?://[^\s\"<>?]+)\?[^\s\"<>]*',r'\1?[redacted]',v)
             return v[:4096]+(' … [省略]' if len(v)>4096 else '')
         with self.lock:
             self.seq+=1

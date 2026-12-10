@@ -10,6 +10,7 @@ from fusionvrm.realtime.receive_progress import BUSY_PHASES
 
 from fusionvrm.vision.timestamp import draw_timestamp
 from fusionvrm.vision.camera_ipc import CameraProcess
+from fusionvrm.vision.camera_health import CameraHealth
 
 def decode_preview(header,data):
     # QImage is reentrant; decode outside the GUI thread. Never use QPixmap here.
@@ -36,7 +37,7 @@ class VisionWindow(QWidget):
         self.resize(520,440);geometry=self.settings.value('geometry')
         if geometry:self.restoreGeometry(geometry)
         if not any(s.availableGeometry().intersects(self.geometry()) for s in QApplication.screens()):self.move(QApplication.primaryScreen().availableGeometry().topLeft()+QPoint(40,40))
-        self.camera=None;self.preview_future=None;self.capture_future=None;self.sequence=0;self.input_encoded=None;self.live=QImage();self.input_image=QImage();self.input_text='';self.input_camera=False;self.input_stamp='';self.live_stamp='';self.sent_image=QImage();self.sent_text='';self.sent_stamp='';self.pending=None;self.last_frame=0.;self.capture_request=None;self.manual_pending=False;self.drag=None
+        self.camera=None;self.camera_health=None;self.next_probe=0.;self.preview_future=None;self.capture_future=None;self.sequence=0;self.input_encoded=None;self.live=QImage();self.input_image=QImage();self.input_text='';self.input_camera=False;self.input_stamp='';self.live_stamp='';self.sent_image=QImage();self.sent_text='';self.sent_stamp='';self.pending=None;self.last_frame=0.;self.capture_request=None;self.manual_pending=False;self.drag=None
         layout=QVBoxLayout(self);head=QHBoxLayout();layout.addLayout(head);title=QLabel('カメラ・画像入力');head.addWidget(title);head.addStretch();self.close_btn=QPushButton('×');head.addWidget(self.close_btn);self.close_btn.clicked.connect(self.hide)
         self.camera_settings=QDialog(owner);self.camera_settings.setWindowTitle('カメラ設定');self.camera_settings.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);settings_layout=QVBoxLayout(self.camera_settings);row=QHBoxLayout();settings_layout.addLayout(row);self.devices=QComboBox();row.addWidget(self.devices,1);self.button(row,'更新',self.enumerate_cameras);self.camera_btn=self.button(row,'カメラ開始',self.toggle_camera)
         row=QHBoxLayout();layout.addLayout(row);self.button(row,'カメラ設定…',self.show_camera_settings)
@@ -65,6 +66,7 @@ class VisionWindow(QWidget):
         self.camera_settings.show();self.camera_settings.raise_();self.camera_settings.activateWindow()
     def permission_changed(self,allowed):
         if not allowed and self.capture_request and self.capture_request[0] is not None:self.fail_capture('Camera permission revoked')
+        self.owner.camera_permission_changed()
     def button(self,row,text,fn):
         b=QPushButton(text);row.addWidget(b);b.clicked.connect(fn);return b
     def paintEvent(self,e):
@@ -100,12 +102,18 @@ class VisionWindow(QWidget):
         try:
             device=self.devices.currentData()
             if device is None:raise ValueError('カメラがありません')
-            self.camera=CameraProcess(bytes(device.id()).hex());self.settings.setValue('camera_id',bytes(device.id()).hex());self.settings.sync();self.auto_camera.setEnabled(True);self.sequence=0;self.camera_btn.setText('カメラ停止');self.view.setCurrentIndex(0);self.status.setText('カメラ起動中');self.auto_camera.setChecked(True)
-        except Exception as e:self.stop_camera();self.status.setText(str(e))
+            self.camera=CameraProcess(bytes(device.id()).hex());self.camera_health=CameraHealth(time.monotonic());self.next_probe=0.;self.settings.setValue('camera_id',bytes(device.id()).hex());self.settings.sync();self.auto_camera.setEnabled(False);self.sequence=0;self.camera_btn.setText('起動を中止');self.view.setCurrentIndex(0);self.status.setText('カメラ起動中');self.owner.camera_permission_changed()
+        except Exception as e:self.camera_failed('カメラを利用できません（'+type(e).__name__+'）')
+    def camera_ready(self):
+        return bool(self.camera and self.camera_health and self.camera.process.poll() is None and self.camera_health.ready(time.monotonic()))
+    def camera_failed(self,message):
+        self.stop_camera();self.status.setText(message);self.camera_status.setText(message)
+        self.owner.ctl.dispatch.emit(dict(op='show_message',text=message,duration=4.,style='normal'))
     def stop_camera(self):
         camera,self.camera=self.camera,None
+        self.camera_health=None;self.next_probe=0.
         if camera:camera.close()
-        self.fail_capture('Camera stopped');self.preview_future=None;self.live=QImage();self.last_frame=0.;self.live_stamp='';self.camera_btn.setText('カメラ開始');self.auto_camera.setChecked(False);self.auto_camera.setEnabled(False);self.refresh();self.status.setText('カメラ停止中')
+        self.fail_capture('Camera stopped');self.preview_future=None;self.live=QImage();self.last_frame=0.;self.live_stamp='';self.camera_btn.setText('カメラ開始');self.auto_camera.setChecked(False);self.auto_camera.setEnabled(False);self.refresh();self.status.setText('カメラ停止中');self.owner.camera_permission_changed()
     def fail_capture(self,message):
         request,self.capture_request=self.capture_request,None
         f,self.capture_future=self.capture_future,None
@@ -115,9 +123,10 @@ class VisionWindow(QWidget):
             if future is not None and not future.done() and future.set_running_or_notify_cancel():future.set_exception(ValueError(message))
             self.status.setText('新しいカメラ画像を取得できませんでした')
     def begin_capture(self,future=None,send_now=False):
-        if not self.camera or self.pending or self.capture_request:raise ValueError('Camera unavailable or busy')
+        if not self.camera_ready() or self.pending or self.capture_request:raise ValueError('Camera unavailable or busy')
         session=self.owner.active_realtime() if future is not None or send_now else None
         if (future is not None or send_now) and (not session or not session.ready):raise ValueError('Realtime not connected')
+        if self.preview_future:self.preview_future.cancel();self.preview_future=None
         self.capture_future=self.camera.request('CAPTURE',transform=decode_capture)
         self.capture_request=(future,time.monotonic(),send_now,session.transport if session else None)
         self.status.setText('新しいカメラフレームを待っています')
@@ -128,7 +137,8 @@ class VisionWindow(QWidget):
         if future is not None and (future.done() or not future.set_running_or_notify_cancel()):return
         try:
             header,data,image,event=f.result()
-            if image.isNull():raise ValueError('Invalid JPEG')
+            if image.isNull() or not self.camera_health or not self.camera_health.accept(header,True,time.monotonic()):raise ValueError('Invalid or stale camera frame')
+            self.sequence=self.camera_health.sequence
             self.play_capture_sound()
             if future is not None or send_now:
                 session=self.owner.active_realtime()
@@ -165,7 +175,7 @@ class VisionWindow(QWidget):
     def stamped(self,image,stamp):
         image=image.copy();p=QPainter(image);draw_timestamp(p,QRectF(image.rect()),stamp);p.end();return image
     def request_capture(self,future):
-        if not self.auto_camera.isChecked():raise ValueError('Camera access disabled')
+        if not self.camera_ready() or not self.auto_camera.isChecked():raise ValueError('Camera access disabled')
         self.begin_capture(future)
     def set_image(self,image,camera=False,stamp=''):
         if image.isNull():self.status.setText('画像を読み込めません');return
@@ -251,7 +261,7 @@ class VisionWindow(QWidget):
         self.camera_status.setText(self.status.text())
         now=time.monotonic()
         if self.camera and self.camera.process.poll() is not None:
-            self.stop_camera();self.status.setText('カメラプロセスが終了しました');self.owner.ctl.dispatch.emit(dict(op='show_message',text='カメラが停止しました',duration=3.,style='normal'))
+            self.camera_failed('カメラを利用できません（デバイス停止）')
         if self.capture_request:
             future,requested,_,_=self.capture_request
             if future is not None and future.cancelled():self.fail_capture('Capture cancelled')
@@ -261,12 +271,24 @@ class VisionWindow(QWidget):
             f,self.preview_future=self.preview_future,None
             try:
                 header,image=f.result()
-                if self.isVisible() and self.view.currentIndex()==0 and not image.isNull() and time.monotonic_ns()-header['acquired_ns']<500_000_000:
-                    self.live=image;self.sequence=header['sequence'];self.last_frame=header['acquired_ns']/1e9;self.live_stamp=header['stamp'];self.refresh()
-                    if self.status.text()=='カメラ起動中':self.status.setText('カメラ動作中（'+header.get('backend','')+'）')
+                health=self.camera_health
+                first=health is not None and health.last_frame is None
+                if health and not health.expired(time.monotonic()) and health.accept(header,not image.isNull(),time.monotonic()):
+                    self.sequence=health.sequence
+                    if self.isVisible() and self.view.currentIndex()==0:
+                        self.live=image;self.last_frame=header['acquired_ns']/1e9;self.live_stamp=header['stamp'];self.refresh()
+                    if first:
+                        self.camera_btn.setText('カメラ停止');self.auto_camera.setEnabled(True)
+                        self.status.setText('カメラ動作中（'+header.get('backend','')+'）')
+                        self.auto_camera.setChecked(True)
             except Exception:pass
-        if self.camera and self.isVisible() and self.view.currentIndex()==0 and not self.preview_future and not self.capture_request:
-            self.preview_future=self.camera.request('FRAME',after_seq=self.sequence,transform=decode_preview)
+        if self.camera and self.camera_health.expired(time.monotonic()):
+            self.camera_failed('カメラを利用できません（映像取得タイムアウト）')
+        if self.camera and not self.preview_future and not self.capture_request and now>=self.next_probe:
+            # Keep monitoring even when the preview window is hidden or on another tab.
+            self.next_probe=now+(.067 if self.isVisible() and self.view.currentIndex()==0 else .5)
+            try:self.preview_future=self.camera.request('FRAME',after_seq=self.sequence,transform=decode_preview)
+            except Exception:self.camera_failed('カメラを利用できません（取得失敗）')
 
         if self.pending and (now-self.pending[4]>30 or self.owner.active_realtime() is None or self.owner.active_realtime().transport is not self.pending[0]):self.pending=None;self.status.setText('サーバ受付を確認できませんでした')
     def refresh(self,*args):
