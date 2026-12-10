@@ -19,6 +19,7 @@ class MediaPanel(QWidget):
         super().__init__(parent)
         self.failed=failed;self.pix=None;self.player=None;self.kind=None;self.pending_source=None
         self.frame_seen=False;self.first_pix=None;self.poster=None;self.duration=0;self.position=0
+        self.want_play=False
         self.icons={name:vector_icon(name, "#f0f3fa") for name in ("play","pause","stop","volume","mute")}
         self.icons["repeat"]=vector_icon("repeat", "#e0e4ee", "#a5efdc")
         self.settings=board_settings();self.volume=max(0,min(100,self.settings.value('video/volume',75,type=int)))
@@ -75,7 +76,8 @@ class MediaPanel(QWidget):
             if self.pix.isNull():raise ValueError('WebPの読み込み失敗')
             self.rescale();QTimer.singleShot(0,self.rescale)
         else:
-            self.setup_video();self.controls.show();self.image.setText('動画を読み込み中…');self.pending_source=QUrl.fromLocalFile(str(path));self.start_poster(path);self.schedule_video()
+            self.setup_video();self.settings.sync();self.want_play=self.settings.value('video/autoplay',True,type=bool)
+            self.controls.show();self.image.setText('動画を読み込み中…');self.pending_source=QUrl.fromLocalFile(str(path));self.start_poster(path);self.schedule_video()
 
     def start_poster(self,path):
         # Decode only one bounded-size frame, without starting playback or audio.
@@ -113,21 +115,37 @@ class MediaPanel(QWidget):
             self.frame_seen=True;print('Board video: first painted frame',file=sys.stderr,flush=True)
     def video_error(self,error,message):
         if self.kind=='video':
+            self.want_play=False
             print('Board video error:',error.name,message,file=sys.stderr,flush=True)
             if self.pix is None:self.image.setText('動画再生失敗')
             self.failed('動画再生失敗（Qt Multimedia: '+error.name+'）')
     def media_status(self,status):
-        if self.kind=='video':print('Board video status:',status.name,file=sys.stderr,flush=True)
+        if self.kind!='video' or self.pending_source is not None:return
+        from PySide6.QtMultimedia import QMediaPlayer
+        print('Board video status:',status.name,file=sys.stderr,flush=True)
+        if status in (QMediaPlayer.MediaStatus.EndOfMedia,QMediaPlayer.MediaStatus.InvalidMedia):
+            self.want_play=False
+        elif status in (QMediaPlayer.MediaStatus.LoadedMedia,QMediaPlayer.MediaStatus.BufferedMedia,QMediaPlayer.MediaStatus.BufferingMedia):
+            self.schedule_video()
+    def maybe_play(self):
+        # Only start while visible, and never override a manual pause or stop.
+        if self.kind!='video' or not self.want_play or not self.isVisible() or self.pending_source is not None or not self.player:return
+        from PySide6.QtMultimedia import QMediaPlayer
+        if self.player.mediaStatus() in (QMediaPlayer.MediaStatus.LoadedMedia,QMediaPlayer.MediaStatus.BufferedMedia,QMediaPlayer.MediaStatus.BufferingMedia,QMediaPlayer.MediaStatus.StalledMedia,QMediaPlayer.MediaStatus.EndOfMedia):
+            if self.player.playbackState()!=QMediaPlayer.PlaybackState.PlayingState:self.player.play()
     def schedule_video(self):
-        if self.kind=='video' and self.isVisible() and self.pending_source is not None:self.attach_timer.start(0)
+        if self.kind=='video' and self.isVisible() and (self.pending_source is not None or self.want_play):self.attach_timer.start(0)
     def showEvent(self,event):
         super().showEvent(event);self.schedule_video();self.rescale()
     def hideEvent(self,event):
         self.attach_timer.stop();self.pause();super().hideEvent(event)
     def attach_video(self):
-        if self.kind!='video' or not self.isVisible() or self.pending_source is None:return
-        self.attach_timer.stop();source=self.pending_source;self.pending_source=None;self.player.setSource(source)
-        print('Board video output attached (QVideoSink)',file=sys.stderr,flush=True)
+        if self.kind!='video' or not self.isVisible():return
+        self.attach_timer.stop()
+        if self.pending_source is not None:
+            source=self.pending_source;self.pending_source=None;self.player.setSource(source)
+            print('Board video output attached (QVideoSink)',file=sys.stderr,flush=True)
+        self.maybe_play()
     def rescale(self):
         if self.pix and not self.pix.isNull():self.image.setPixmap(self.pix.scaled(self.image.size(),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
     def resizeEvent(self,event):
@@ -137,17 +155,19 @@ class MediaPanel(QWidget):
         else:event.ignore()
     def toggle(self):
         if not self.player or self.kind!='video':return
-        if self.pending_source is not None:self.attach_video()
-        if self.pending_source is not None:return
-        from PySide6.QtMultimedia import QMediaPlayer
-        if self.player.playbackState()==QMediaPlayer.PlaybackState.PlayingState:self.player.pause()
-        else:self.player.play()
+        self.want_play=not self.want_play
+        if self.want_play:
+            if self.pending_source is not None:self.attach_video()
+            else:self.maybe_play()
+        else:self.player.pause()
     def stop_video(self):
         if self.player and self.kind=='video':
+            self.want_play=False
             self.player.stop();self.player.setPosition(0);self.position_changed(0)
             if self.first_pix is not None:self.pix=self.first_pix;self.rescale()
     def pause(self):
-        if self.player:self.player.pause()
+        # Temporary suspension when hidden: retain the user's playback intent.
+        if self.player and self.kind=='video':self.player.pause()
     def seek_to(self,p):
         if self.player and self.kind=='video':self.player.setPosition(p);self.position=p;self.update_time()
     def duration_changed(self,d):
@@ -172,6 +192,6 @@ class MediaPanel(QWidget):
         if self.player:self.audio.setVolume(value/100)
         self.settings.setValue('video/volume',value);self.settings.sync();self.update_mute()
     def clear(self):
-        self.kind=None;self.attach_timer.stop();self.pending_source=None;self.cancel_poster();self.frame_seen=False;self.first_pix=None
+        self.kind=None;self.want_play=False;self.attach_timer.stop();self.pending_source=None;self.cancel_poster();self.frame_seen=False;self.first_pix=None
         if self.player:self.player.stop();self.player.setSource(QUrl())
         self.pix=None;self.image.clear();self.controls.hide();self.duration_changed(0);self.position_changed(0)

@@ -13,7 +13,7 @@ def test_video_attachment_deferred_and_old_source_discarded():
     methods=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in ('schedule_video','attach_video','clear')]
     ns={'print':Mock(),'sys':SimpleNamespace(stderr=None),'QUrl':lambda: 'empty'}
     exec(compile(ast.Module(body=methods,type_ignores=[]),str(source),'exec'),ns)
-    p=SimpleNamespace(kind='video',isVisible=Mock(return_value=False),player=Mock(),attach_timer=Mock(),pending_source='new',pix=None,image=Mock(),controls=Mock(),cancel_poster=Mock(),duration_changed=Mock(),position_changed=Mock())
+    p=SimpleNamespace(kind='video',want_play=False,maybe_play=Mock(),isVisible=Mock(return_value=False),player=Mock(),attach_timer=Mock(),pending_source='new',pix=None,image=Mock(),controls=Mock(),cancel_poster=Mock(),duration_changed=Mock(),position_changed=Mock())
     ns['schedule_video'](p);ns['attach_video'](p)
     p.player.setSource.assert_not_called();p.attach_timer.start.assert_not_called()
     p.isVisible.return_value=True;ns['schedule_video'](p);p.attach_timer.start.assert_called_once_with(0)

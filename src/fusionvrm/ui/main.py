@@ -26,6 +26,7 @@ from fusionvrm.core.paths import DATA_DIR
 from fusionvrm.character.input_shape import InputShape, scaled_rects
 from fusionvrm.motion.autonomous import Autonomous
 from fusionvrm.board.board import BrowserTest
+from fusionvrm.board.settings import board_settings
 from fusionvrm.ui.realtime_chat_test import RealtimeChatTest
 from fusionvrm.board.browser_proxy import BrowserProxy
 from fusionvrm.character.view_geometry import DEFAULT_ASPECTS, width_for, centered_x, stage_anchor, stage_height, desktop_bounds, visible_anchor
@@ -154,6 +155,11 @@ class Window(QWebEngineView):
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力テスト…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('カメラ設定…',self.open_camera_settings);settings.addSeparator();settings.addAction('画像・動画生成設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
+        video_settings=board_settings()
+        autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
+        def save_autoplay(on):
+            video_settings.setValue('video/autoplay',on);video_settings.sync()
+        autoplay.triggered.connect(save_autoplay)
         m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('会話ログ…',self.open_chat_log);m.addAction('能動通知履歴…',lambda:self.realtime_instance().open_notice_history());m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
     def open_media_settings(self):
         from fusionvrm.ui.media_dialog import MediaSettings
