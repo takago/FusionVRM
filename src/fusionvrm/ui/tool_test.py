@@ -3,7 +3,7 @@ import asyncio
 import json
 import threading
 import time
-from PySide6.QtCore import Signal, QTimer
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,
     QPlainTextEdit,QPushButton,QApplication)
 from fusionvrm.mcp.realtime_tools import LocalTools
@@ -79,19 +79,3 @@ class ToolTest(QDialog):
         else:self.status.setText('処理エラー: '+data)
         self.controls()
 
-class ToolMonitor(QDialog):
-    def __init__(self,owner):
-        super().__init__(owner);self.setWindowTitle('Function Callingモニター');self.resize(850,600);self.seq=-1
-        layout=QVBoxLayout(self);layout.addWidget(QLabel('直近200イベント（メモリのみ）．引数・結果を含むため機密情報に注意してください．'))
-        self.text=QPlainTextEdit();self.text.setReadOnly(True);layout.addWidget(self.text)
-        row=QHBoxLayout();layout.addLayout(row)
-        clear=QPushButton('クリア');row.addWidget(clear);clear.clicked.connect(LOG.clear)
-        copy=QPushButton('コピー');row.addWidget(copy);copy.clicked.connect(lambda:QApplication.clipboard().setText(self.text.toPlainText()))
-        self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(500)
-    def refresh(self):
-        if not self.isVisible():return
-        seq,rows=LOG.snapshot()
-        if seq==self.seq:return
-        self.seq=seq;bar=self.text.verticalScrollBar();bottom=bar.value()>=bar.maximum()-2;pos=bar.value()
-        self.text.setPlainText('\n\n'.join(f'{stamp} [{source}] {stage}\n'+'\n'.join(f'{k}: {v}' for k,v in fields.items()) for _,stamp,source,stage,fields in rows))
-        bar.setValue(bar.maximum() if bottom else pos)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QRect, QTimer
 from PySide6.QtGui import QImage, QPixmap, QIcon, QColor, QCursor, QActionGroup, QShortcut, QKeySequence
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox, QDialog, QVBoxLayout, QPlainTextEdit, QLabel
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
@@ -35,7 +35,8 @@ from fusionvrm.character.character_controller import Controller, Bridge
 from fusionvrm.character.character_profiles import active, migrate, model_path
 from fusionvrm.ui.character_manager import CharacterManager
 from fusionvrm.mcp.control_server import create_app
-from fusionvrm.ui.tool_test import ToolTest, ToolMonitor
+from fusionvrm.ui.tool_test import ToolTest
+from fusionvrm.ui.unified_log import UnifiedLog
 from fusionvrm.realtime.receive_progress import tray_state, BUSY_PHASES
 
 class Window(QWebEngineView):
@@ -104,7 +105,7 @@ class Window(QWebEngineView):
         self.save_timer=QTimer(self);self.save_timer.setSingleShot(True);self.save_timer.timeout.connect(self.save_view)
         self.shortcut=QShortcut(QKeySequence('Ctrl+Q'),self);self.shortcut.activated.connect(self.quit_app)
 
-        self.vision=None;self.vision_capture_requested.connect(self.vision_capture,Qt.ConnectionType.QueuedConnection);self.tool_test=None;self.tool_monitor=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
+        self.vision=None;self.vision_capture_requested.connect(self.vision_capture,Qt.ConnectionType.QueuedConnection);self.tool_test=None;self.log_dialog=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
         self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
         self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
         self.receive_progress_enabled=bool(config.get('receive_progress_enabled',True));self._receive_label=None;self._can_cancel=False;self._controls=None;self._tray_key=None;self._tray_icons={}
@@ -118,8 +119,8 @@ class Window(QWebEngineView):
         self.media_changed.connect(self.on_media_changed,Qt.ConnectionType.QueuedConnection);self.media_show_requested.connect(self.show_media,Qt.ConnectionType.QueuedConnection)
         ctl.bridge.board_requested.connect(self.toggle_board);ctl.bridge.folder_requested.connect(self.open_generated_folder);ctl.bridge.tasks_requested.connect(self.open_media_tasks)
         self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
-        self.realtime_dialog=None;self.debug_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
-        self.audio_dialog=None;self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
+        self.realtime_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
+        self.audio_dialog=None;self.last_monitor_meter=(0.,0.);self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
         self.mode='idle';self.character_switching=False
         if isinstance(config.get('ai_motion'),bool) and self.ai_available():self.autonomy.set_enabled(config['ai_motion'])
         self._tray_hidden=False
@@ -160,7 +161,7 @@ class Window(QWebEngineView):
         def save_autoplay(on):
             video_settings.setValue('video/autoplay',on);video_settings.sync()
         autoplay.triggered.connect(save_autoplay)
-        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('会話ログ…',self.open_chat_log);m.addAction('能動通知履歴…',lambda:self.realtime_instance().open_notice_history());m.addAction('AIモーションモニター…',self.open_autonomy_monitor);m.addAction('Function Callingモニター…',self.open_tool_monitor);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
+        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('ログ…',self.open_logs);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
     def open_media_settings(self):
         from fusionvrm.ui.media_dialog import MediaSettings
         MediaSettings(self).exec()
@@ -281,9 +282,6 @@ class Window(QWebEngineView):
     def open_tool_test(self):
         if self.tool_test is None:self.tool_test=ToolTest(self)
         self.tool_test.show();self.tool_test.raise_();self.tool_test.activateWindow()
-    def open_tool_monitor(self):
-        if self.tool_monitor is None:self.tool_monitor=ToolMonitor(self)
-        self.tool_monitor.show();self.tool_monitor.raise_();self.tool_monitor.activateWindow()
     def board_layout(self,visible):
         with self.ctl.lock:self.ctl.state['board_visible']=visible
     def refresh_tray_menu(self):
@@ -309,8 +307,10 @@ class Window(QWebEngineView):
         self.about_dialog.show()
         self.about_dialog.raise_()
         self.about_dialog.activateWindow()
-    def open_chat_log(self):
-        self.realtime_instance().open_log()
+    def open_logs(self,checked=False,tab=None):
+        if self.log_dialog is None:self.log_dialog=UnifiedLog(self)
+        if tab is not None:self.log_dialog.select(tab)
+        self.log_dialog.show();self.log_dialog.raise_();self.log_dialog.activateWindow()
     def update_mode(self,mode):
         self.mode=mode;self.config['operation_mode']=mode
         self.tray.setToolTip('FusionVRM — '+{'audio':'音声連動','chat':'リアルタイムチャット','idle':'待機'}[mode]);self.save_view()
@@ -352,12 +352,6 @@ class Window(QWebEngineView):
         if not self.auto_cfg['debug']['enabled']:return
         msg=time.strftime("%H:%M:%S")+"  "+msg
         self.debug_lines=(self.debug_lines+[msg])[-100:]
-        if self.debug_dialog:self.debug_text.appendPlainText(msg)
-    def open_autonomy_monitor(self):
-        if self.debug_dialog is None:
-            self.debug_dialog=QDialog(self);self.debug_dialog.setWindowTitle('AIモーションモニター');self.debug_dialog.resize(650,400)
-            layout=QVBoxLayout(self.debug_dialog);layout.addWidget(QLabel('STT・LLM判定・モーション生成／再生のログ（直近100行）' if self.auto_cfg['debug']['enabled'] else 'ログ収集は無効です．config.json の debug.enabled を true にして再起動してください．'));self.debug_text=QPlainTextEdit();self.debug_text.setReadOnly(True);self.debug_text.setMaximumBlockCount(100);layout.addWidget(self.debug_text)
-        self.debug_text.setPlainText('\n'.join(self.debug_lines));self.debug_dialog.show();self.debug_dialog.raise_();self.debug_dialog.activateWindow();self.debug_text.verticalScrollBar().setValue(self.debug_text.verticalScrollBar().maximum())
     def tray_activated(self, reason):
         if reason==QSystemTrayIcon.ActivationReason.Trigger:self.toggle_tray_visibility()
     def toggle_tray_visibility(self):
@@ -589,6 +583,7 @@ class Window(QWebEngineView):
         self.ctl.monitor_mouth(level);self.monitor_meter.emit(level,prob)
     @Slot(float,float)
     def on_monitor_meter(self,level,prob):
+        self.last_monitor_meter=(level,prob)
         if self.audio_dialog and self.audio_dialog.isVisible():self.audio_dialog.level.setValue(round(level*100));self.audio_dialog.prob.setValue(round(prob*100))
     @Slot(str)
     def on_monitor_status(self,msg):

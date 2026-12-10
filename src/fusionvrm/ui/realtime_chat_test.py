@@ -3,12 +3,15 @@ import base64
 import time
 import queue
 from PySide6.QtCore import Signal, QTimer, Qt
-from PySide6.QtWidgets import QWidget,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QPlainTextEdit,QLineEdit,QCheckBox,QMessageBox
+from PySide6.QtWidgets import QWidget,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QLineEdit,QCheckBox,QMessageBox
 from fusionvrm.realtime.realtime_client import Transport, endpoint, text_turn, RecentIds
 from fusionvrm.audio.realtime_audio import AudioIO
 from fusionvrm.realtime.realtime_character import RealtimeCharacter
 from fusionvrm.realtime.realtime_status import RealtimeStatus
 from fusionvrm.realtime.preamble import PlaybackGate
+from fusionvrm.realtime.conversation_log import ConversationLog
+from fusionvrm.ui.log_tabs import LogTabs
+from fusionvrm.core.log_buffer import LogBuffer
 
 class BoardChat(QWidget):
     received=Signal(object,object)
@@ -21,14 +24,14 @@ class BoardChat(QWidget):
         layout=QVBoxLayout(self);row=QHBoxLayout();layout.addLayout(row)
         self.connect_button=QPushButton('接続');row.addWidget(self.connect_button);self.connect_button.clicked.connect(self.toggle)
         self.status=QLabel('未接続');row.addWidget(self.status,1)
-        self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumBlockCount(500);layout.addWidget(self.log)
+        self.log=ConversationLog();self.system_log=LogBuffer();self.log_tabs=LogTabs(self.log,self.system_log,self);layout.addWidget(self.log_tabs)
         self.voice=QCheckBox('回答を音声でも再生する');layout.addWidget(self.voice)
         row=QHBoxLayout();layout.addLayout(row);self.input=QLineEdit();self.input.setPlaceholderText('Realtime Chatへの指示');row.addWidget(self.input,1)
         self.send_button=QPushButton('送信');row.addWidget(self.send_button);self.send_button.clicked.connect(self.send);self.input.returnPressed.connect(self.send)
         row=QHBoxLayout();layout.addLayout(row)
         self.cancel_button=QPushButton('応答を中断');row.addWidget(self.cancel_button);self.cancel_button.clicked.connect(self.cancel_response)
         reset=QPushButton('会話をリセット');row.addWidget(reset);reset.clicked.connect(self.reset_session)
-        clear=QPushButton('ログをクリア');row.addWidget(clear);clear.clicked.connect(self.log.clear)
+        
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False);button.setDefault(False)
         self.received.connect(self.on_realtime_event);self.finished.connect(self.on_finished)
@@ -63,7 +66,7 @@ class BoardChat(QWidget):
         self.timer.stop();self.ready=False;self.busy=False;self.response=None
         if self.audio:
             try:self.audio.close()
-            except Exception as e:self.log.appendPlainText(str(e))
+            except Exception as e:self.system_log.appendPlainText(str(e))
             finally:self.audio=None
         self.character.stop();self.status.setText(message);self.refresh()
     def send(self):
@@ -77,18 +80,18 @@ class BoardChat(QWidget):
                 self.audio=AudioIO(speaker=d.devices['speaker'].currentData(),capture=False);self.audio.start()
             self.progress.begin(self.voice.isChecked())
             for e in text_turn(text,self.voice.isChecked()):self.transport.send(e)
-            self.character.user(text,source='Text test',explicit_motion=not bool(self.transport.tools));self.log.appendPlainText('User：'+text);self.input.clear();self.busy=True;self.deadline=time.monotonic()+120;self.status.setText('応答待ち');self.refresh()
+            self.character.user(text,source='Text test',explicit_motion=not bool(self.transport.tools));self.log.append_user(text);self.input.clear();self.busy=True;self.deadline=time.monotonic()+120;self.status.setText('応答待ち');self.refresh()
         except Exception as e:self.disconnect(str(e))
     def cancel_response(self):
         if not self.transport:return
         try:self.transport.cancel_response();self.status.setText('中断要求を送信中')
-        except queue.Full:self.log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
+        except queue.Full:self.system_log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
     def interrupt_audio(self,t):
         self.preamble.clear()
         if self.audio:
             for event in self.audio.interrupt(self.response):
                 try:t.send(event)
-                except queue.Full:self.log.appendPlainText('制御送信キュー満杯')
+                except queue.Full:self.system_log.appendPlainText('制御送信キュー満杯')
     def on_realtime_event(self,t,e):
         vision=getattr(self.owner,'vision',None)
         if vision:vision.on_event(t,e)
@@ -111,20 +114,20 @@ class BoardChat(QWidget):
         elif kind=='session.updated':
             if not self.ready:self.ready=True;self.status.setText('接続中')
         elif kind=='response.created':
-            self.character.boundary();self.response=e.get('response',{}).get('id');self.text_stream=None;self.log.appendPlainText('AI：')
+            self.character.boundary();self.response=e.get('response',{}).get('id');self.text_stream=None
         elif kind in ('response.output_text.delta','response.output_audio_transcript.delta'):
             if e.get('response_id')!=self.response:return
             if not getattr(self,'text_stream',None):self.text_stream=kind
             if self.text_stream!=kind:return
             self.character.delta(e.get('delta') or '')
-            c=self.log.textCursor();c.movePosition(c.MoveOperation.End);c.insertText(e.get('delta',''));self.log.setTextCursor(c)
+            self.log.delta(rid,e.get('delta') or '')
         elif kind=='response.output_audio.delta' and self.audio:
             if e.get('response_id')!=self.response:return
             try:
                 raw=base64.b64decode(e['delta'],validate=True)
                 if len(raw)%2 or len(raw)>48000*120:raise ValueError('音声データエラー')
                 self.audio.write(raw,response_id=rid,item_id=e.get('item_id'),content_index=e.get('content_index',0))
-            except Exception as ex:self.log.appendPlainText("音声チャンク破棄: "+type(ex).__name__);return
+            except Exception as ex:self.system_log.appendPlainText("音声チャンク破棄: "+type(ex).__name__);return
         elif kind=='response.done':
             r=e.get('response',{})
             if r.get('id')!=self.response:return
@@ -134,9 +137,9 @@ class BoardChat(QWidget):
                 self.interrupt_audio(t)
             else:self.character.flush()
             self.busy=bool(e.get('local_tools_pending'));self.deadline=time.monotonic()+180;self.status.setText('ツール実行中' if self.busy else '応答終了：'+r.get('status',''))
-        elif kind=='response.function_call_arguments.done':self.log.appendPlainText('ツール呼び出し：'+str(e.get('name','')))
+        elif kind=='response.function_call_arguments.done':self.system_log.appendPlainText('ツール呼び出し：'+str(e.get('name','')))
         elif kind=='error':
-            self.log.appendPlainText('エラー：'+str(e.get('error',{}).get('message','')))
+            self.system_log.appendPlainText('エラー：'+str(e.get('error',{}).get('message','')))
             if not self.ready:self.disconnect('エラー')
             else:
                 self.busy=False;self.response=None;self.character.boundary()
@@ -153,11 +156,11 @@ class BoardChat(QWidget):
             try:
                 self.audio.check()
                 while True:
-                    try:self.log.appendPlainText(self.audio.notes.get_nowait())
+                    try:self.system_log.appendPlainText(self.audio.notes.get_nowait())
                     except queue.Empty:break
-                if time.monotonic()-self.last_diag>=5:
+                if time.monotonic()-self.last_diag>=30:
                     self.last_diag=time.monotonic();d=self.audio.diagnostics()
-                    if d['queued_seconds']>=1 or d['dropped_seconds']:self.log.appendPlainText(f"音声キュー: 再生 {d['queued_seconds']:.1f}秒 / 破棄 {d['dropped_seconds']:.1f}秒")
+                    if d['queued_seconds']>=1 or d['dropped_seconds']:self.system_log.appendPlainText(f"音声キュー: 再生 {d['queued_seconds']:.1f}秒 / 破棄 {d['dropped_seconds']:.1f}秒")
                 playing,level=self.audio.state();self.character.mouth(level if playing else 0)
                 if playing:self.progress.playing()
                 if not self.busy and not playing:self.audio.close();self.audio=None;self.character.mouth(0)

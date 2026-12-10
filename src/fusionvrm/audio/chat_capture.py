@@ -37,6 +37,7 @@ class ChatCapture:
                 raw = self.audio.read()
                 if generation!=self.mute_generation:
                     generation=self.mute_generation;pending.clear();resume_at=time.monotonic()+.5
+                    if self.isolation is not None:self.isolation.discard_pending()
                 if self.muted.is_set() or time.monotonic()<resume_at:
                     # Keep DSP timing alive with silence, never pass muted speech into VoxLock.
                     if self.isolation is not None:self.isolation.process(bytes(len(raw)))

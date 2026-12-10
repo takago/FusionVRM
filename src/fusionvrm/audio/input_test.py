@@ -82,7 +82,7 @@ class InputTest:
         def progress():
             self.update(dict(levels=levels.copy(),seconds=len(data['aec'])/(RATE*2),prob=vad.prob if vad else None,active=vad.active if vad else False,queue=vox.inq.qsize() if vox else 0))
         try:
-            if self.cfg['voxlock']:vox=VoiceIsolation()
+            if self.cfg['voxlock']:vox=VoiceIsolation(max_age=None) if self.replay is not None else VoiceIsolation()
             if self.cfg['local_vad']:vad=LocalVad(self.cfg['threshold'],self.cfg['speech_start_ms'],self.cfg['silence_duration_ms'],self.cfg['prefix_padding_ms'])
             if self.stop_event.is_set():return
             start=time.monotonic();cpu=time.process_time()
@@ -109,7 +109,7 @@ class InputTest:
                     raw=source[pos:pos+1920];store('aec',raw);filtered(vox.process(raw) if vox else raw)
                     if vox:
                         # Pace the same streaming worker without overfilling its bounded queue.
-                        while vox.inq.qsize()>1 and not self.stop_event.is_set():
+                        while vox.pending_work>1 and not self.stop_event.is_set():
                             filtered(vox.process(b''));time.sleep(.005)
                     now=time.monotonic()
                     if now-last>=.1:progress();last=now
@@ -118,9 +118,11 @@ class InputTest:
                 deadline=time.monotonic()+2
                 while time.monotonic()<deadline:
                     filtered(vox.process(b''))
-                    if not vox.inq.qsize() and time.monotonic()>deadline-1.5:break
+                    if not vox.pending_work and time.monotonic()>deadline-1.5:
+                        time.sleep(.02);filtered(vox.process(b''));break
                     time.sleep(.01)
-                metrics.update(vox_calls=vox.calls,vox_mean_ms=1000*vox.inference_seconds/max(1,vox.calls),vox_max_ms=1000*vox.max_inference_seconds)
+                d=vox.diagnostics()
+                metrics.update(vox_cpu_seconds=vox.cpu_seconds,vox_calls=vox.calls,vox_mean_ms=d['mean_ms'],vox_max_ms=d['max_ms'],vox_queue_ms=d['queue_ms'],vox_ipc_ms=d['ipc_ms'],vox_input_drop=d['input_drop_seconds'],vox_output_drop=d['output_drop_seconds'])
             if vad:data['vad'].extend(vad.speech())
         except Exception as exc:error=str(exc)
         finally:

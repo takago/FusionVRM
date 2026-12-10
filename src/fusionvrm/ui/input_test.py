@@ -77,8 +77,10 @@ class AudioInputTest(QDialog):
         self.worker=None;self.result=r
         if not r['replay'] and not r['error'] and r['audio']['mic']:self.original=r
         self.wave.result=r;self.wave.update();m=r['metrics'];self.status.setText('エラー：'+r['error'] if r['error'] else '完了（音声はメモリ内のみ）')
-        self.log.appendPlainText(f"プロセスCPU使用率（概算） {m['cpu_percent']:.1f}%")
+        self.log.appendPlainText(f"FusionVRM本体CPU使用率（概算） {m['cpu_percent']:.1f}%")
+        if 'vox_cpu_seconds' in m:self.log.appendPlainText(f"VoxLock子プロセスCPU使用率（概算） {100*m['vox_cpu_seconds']/max(.001,m['elapsed']):.1f}%")
         if 'vox_calls' in m:self.log.appendPlainText(f"VoxLock: {m['vox_calls']}回 / 平均 {m['vox_mean_ms']:.2f}ms / 最大 {m['vox_max_ms']:.2f}ms（40ms入力単位）")
+        if 'vox_queue_ms' in m:self.log.appendPlainText(f"VoxLock: 最大待機 {m['vox_queue_ms']:.1f}ms / 最大処理往復（IPC含む） {m['vox_ipc_ms']:.1f}ms / 入力破棄 {m['vox_input_drop']:.2f}秒 / 出力破棄 {m['vox_output_drop']:.2f}秒")
         for a,b in r['ranges']:self.log.appendPlainText(f'VAD区間 {a/RATE:.3f}–{b/RATE:.3f}秒')
         for note in r['notes']:self.log.appendPlainText(note)
         self.refresh()
