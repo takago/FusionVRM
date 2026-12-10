@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fusionvrm"
-version = "0.17.8"
+version = "0.17.9"
 description = "VRM desktop character with realtime AI conversation"
 readme = "README.md"
 requires-python = ">=3.11"

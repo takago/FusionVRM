@@ -51,6 +51,10 @@ class RealtimeDialog(QDialog):
             w.setValue(cfg[key]);self.fields[key]=w;form.addRow(label,w)
         for key,label in [('function_calling','Function Calling（ローカルのボード・身体操作を許可）'),('interrupt','発話開始による割り込み'),('mute_playback','再生中はマイク送信を抑止（エコー対策）'),('aec','WebRTC AEC3（全二重対話）'),('aec_monitor','PC再生音もエコー除去する'),('voxlock','VoxLock（登録話者のみ抽出）')]:
             w=QCheckBox(label);w.setChecked(cfg[key]);self.fields[key]=w;layout.addWidget(w)
+        device=QComboBox()
+        for label,value in [('自動（CUDA優先）','auto'),('CPU（INT8）','cpu'),('CUDA（FP32）','cuda')]:device.addItem(label,value)
+        device.setCurrentIndex(max(0,device.findData(cfg.get('voxlock_device','auto'))));self.fields['voxlock_device']=device;form.addRow('VoxLock推論デバイス',device)
+        gpu_index=QSpinBox();gpu_index.setRange(0,63);gpu_index.setValue(int(cfg.get('voxlock_gpu_index',0)));self.fields['voxlock_gpu_index']=gpu_index;form.addRow('CUDAデバイス番号',gpu_index)
         self.fields['aec_monitor_source']=QLineEdit(str(cfg['aec_monitor_source']));form.addRow('AEC参照モニター（default / .monitor名）',self.fields['aec_monitor_source'])
         self.fields['aec_delay']=QSpinBox();self.fields['aec_delay'].setRange(-200,200);self.fields['aec_delay'].setValue(cfg['aec_delay']);form.addRow('AEC遅延補正（ms）',self.fields['aec_delay'])
         self.fields['aec'].toggled.connect(lambda enabled:self.fields['mute_playback'].setEnabled(not enabled))
@@ -125,8 +129,10 @@ class RealtimeDialog(QDialog):
             self.owns_audio=True;self.character.start();self.progress.clear()
             if cfg['voxlock']:
                 if not SAMPLE.is_file():raise RuntimeError('VoxLockの登録音声がありません．先に録音してください．')
-                self.isolation=VoiceIsolation()
-                self.system_log.appendPlainText(f'VoxLock: ON (INT8 / CPU / PID {self.isolation.worker.pid})')
+                self.isolation=VoiceIsolation(device=cfg.get('voxlock_device','auto'),gpu_index=cfg.get('voxlock_gpu_index',0))
+                self.system_log.appendPlainText(f'VoxLock: ON ({self.isolation.backend} / PID {self.isolation.worker.pid})')
+                if self.isolation.fallback:self.system_log.appendPlainText('VoxLock: '+self.isolation.fallback+' → CPU')
+                if self.isolation.gpu_pid:self.system_log.appendPlainText(f'VoxLock CUDA PID: {self.isolation.gpu_pid}')
             self.audio=AudioIO(mic,speaker,aec=cfg['aec'],aec_delay=cfg['aec_delay'],aec_monitor=cfg['aec_monitor'],aec_monitor_source=cfg['aec_monitor_source'].strip() or 'default');self.audio.start()
             self.system_log.appendPlainText('AEC3: '+('ON' if cfg['aec'] else 'OFF'));self.system_log.appendPlainText(f'音声形式：マイク {self.audio.in_fmt} / スピーカー {self.audio.out_fmt}')
             self.transport=transport

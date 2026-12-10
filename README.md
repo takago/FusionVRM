@@ -78,6 +78,7 @@ pipx ensurepath
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
+fusionvrm --setup-voxlock
 fusionvrm --install-desktop
 ```
 
@@ -145,7 +146,7 @@ fusionvrm
 2. YouTube等の再生を止め，静かな場所で「5秒録音・登録」を押して話します．
 3. 「VoxLock（登録話者のみ抽出）」をONにし，保存して再接続します．
 
-標準はINT8・CPUです．開発用 `setup.sh` はモデルを事前取得します．手動取得は `.venv/bin/voxlock download`，pipx版は `~/.local/share/pipx/venvs/fusionvrm/bin/voxlock download`（既定のpipx配置先の場合）で実行できます．実際のpipx環境は `pipx list` で確認してください．登録音声はローカルに保存し，Gatewayへ登録音声そのものは送信しません．登録削除で消去できます．話者抽出は本人認証ではなく，別の話者の声が残る場合もあります．障害時に未処理音声へ勝手に切り替えることはありません．
+標準は推論デバイスの自動選択です．CUDA環境の構築・試験推論に成功した場合はFP32・GPU，それ以外は従来のINT8・CPUを使用します．開発用 `setup.sh` はCPUモデルを事前取得し，GPU環境も自動判定します．手動取得は `.venv/bin/voxlock download`，pipx版は `~/.local/share/pipx/venvs/fusionvrm/bin/voxlock download`（既定のpipx配置先の場合）で実行できます．実際のpipx環境は `pipx list` で確認してください．登録音声はローカルに保存し，Gatewayへ登録音声そのものは送信しません．登録削除で消去できます．話者抽出は本人認証ではなく，別の話者の声が残る場合もあります．障害時に未処理音声へ勝手に切り替えることはありません．
 
 ### 音声入力テスト
 
@@ -311,3 +312,19 @@ Function Callingが有効な場合，内蔵カメラが起動中かつAI撮影�
 右クリック／トレイメニューの「ログ…」に，会話，システム，能動通知，Function Calling，音声，モーション，リソースの7タブを集約しました．ウィンドウは1個だけ開き，非表示時には画面更新を停止します．ログはメモリ上に保持し，選択タブごとにコピー・保存・クリアできます（音声・リソースは現在値の表示なのでクリアなし）．会話300発言，システム500行，能動通知100行，モーション100行，Function Calling 200イベントの上限を維持します．Realtime Chatテストと各設定・テスト画面，作業・生成物は独立したままです．
 
 音声タブにはAEC3，VoxLock，音声キュー，音声連動の状態を表示します．リソースタブはLinuxの `/proc` からFusionVRM本体と子孫プロセス（VoxLock，QtWebEngineなど）のPID，CPU使用率（1論理CPU=100％），RSSを1秒間隔で計測します．初回のCPU使用率は未計測のため「—」となります．RSSには共有メモリが含まれます．GPU使用率は計測しません．設定 `logs.ini` にウィンドウサイズ，最後のタブ，自動スクロールを保存します．VoxLockの推論や音声入出力，レンダラー処理は変更していません．
+
+## VoxLockのCUDA対応（v0.17.9）
+
+`./setup.sh` または pipx インストール後の `fusionvrm --setup-voxlock` はNVIDIAドライバのCUDA対応版と利用可能なデバイスを検出し，CUDA 13.0以上ならONNX Runtime GPU 1.27以降，CUDA 12.8以上なら1.21〜1.26系を試します．CUDAランタイム・cuDNN等はpipで独立したvenvに導入します．システムのCUDA ToolkitやPyTorchは不要ですが，対応NVIDIAドライバは必要です．GPU環境は既定で `~/.local/share/fusionvrm/voxlock-gpu/` に作成され，試験推論でCUDAカーネルが実行された場合のみ使用可能になります．初回には数GBのダウンロード・ディスク容量を要する場合があります．構築失敗時はCPU版を維持します．
+
+```bash
+./setup.sh          # GPU自動判定
+./setup.sh --cpu    # GPU環境を使用しない
+./setup.sh --cuda   # CUDA環境の構築を必須にする
+# pipx版の導入・更新後
+fusionvrm --setup-voxlock      # auto
+fusionvrm --setup-voxlock cpu  # CPUを選択
+fusionvrm --setup-voxlock cuda # GPU必須
+```
+
+Realtime Chat設定でVoxLock推論デバイスを自動・CPU・CUDAから選択し，再接続します．自動はGPUの初期化に失敗するとCPUへ切り替えます．CUDA固定時は失敗を報告して会話を開始しません．CUDAデバイス番号は可視GPUの番号（既定0）です．GPU用セットアップ試験は0番で行い，選択したデバイスは接続時に試験推論します．実行中のGPU障害では未処理音声を送らず会話を停止します．音声モニターには実際のデバイスとCUDA推論プロセスのPIDを表示します．リソースタブではIPCワーカーとGPU推論プロセスのCPU/RSSを別々に表示します．GPU使用率・VRAMは `nvidia-smi` で確認してください．VoxLock GPUアダプターは1.3.1固定で，FP32を使用します．CPU版は従来の依存関係を維持します．

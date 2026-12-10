@@ -56,7 +56,7 @@ from fusionvrm.realtime.realtime_preferences import DEFAULT_PROMPT
 from fusionvrm.network.system_proxy import resolve_proxy
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-DEFAULTS = dict(proactive=False, proactive_interrupt=False, proactive_host="127.0.0.1", proactive_port=28080, proactive_token="", voxlock=False, function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', threshold=.5, speech_start_ms=160, prefix_padding_ms=300, silence_duration_ms=400)
+DEFAULTS = dict(proactive=False, proactive_interrupt=False, proactive_host="127.0.0.1", proactive_port=28080, proactive_token="", voxlock=False, voxlock_device="auto", voxlock_gpu_index=0, function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', threshold=.5, speech_start_ms=160, prefix_padding_ms=300, silence_duration_ms=400)
 
 def endpoint(url, model):
     p=urlsplit(url.strip())

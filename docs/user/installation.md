@@ -14,7 +14,10 @@ pipx ensurepath
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
+fusionvrm --setup-voxlock
 ```
+
+GPU環境の自動判定には `fusionvrm --setup-voxlock` を使用します．対応NVIDIA GPUがない場合はCPU版のままです．CUDAライブラリは専用venvに導入されます．`cpu` または `cuda` を引数に指定するとCPU固定またはCUDA構築必須にできます．詳細は[README](../../README.md)を参照してください．pipxのインストール自体は追加環境の構築を実行しません．
 
 ## 旧版からの移行（初回起動前）
 
@@ -57,6 +60,7 @@ fusionvrm --install-desktop
 
 ```bash
 pipx upgrade fusionvrm
+fusionvrm --setup-voxlock
 ```
 
 メニュー登録は通常そのまま利用できます．インストール場所やアイコンが変わった場合（v0.13.6への更新時など）は `fusionvrm --install-desktop` を再実行してください．削除時は次の順番で実行します．

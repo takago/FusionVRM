@@ -117,3 +117,9 @@ v0.17.5/v0.17.6はキューが16件で，入力メッセージの長さはAudioI
 ## 統合ログ（v0.17.8）
 
 通常動作のログを7タブに統合し，診断データをQt非依存の有界バッファに保持する．選択中の可視タブだけを更新する．Linux /procによる親子プロセスのCPU差分・RSS計測を追加し，PID再利用時に初回値をリセットする．音声処理，VoxLock，レンダラーの実装は変更していない．関連テスト27件通過・Qtテスト1件スキップ，最終調整後の関連テスト49件通過・Qtテスト1件スキップ．実子プロセスでPID識別とサンプリングを確認．PySide6未導入のためGUIテストは未実行．全体回帰テスト，実機GUI，音声・Gateway実接続，レンダラービルド，CPU負荷の改善量は未検証．
+
+## v0.17.9 — VoxLock CUDA optional runtime
+
+- Added automatic CUDA driver/device detection and optional isolated GPU venv setup (`setup.sh`, `fusionvrm --setup-voxlock`). CPU ONNX Runtime dependencies remain unchanged. CUDA installation is explicitly tested with a streaming probe and CUDA-node profiling before publishing the runtime marker.
+- GPU uses VoxLock 1.3.1 FP32 with explicit CUDA EP sessions; existing 40ms IPC/overload behavior is retained. GPU inference runs in an isolated supervised subprocess; device selection and CPU fallback diagnostics are exposed. CPU/RSS are monitored separately; GPU utilization/VRAM are not added to the GUI.
+- The headless environment has no NVIDIA GPU, ONNX Runtime, VoxLock model, or PySide6. Real installation of CUDA dependencies, GPU inference performance/quality, GUI, end-to-end audio, renderer/wheel build and full regression suite were not verified. Focused mock/IPC tests and CPU-only setup command were exercised.

@@ -51,7 +51,7 @@ class ProcessMonitor:
         self.previous = {}
         self.last = None
 
-    def sample(self, vox_pid=None):
+    def sample(self, vox_pid=None, gpu_pid=None):
         processes = {}
         for path in self.proc.iterdir():
             if not path.name.isdigit():
@@ -70,7 +70,7 @@ class ProcessMonitor:
             before = self.previous.get(key)
             cpu = (p.ticks-before)/self.hz/elapsed*100 if before is not None and elapsed>0 and p.ticks>=before else None
             current[key] = p.ticks
-            label = ('FusionVRM本体' if p.pid==self.root else 'VoxLock' if p.pid==vox_pid else
+            label = ('FusionVRM本体' if p.pid==self.root else 'VoxLock CUDA' if p.pid==gpu_pid else 'VoxLock' if p.pid==vox_pid else
                      'QtWebEngine' if p.name.startswith('QtWebEngine') else p.name)
             rows.append((p.pid, label, cpu, p.rss/1048576))
         self.previous, self.last = current, now

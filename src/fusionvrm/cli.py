@@ -34,7 +34,7 @@ def doctor():
 def main(argv=None):
     args=list(sys.argv[1:] if argv is None else argv)
     # These administrative commands do not import Qt and can run headlessly.
-    if not args or not any(a in ('--paths','--doctor','--init','--migrate','--version','--download-vad','--install-desktop','--uninstall-desktop','--help','-h') or a.startswith('--migrate=') for a in args):
+    if not args or not any(a in ('--paths','--doctor','--init','--migrate','--version','--download-vad','--setup-voxlock','--install-desktop','--uninstall-desktop','--help','-h') or a.startswith(('--migrate=','--setup-voxlock=')) for a in args):
         if not (RESOURCES/'dist/index.html').is_file():
             print('レンダラーがありません．開発者は ./build.sh または npm run build を実行してください．',file=sys.stderr)
             return 1
@@ -46,6 +46,7 @@ def main(argv=None):
     group.add_argument('--paths',action='store_true');group.add_argument('--doctor',action='store_true')
     group.add_argument('--init',action='store_true');group.add_argument('--migrate',type=Path,metavar='OLD_DIRECTORY')
     group.add_argument('--version',action='version',version=__version__);group.add_argument('--download-vad',action='store_true')
+    group.add_argument('--setup-voxlock',nargs='?',const='auto',choices=('auto','cpu','cuda'),help='VoxLock CUDA環境を自動判定・構築')
     group.add_argument('--install-desktop',action='store_true',help='Linuxのアプリケーションメニューに登録')
     group.add_argument('--uninstall-desktop',action='store_true',help='Linuxのアプリケーションメニューから解除')
     parser.epilog='GUI options: --model PATH, --no-monitor, --safe-view, --no-glass-browser, --no-free-window, --compact-window, --port PORT'
@@ -64,6 +65,9 @@ def main(argv=None):
         elif a.uninstall_desktop:
             from .core.desktop_entry import uninstall_desktop
             uninstall_desktop()
+        elif a.setup_voxlock:
+            from .audio.voxlock_gpu import setup_gpu
+            setup_gpu(a.setup_voxlock)
         elif a.download_vad:
             initialize()
             from .audio.audio_monitor import download_model

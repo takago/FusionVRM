@@ -69,14 +69,16 @@ class UnifiedLog(QDialog):
                       f"音声キュー：再生 {d['queued_seconds']:.2f}秒 / 破棄 {d['dropped_seconds']:.2f}秒",f"送信待ち：{q['audio']}件 / 送信破棄 {q['dropped']}件"]
             if rt.isolation:
                 v=rt.isolation.diagnostics()
-                lines += ['',f"VoxLock：ON / PID {v['pid']}",f"入力 {v['input']}件 / 出力 {v['output']}件",f"推論：平均 {v['mean_ms']:.1f}ms / 最大 {v['max_ms']:.1f}ms",f"最大待機 {v['queue_ms']:.1f}ms / 最大往復 {v['ipc_ms']:.1f}ms",f"入力破棄 {v['input_drop_seconds']:.2f}秒 / 出力破棄 {v['output_drop_seconds']:.2f}秒"]
+                lines += ['',f"VoxLock：{v.get('backend','ON')} / PID {v['pid']}",f"入力 {v['input']}件 / 出力 {v['output']}件",f"推論：平均 {v['mean_ms']:.1f}ms / 最大 {v['max_ms']:.1f}ms",f"最大待機 {v['queue_ms']:.1f}ms / 最大往復 {v['ipc_ms']:.1f}ms",f"入力破棄 {v['input_drop_seconds']:.2f}秒 / 出力破棄 {v['output_drop_seconds']:.2f}秒"]
+                if v.get('gpu_pid'):lines.append(f"CUDA推論PID：{v['gpu_pid']}")
+                if v.get('fallback'):lines.append('CPU選択理由：'+v['fallback'])
             else:lines.append('VoxLock：OFF')
         except (OSError,RuntimeError,ValueError,AttributeError,NotImplementedError):lines.append('音声診断を取得できません（停止・切り替え中）')
         return '\n'.join(lines)
 
     def resources(self):
         rt=self.realtime;vox=rt.isolation.worker.pid if rt.isolation else None
-        try:rows=self.processes.sample(vox)
+        try:rows=self.processes.sample(vox, getattr(rt.isolation,'gpu_pid',None))
         except OSError:return 'Linux /proc の情報を取得できません．'
         lines=['PID         CPU%       RSS MiB  プロセス']
         for pid,label,cpu,rss in rows:

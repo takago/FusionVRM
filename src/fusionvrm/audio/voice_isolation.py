@@ -58,23 +58,45 @@ def _expired(stamp, max_age):
     return max_age is not None and time.monotonic()-stamp > max_age
 
 
-def _worker(path, factory, inq, outq, stop, status, stats, epoch, parent_pid, max_age):
+def _worker(path, factory, inq, outq, stop, status, stats, epoch, parent_pid, max_age, device, gpu_index):
     # Never initialize the native model in the GUI process or fork a live Qt runtime.
     outq.cancel_join_thread()
+    cuda = None
     try:
+        backend = 'CPU / INT8'
+        fallback = ''
         if factory is None:
-            import voxlock
-            sample = voxlock.load_audio(str(path))
-            if len(sample)<48000: raise ValueError('登録音声が短すぎます')
-            model = voxlock.VoxLock(precision='int8', threads=1)
-            make_stream = lambda: model.stream(sample)
+            if device != 'cpu':
+                from fusionvrm.audio.voxlock_gpu import CUDAStream, runtime_python
+                python = runtime_python()
+                if python:
+                    try:
+                        cuda = CUDAStream(python, path, device=gpu_index)
+                        backend = f'CUDA:{gpu_index} / FP32'
+                    except Exception as exc:
+                        fallback = 'CUDA初期化失敗: '+type(exc).__name__
+                else:
+                    fallback = 'CUDA環境未構築'
+                if device == 'cuda' and cuda is None:
+                    raise RuntimeError(fallback+'（fusionvrm --setup-voxlock cuda）')
+            if cuda is not None:
+                stream = cuda
+                make_stream = cuda.reset
+            else:
+                import voxlock
+                sample = voxlock.load_audio(str(path))
+                if len(sample)<48000: raise ValueError('登録音声が短すぎます')
+                model = voxlock.VoxLock(precision='int8', threads=1)
+                make_stream = lambda: model.stream(sample)
+                stream = make_stream()
         else:
+            backend = 'test'
             make_stream = factory
-        stream = make_stream()
+            stream = make_stream()
         down, up = Resampler(24000,16000), Resampler(16000,24000)
         pending = np.empty(0,np.float32)
         active_epoch = 0
-        status.send(('ready',''))
+        status.send(('ready',{'backend':backend,'fallback':fallback,'gpu_pid':cuda.proc.pid if cuda else None}))
         cpu_start=time.process_time()
         while not stop.value and os.getppid()==parent_pid:
             try: gen,stamp,raw=inq.get(timeout=.05)
@@ -113,7 +135,10 @@ def _worker(path, factory, inq, outq, stop, status, stats, epoch, parent_pid, ma
         try:status.send(('error',str(e) or type(e).__name__))
         except (OSError,EOFError):pass
     finally:
-        status.close()
+        try:
+            if cuda is not None:cuda.close()
+        finally:
+            status.close()
 
 
 class VoiceIsolation:
@@ -123,7 +148,9 @@ class VoiceIsolation:
     error; an actual worker failure or a stalled inference remains fail-closed.
     The capture thread owns process()/discard_pending(); GUI reads diagnostics.
     """
-    def __init__(self,path=SAMPLE,factory=None,*,max_age=MAX_AGE,stall_timeout=STALL_TIMEOUT):
+    def __init__(self,path=SAMPLE,factory=None,*,max_age=MAX_AGE,stall_timeout=STALL_TIMEOUT,device='auto',gpu_index=0):
+        if device not in ('auto','cpu','cuda'):device='auto'
+        gpu_index=max(0,min(63,int(gpu_index)))
         ctx=mp.get_context('spawn')
         self.inq=ctx.Queue(QUEUE_FRAMES);self.outq=ctx.Queue(QUEUE_FRAMES)
         self.stop_event=ctx.Value('b',0,lock=False);self.stats=ctx.Array('d',10,lock=False)
@@ -132,13 +159,14 @@ class VoiceIsolation:
         self._error=None;self.closed=False;self.max_age=max_age;self.stall_timeout=stall_timeout
         self._pending=bytearray();self._pending_at=0.;self._submitted=0;self._input_drop=0;self._output_drop=0.;self._max_ipc=0.
         self._finished_seen=0;self._progress_at=time.monotonic()
-        self.worker=ctx.Process(target=_worker,args=(path,factory,self.inq,self.outq,self.stop_event,tx,self.stats,self.epoch,os.getpid(),max_age),daemon=True,name='fusionvrm-voxlock')
+        self.worker=ctx.Process(target=_worker,args=(path,factory,self.inq,self.outq,self.stop_event,tx,self.stats,self.epoch,os.getpid(),max_age,device,gpu_index),daemon=True,name='fusionvrm-voxlock')
         try:
             self.worker.start();tx.close()
-            if not self.status.poll(30):raise RuntimeError('VoxLock: 起動タイムアウト')
+            if not self.status.poll(50 if device!='cpu' and factory is None else 30):raise RuntimeError('VoxLock: 起動タイムアウト')
             try:kind,message=self.status.recv()
             except EOFError:raise RuntimeError('VoxLock: 起動中にワーカーが終了しました') from None
             if kind!='ready':raise RuntimeError('VoxLock: '+message)
+            self.backend=message['backend'];self.fallback=message['fallback'];self.gpu_pid=message['gpu_pid']
         except BaseException:
             tx.close();self.close();raise
 
@@ -217,7 +245,7 @@ class VoiceIsolation:
                     mean_ms=1000*self.inference_seconds/max(1,self.calls),max_ms=1000*self.max_inference_seconds,
                     queue_ms=1000*self.stats[MAX_WAIT],worker_ms=1000*self.stats[MAX_ROUNDTRIP],ipc_ms=1000*self._max_ipc,
                     input_drop_seconds=FRAME_SECONDS*(self._input_drop+self.stats[INPUT_DROP]),
-                    output_drop_seconds=self._output_drop+self.stats[OUTPUT_DROP],pid=self.worker.pid,cpu_seconds=self.cpu_seconds)
+                    output_drop_seconds=self._output_drop+self.stats[OUTPUT_DROP],pid=self.worker.pid,cpu_seconds=self.cpu_seconds,backend=self.backend,gpu_pid=self.gpu_pid,fallback=self.fallback)
 
     def close(self):
         if self.closed:return

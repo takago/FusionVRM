@@ -82,7 +82,9 @@ class InputTest:
         def progress():
             self.update(dict(levels=levels.copy(),seconds=len(data['aec'])/(RATE*2),prob=vad.prob if vad else None,active=vad.active if vad else False,queue=vox.inq.qsize() if vox else 0))
         try:
-            if self.cfg['voxlock']:vox=VoiceIsolation(max_age=None) if self.replay is not None else VoiceIsolation()
+            if self.cfg['voxlock']:
+                options=dict(device=self.cfg.get('voxlock_device','auto'),gpu_index=self.cfg.get('voxlock_gpu_index',0))
+                vox=VoiceIsolation(max_age=None,**options) if self.replay is not None else VoiceIsolation(**options)
             if self.cfg['local_vad']:vad=LocalVad(self.cfg['threshold'],self.cfg['speech_start_ms'],self.cfg['silence_duration_ms'],self.cfg['prefix_padding_ms'])
             if self.stop_event.is_set():return
             start=time.monotonic();cpu=time.process_time()
@@ -122,7 +124,7 @@ class InputTest:
                         time.sleep(.02);filtered(vox.process(b''));break
                     time.sleep(.01)
                 d=vox.diagnostics()
-                metrics.update(vox_cpu_seconds=vox.cpu_seconds,vox_calls=vox.calls,vox_mean_ms=d['mean_ms'],vox_max_ms=d['max_ms'],vox_queue_ms=d['queue_ms'],vox_ipc_ms=d['ipc_ms'],vox_input_drop=d['input_drop_seconds'],vox_output_drop=d['output_drop_seconds'])
+                metrics.update(vox_backend=d['backend'],vox_gpu_pid=d['gpu_pid'],vox_cpu_seconds=vox.cpu_seconds,vox_calls=vox.calls,vox_mean_ms=d['mean_ms'],vox_max_ms=d['max_ms'],vox_queue_ms=d['queue_ms'],vox_ipc_ms=d['ipc_ms'],vox_input_drop=d['input_drop_seconds'],vox_output_drop=d['output_drop_seconds'])
             if vad:data['vad'].extend(vad.speech())
         except Exception as exc:error=str(exc)
         finally:

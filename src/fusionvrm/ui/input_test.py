@@ -34,7 +34,7 @@ class AudioInputTest(QDialog):
         super().__init__(parent);self.mic=mic;self.speaker=speaker;self.cfg=dict(cfg);self.worker=None;self.result=None;self.original=None;self.player=None
         self.setWindowTitle('音声入力テスト（ローカル）');self.resize(760,720)
         layout=QVBoxLayout(self);layout.addWidget(QLabel('Gatewayには接続しません．VADはローカルSileroによる参考値です．'))
-        row=QHBoxLayout();layout.addLayout(row);self.aec=QCheckBox('AEC3');self.aec.setChecked(cfg['aec']);self.vox=QCheckBox('VoxLock (INT8)');self.vox.setChecked(cfg['voxlock']);self.vad=QCheckBox('ローカルVAD');self.vad.setChecked(True)
+        row=QHBoxLayout();layout.addLayout(row);self.aec=QCheckBox('AEC3');self.aec.setChecked(cfg['aec']);self.vox=QCheckBox('VoxLock');self.vox.setChecked(cfg['voxlock']);self.vad=QCheckBox('ローカルVAD');self.vad.setChecked(True)
         for x in (self.aec,self.vox,self.vad):row.addWidget(x)
         form=QFormLayout();layout.addLayout(form);self.fields={}
         for k,label,lo,hi in [('threshold','VAD閾値',.01,.99),('speech_start_ms','発話開始 ms',32,1000),('prefix_padding_ms','発話前保持 ms',0,1000),('silence_duration_ms','発話終了 ms',100,3000)]:
@@ -78,7 +78,8 @@ class AudioInputTest(QDialog):
         if not r['replay'] and not r['error'] and r['audio']['mic']:self.original=r
         self.wave.result=r;self.wave.update();m=r['metrics'];self.status.setText('エラー：'+r['error'] if r['error'] else '完了（音声はメモリ内のみ）')
         self.log.appendPlainText(f"FusionVRM本体CPU使用率（概算） {m['cpu_percent']:.1f}%")
-        if 'vox_cpu_seconds' in m:self.log.appendPlainText(f"VoxLock子プロセスCPU使用率（概算） {100*m['vox_cpu_seconds']/max(.001,m['elapsed']):.1f}%")
+        if 'vox_backend' in m:self.log.appendPlainText('VoxLock推論：'+m['vox_backend']+(f" / GPU PID {m['vox_gpu_pid']}" if m['vox_gpu_pid'] else ''))
+        if 'vox_cpu_seconds' in m:self.log.appendPlainText(f"VoxLock IPCワーカーCPU使用率（概算・CUDA子プロセス除く） {100*m['vox_cpu_seconds']/max(.001,m['elapsed']):.1f}%")
         if 'vox_calls' in m:self.log.appendPlainText(f"VoxLock: {m['vox_calls']}回 / 平均 {m['vox_mean_ms']:.2f}ms / 最大 {m['vox_max_ms']:.2f}ms（40ms入力単位）")
         if 'vox_queue_ms' in m:self.log.appendPlainText(f"VoxLock: 最大待機 {m['vox_queue_ms']:.1f}ms / 最大処理往復（IPC含む） {m['vox_ipc_ms']:.1f}ms / 入力破棄 {m['vox_input_drop']:.2f}秒 / 出力破棄 {m['vox_output_drop']:.2f}秒")
         for a,b in r['ranges']:self.log.appendPlainText(f'VAD区間 {a/RATE:.3f}–{b/RATE:.3f}秒')
