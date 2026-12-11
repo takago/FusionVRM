@@ -45,3 +45,11 @@ def show_dialog(dialog):
     dialog.show()
     dialog.raise_()
     dialog.activateWindow()
+
+
+def cached_dialog(owner, attribute, factory):
+    dialog = getattr(owner, attribute, None)
+    if dialog is None:
+        dialog = factory()
+        setattr(owner, attribute, dialog)
+    return dialog

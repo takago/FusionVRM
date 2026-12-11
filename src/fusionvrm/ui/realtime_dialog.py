@@ -1,5 +1,5 @@
 """Realtime chat using PortAudio streams."""
-import base64
+from fusionvrm.realtime import session_audio
 import os
 import time
 import queue
@@ -113,11 +113,7 @@ class RealtimeDialog(QDialog):
             if not key:raise ValueError('APIキーを入力してください')
             if endpoint(cfg['url'],cfg['model']).startswith('ws://') and QMessageBox.question(self,'暗号化なし','APIキーと音声を暗号化せず送信します．接続しますか？')!=QMessageBox.StandardButton.Yes:return
             mic=self.devices['mic'].currentData();speaker=self.devices['speaker'].currentData()
-            tools=None
-            if cfg.get('function_calling'):
-                from fusionvrm.mcp.control_server import create_mcp
-                from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.window.ctl,realtime=True),camera_request=self.window.request_vision_capture,media_tools=self.window.media_tools,camera_enabled=self.window.camera_tool_enabled())
+            tools = session_audio.make_local_tools(self.window, cfg)
             cfg['local_preamble_gate']=True
             cfg['media_notifications']=bool(self.window.media.cfg['enabled'] and self.window.media.cfg['notify'])
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
@@ -156,16 +152,12 @@ class RealtimeDialog(QDialog):
     def clear_audio(self):
         self.was_playing=False;self.ctl.local_mouth(0)
         if self.audio:self.audio.clear()
-    def interrupt_audio(self,t):
-        ok=True
+    def interrupt_audio(self, t):
         self.preamble.clear()
-        self.was_playing=False;self.ctl.local_mouth(0)
-        if self.audio:
-            for event in self.audio.interrupt(self.response):
-                try:t.send(event)
-                except queue.Full:
-                    ok=False;self.system_log.appendPlainText('制御送信キュー満杯')
-        return ok
+        self.was_playing = False
+        self.ctl.local_mouth(0)
+        return session_audio.interrupt_audio(self.audio, t, self.response,
+                                             self.system_log.appendPlainText)
     def stop(self):
         self.preamble.clear()
         if self.event_server:self.event_server.close();self.event_server=None
@@ -296,12 +288,11 @@ class RealtimeDialog(QDialog):
             self.item=e['item']['id']
         elif kind=='response.output_audio.delta' and rid==self.response and rid not in self.blocked:
             try:
-                raw=base64.b64decode(e['delta'],validate=True)
-                if len(raw)%2 or len(raw)>48000*120:raise ValueError('invalid or excessive audio')
+                raw = session_audio.decode_audio(e)
                 if rid==self.response and e.get('item_id') and e['item_id']!=self.item:
                     self.item=e['item_id']
                 if rid==self.response:self.audio_index=e.get('content_index',0)
-                self.audio.write(raw,response_id=rid,item_id=e.get('item_id'),content_index=e.get('content_index',0))
+                session_audio.write_audio(self.audio, e, rid, raw)
             except Exception:self.system_log.appendPlainText('音声データエラー: 該当チャンクを破棄')
         elif kind in ('response.output_audio_transcript.delta','response.output_text.delta') and rid==self.response and rid not in self.blocked:
             if not getattr(self,'text_stream',None):self.text_stream=kind
@@ -335,9 +326,7 @@ class RealtimeDialog(QDialog):
             self.preamble.tick(self.audio)
             if self.progress.expire_recognition():
                 self.listening=False;self.status.setText('会話中')
-            while True:
-                try:self.system_log.appendPlainText(self.audio.notes.get_nowait())
-                except queue.Empty:break
+            session_audio.drain_notes(self.audio, self.system_log.appendPlainText)
             if time.monotonic()-self.last_diag>=30:
                 self.last_diag=time.monotonic();d=self.audio.diagnostics();q=self.transport.out.diagnostics()
                 if self.audio.monitor:
@@ -346,7 +335,9 @@ class RealtimeDialog(QDialog):
                 if self.isolation:
                     v=self.isolation.diagnostics()
                     if v['input']>=4 or v['output']>=4 or v['max_ms']>=40 or v['input_drop_seconds'] or v['output_drop_seconds']:self.system_log.appendPlainText(f"VoxLock: 入力 {v['input']} / 出力 {v['output']} / 推論 平均 {v['mean_ms']:.1f}ms / 最大 {v['max_ms']:.1f}ms / 最大待機 {v['queue_ms']:.1f}ms / 最大処理往復（IPC含む） {v['ipc_ms']:.1f}ms / 入力破棄 {v['input_drop_seconds']:.2f}秒 / 出力破棄 {v['output_drop_seconds']:.2f}秒")
-                if d['queued_seconds']>=1 or d['dropped_seconds'] or q['dropped'] or q['audio']>=32:self.system_log.appendPlainText(f"音声キュー: 未再生 {d['queued_seconds']:.1f}秒 / 最大蓄積 {d['peak_seconds']:.1f}秒 / 自動破棄 {d['dropped_seconds']:.1f}秒 / 送信 {q['audio']}件 / 送信破棄 {q['dropped']}件")
+                message = session_audio.queue_log(d, q)
+                if message:
+                    self.system_log.appendPlainText(message)
             playing,level=self.audio.state()
             if self.notice_playback and not self.transport.notice_active and not playing:self.notice_playback=False
             self.transport.ui_notice_ready=self.ready and not self.listening and self.progress.phase not in ('listen','recognize')

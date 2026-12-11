@@ -16,7 +16,7 @@ from PySide6.QtWebEngineCore import QWebEngineSettings
 import uvicorn
 from fusionvrm.core.asset_manager import valid_model, motion_files, import_model
 
-from fusionvrm.ui.window_controls import show_dialog
+from fusionvrm.ui.window_controls import show_dialog, cached_dialog
 from fusionvrm.ui.motion_test import MotionTest
 from fusionvrm.ui.lipsync_test import LipSyncTest
 from fusionvrm.audio.audio_monitor import Monitor, settings as audio_settings
@@ -24,7 +24,7 @@ from fusionvrm.ui.monitor_dialog import MonitorDialog
 from fusionvrm.ui.realtime_dialog import RealtimeDialog
 from fusionvrm.core.config_store import ROOT, CONFIG, read_gui_config, write_config, read_config
 from fusionvrm.core.paths import DATA_DIR
-from fusionvrm.core.numbers import bounded_float
+from fusionvrm.character.view_preferences import initial_view, normalize_view
 from fusionvrm.character.input_shape import InputShape, scaled_rects
 from fusionvrm.motion.autonomous import Autonomous
 from fusionvrm.board.board import BrowserTest
@@ -60,19 +60,11 @@ class Window(QWebEngineView):
         self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response);ctl.bridge.mic_requested.connect(self.toggle_mic);ctl.bridge.text_requested.connect(self.toggle_text_input);ctl.bridge.touch_requested.connect(self.body_touch);ctl.bridge.camera_requested.connect(self.toggle_camera_permission)
         self.touch_enabled=bool(config.get("touch_enabled",False));self.last_touch=-1e9
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
-        self.view_cfg={"framing":"full","zoom":1.,"yaw":0.,"pitch":0.,"idle":"natural","idle_strength":100,"idle_motion":"","input_shape":True,"auto_width":True,**config.get("view",{})}
-        self.view_cfg['input_shape']=True
+        self.view_cfg = initial_view(config)
         self.walk_mode=False
         self.frame_aspects=dict(DEFAULT_ASPECTS);self._width_adjusting=False
         self.safe_view=safe_view;self._model_loaded=False;self._mask_resume_at=0.
-        if safe_view:self.view_cfg.update(framing="full",zoom=1.,yaw=0.,pitch=0.,auto_width=False,input_shape=False,width=420,height=680)
-        for key,lo,hi in [('yaw',0,360),('pitch',-65,65)]:
-            self.view_cfg[key]=bounded_float(self.view_cfg[key],0.,lo,hi)
-        if self.view_cfg['framing'] not in ('full','upper','bust'): self.view_cfg['framing']='full'
-        self.view_cfg['zoom']=bounded_float(self.view_cfg['zoom'],1.,.5,2.)
-        if self.view_cfg['idle'] not in ('still','natural','custom'): self.view_cfg['idle']='natural'
-        try: self.view_cfg['idle_strength']=max(0,min(100,int(self.view_cfg['idle_strength'])))
-        except (ValueError,TypeError): self.view_cfg['idle_strength']=100
+        normalize_view(self.view_cfg, safe_view)
         try:
             self.resize(max(160,min(2400,int(self.view_cfg.get('width',420)))),max(180,min(2400,int(self.view_cfg.get('height',680)))))
             x,y=int(self.view_cfg.get('x',100)),int(self.view_cfg.get('y',100))
@@ -322,8 +314,7 @@ class Window(QWebEngineView):
         else:self.ensure_board().show_board()
     def open_board_test(self):
         self.ensure_board()
-        if self.board_test is None:self.board_test=BrowserTest(self)
-        show_dialog(self.board_test)
+        show_dialog(cached_dialog(self, 'board_test', lambda: BrowserTest(self)))
     def open_input_test(self):
         d=self.realtime_instance()
         if self.active_realtime() or d.enrolling:
@@ -334,11 +325,9 @@ class Window(QWebEngineView):
         test.exec()
         test.deleteLater()
     def open_realtime_chat_test(self):
-        if self.realtime_chat_test is None:self.realtime_chat_test=RealtimeChatTest(self)
-        show_dialog(self.realtime_chat_test)
+        show_dialog(cached_dialog(self, 'realtime_chat_test', lambda: RealtimeChatTest(self)))
     def open_tool_test(self):
-        if self.tool_test is None:self.tool_test=ToolTest(self)
-        show_dialog(self.tool_test)
+        show_dialog(cached_dialog(self, 'tool_test', lambda: ToolTest(self)))
     def board_layout(self,visible):
         with self.ctl.lock:self.ctl.state['board_visible']=visible
     def refresh_tray_menu(self):
@@ -359,9 +348,7 @@ class Window(QWebEngineView):
         NoticeTest(self).exec()
     def open_about(self):
         from fusionvrm.ui.about_dialog import AboutDialog
-        if getattr(self, "about_dialog", None) is None:
-            self.about_dialog = AboutDialog(self)
-        show_dialog(self.about_dialog)
+        show_dialog(cached_dialog(self, 'about_dialog', lambda: AboutDialog(self)))
     def open_logs(self,checked=False,tab=None):
         if self.log_dialog is None:self.log_dialog=UnifiedLog(self)
         if tab is not None:self.log_dialog.select(tab)

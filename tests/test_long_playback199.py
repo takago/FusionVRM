@@ -52,12 +52,13 @@ def test_realtime_test_completed_response_keeps_audio_and_allows_stop():
     path=Path(__file__).resolve().parents[1]/'src/fusionvrm/ui/realtime_chat_test.py'
     cls=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.ClassDef) and n.name=='BoardChat')
     names={'on_realtime_event','cancel_response','interrupt_audio'}
-    ns={'time':time,'queue':queue}
+    from fusionvrm.realtime import session_audio
+    ns={'time':time,'queue':queue,'session_audio':session_audio}
     exec(compile(ast.Module(body=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),str(path),'exec'),ns)
     with patch('fusionvrm.audio.realtime_audio.choose_format',return_value=(24000,1)):
         audio=AudioIO(capture=False)
     audio.write(pcm(np.full(24000*65,123)),response_id='r',item_id='i')
-    t=Mock();ui=SimpleNamespace(owner=Mock(vision=None),transport=t,audio=audio,busy=True,response='r',blocked=set(),progress=Mock(),preamble=PlaybackGate(),character=Mock(),status=Mock(),refresh=Mock())
+    t=Mock();ui=SimpleNamespace(owner=Mock(vision=None),transport=t,audio=audio,busy=True,response='r',blocked=set(),progress=Mock(),preamble=PlaybackGate(),character=Mock(),status=Mock(),refresh=Mock(),system_log=Mock())
     ui.interrupt_audio=lambda transport:ns['interrupt_audio'](ui,transport)
     ns['on_realtime_event'](ui,t,{'type':'response.done','response':{'id':'r','status':'completed'}})
     assert not ui.busy and audio.diagnostics()['queued_seconds']==65

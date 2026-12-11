@@ -1,5 +1,5 @@
 """Independent Realtime test session; never opens a microphone."""
-import base64
+from fusionvrm.realtime import session_audio
 import time
 import queue
 from PySide6.QtCore import Signal, QTimer, Qt
@@ -45,11 +45,7 @@ class BoardChat(QWidget):
         try:
             if not cfg['api_key']:raise ValueError('リアルタイムチャット設定でAPIキーを入力してください')
             if endpoint(cfg['url'],cfg['model']).startswith('ws://') and QMessageBox.question(self,'暗号化なし','APIキーとテキストを暗号化せず送信します．接続しますか？')!=QMessageBox.StandardButton.Yes:return
-            tools=None
-            if cfg.get('function_calling'):
-                from fusionvrm.mcp.control_server import create_mcp
-                from fusionvrm.mcp.realtime_tools import LocalTools
-                tools=LocalTools(create_mcp(self.owner.ctl,realtime=True),camera_request=self.owner.request_vision_capture,media_tools=self.owner.media_tools,camera_enabled=self.owner.camera_tool_enabled())
+            tools = session_audio.make_local_tools(self.owner, cfg)
             cfg['local_preamble_gate']=True
             transport=Transport(cfg,cfg['api_key'],self.received.emit,self.finished.emit,tools=tools)
             self.owner.set_mode('idle');self.character.start();self.response=None;self.blocked.clear();self.progress.clear()
@@ -90,12 +86,10 @@ class BoardChat(QWidget):
             self.status.setText('音声再生を中断しました');self.owner.show_cancel_notice();self.refresh();return
         try:self.transport.cancel_response();self.status.setText('中断要求を送信中')
         except queue.Full:self.system_log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
-    def interrupt_audio(self,t):
+    def interrupt_audio(self, t):
         self.preamble.clear()
-        if self.audio:
-            for event in self.audio.interrupt(self.response):
-                try:t.send(event)
-                except queue.Full:self.system_log.appendPlainText('制御送信キュー満杯')
+        return session_audio.interrupt_audio(self.audio, t, self.response,
+                                             self.system_log.appendPlainText)
     def on_realtime_event(self,t,e):
         vision=getattr(self.owner,'vision',None)
         if vision:vision.on_event(t,e)
@@ -128,9 +122,8 @@ class BoardChat(QWidget):
         elif kind=='response.output_audio.delta' and self.audio:
             if e.get('response_id')!=self.response:return
             try:
-                raw=base64.b64decode(e['delta'],validate=True)
-                if len(raw)%2 or len(raw)>48000*120:raise ValueError('音声データエラー')
-                self.audio.write(raw,response_id=rid,item_id=e.get('item_id'),content_index=e.get('content_index',0))
+                raw = session_audio.decode_audio(e)
+                session_audio.write_audio(self.audio, e, rid, raw)
             except Exception as ex:self.system_log.appendPlainText("音声チャンク破棄: "+type(ex).__name__);return
         elif kind=='response.done':
             r=e.get('response',{})
@@ -159,12 +152,12 @@ class BoardChat(QWidget):
         elif self.audio:
             try:
                 self.audio.check()
-                while True:
-                    try:self.system_log.appendPlainText(self.audio.notes.get_nowait())
-                    except queue.Empty:break
+                session_audio.drain_notes(self.audio, self.system_log.appendPlainText)
                 if time.monotonic()-self.last_diag>=30:
                     self.last_diag=time.monotonic();d=self.audio.diagnostics()
-                    if d['queued_seconds']>=1 or d['dropped_seconds']:self.system_log.appendPlainText(f"音声キュー: 未再生 {d['queued_seconds']:.1f}秒 / 最大蓄積 {d['peak_seconds']:.1f}秒 / 自動破棄 {d['dropped_seconds']:.1f}秒")
+                    message = session_audio.queue_log(d)
+                    if message:
+                        self.system_log.appendPlainText(message)
                 playing,level=self.audio.state();self.character.mouth(level if playing else 0)
                 if playing:self.progress.playing()
                 if not self.busy and not playing:self.audio.close();self.audio=None;self.character.mouth(0)
