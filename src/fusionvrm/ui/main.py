@@ -165,10 +165,9 @@ class Window(QWebEngineView):
         for profile in self.config['characters']:
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
-        m.addAction('カメラ・画像入力を非表示' if self.vision and self.vision.isVisible() else 'カメラ・画像入力を表示',self.toggle_vision)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力テスト…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);settings.addAction('カメラ設定…',self.open_camera_settings);settings.addSeparator();settings.addAction('画像・動画生成設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('画像・動画生成設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
         video_settings=board_settings()
         autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
         def save_autoplay(on):
@@ -232,22 +231,32 @@ class Window(QWebEngineView):
         from concurrent.futures import Future
         future=Future();self.vision_capture_requested.emit(future);return future
     def camera_tool_enabled(self):
-        return bool(self.vision and self.vision.camera_ready() and self.vision.auto_camera.isChecked())
+        return bool(self.vision and self.vision.camera_ready())
     def camera_permission_changed(self):
         session=self.active_realtime()
         if session and session.transport:session.transport.set_camera_enabled(self.camera_tool_enabled())
-    def open_camera_settings(self):
+    def populate_camera_menu(self,menu):
+        from fusionvrm.vision.camera_controller import camera_devices
+        menu.clear()
+        try:devices=camera_devices()
+        except Exception:devices=[]
+        if not devices:
+            menu.addAction('利用可能なカメラがありません').setEnabled(False);return
+        current=self.vision.camera_id if self.vision and self.vision.camera else None
+        for key,label in devices:
+            action=menu.addAction(label);action.setCheckable(True);action.setChecked(key==current)
+            action.triggered.connect(lambda checked=False,k=key:self.select_camera_device(k))
+    def select_camera_device(self,device_id):
         if self.vision is None:
-            from fusionvrm.vision.window import VisionWindow
-            self.vision=VisionWindow(self)
-        self.vision.show_camera_settings()
+            from fusionvrm.vision.camera_controller import CameraController
+            self.vision=CameraController(self)
+        self.vision.start_camera(device_id)
+        self.refresh_feedback()
     def toggle_camera_permission(self):
         if self.vision is None:
-            from fusionvrm.vision.window import VisionWindow
-            self.vision=VisionWindow(self)
-        if self.vision.camera_ready() and not self.vision.auto_camera.isChecked():
-            self.vision.auto_camera.setChecked(True)
-        else:self.vision.toggle_camera()
+            from fusionvrm.vision.camera_controller import CameraController
+            self.vision=CameraController(self)
+        self.vision.toggle_camera()
         self.refresh_feedback()
     def toggle_text_input(self):
         if getattr(self,'text_input',None) and self.text_input.isVisible():self.text_input.hide()
@@ -304,12 +313,6 @@ class Window(QWebEngineView):
             if self.realtime_dialog.ready:self.realtime_dialog.toggle_mic()
         else:self.set_mode('chat')
         self.refresh_feedback()
-    def toggle_vision(self):
-        if self.vision is None:
-            from fusionvrm.vision.window import VisionWindow
-            self.vision=VisionWindow(self)
-        if self.vision.isVisible():self.vision.hide()
-        else:self.vision.show();self.vision.raise_();self.vision.activateWindow()
     def ensure_board(self):
         if self.board is None:
             print('Creating independent browser window',flush=True)
@@ -461,7 +464,7 @@ class Window(QWebEngineView):
         ear=('muted' if voice.mic_muted else 'ready') if voice and voice.ready and voice.capture_worker else ('connecting' if voice and not voice.ready else 'off')
         camera='off';camera_activity=''
         if self.vision and self.vision.camera:
-            camera=('ready' if self.vision.auto_camera.isChecked() else 'muted') if self.vision.camera_ready() else 'starting'
+            camera='ready' if self.vision.camera_ready() else 'starting'
             if camera=='starting':camera_activity='カメラ起動確認中'
             if self.vision.capture_request:camera_activity='撮影中'
             elif self.vision.pending and self.vision.pending[1].get('local_camera'):camera_activity='画像受付待ち'

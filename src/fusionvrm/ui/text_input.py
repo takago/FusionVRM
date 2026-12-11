@@ -114,7 +114,7 @@ class Message(QFrame):
 
 class TextInput(QDialog):
     def __init__(self,window):
-        super().__init__(window);self.window=window;self.pending=None;self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.avatar_key=None
+        super().__init__(window);self.window=window;self.pending=None;self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.avatar_key=None;self.follow_latest=True
         self.setWindowTitle('FusionVRM — テキストチャット')
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True);self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground,True)
@@ -142,6 +142,7 @@ class TextInput(QDialog):
         self.scroll.viewport().setObjectName('chatViewport');self.scroll.viewport().setAutoFillBackground(False)
         self.messages=QWidget();self.messages.setObjectName('messages');self.messages.setAutoFillBackground(False);self.message_layout=QVBoxLayout(self.messages);self.message_layout.setContentsMargins(2,8,2,8);self.message_layout.setSpacing(12)
         self.empty=QLabel('メッセージを送って会話を始めましょう．');self.empty.setWordWrap(True);self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter);self.empty.setObjectName('secondary');self.message_layout.addWidget(self.empty);self.message_layout.addStretch(1);self.scroll.setWidget(self.messages);self.messages.setAutoFillBackground(False);self.scroll.viewport().installEventFilter(self)
+        scroll=self.scroll.verticalScrollBar();scroll.rangeChanged.connect(self.scroll_range_changed);scroll.sliderPressed.connect(self.pause_follow);scroll.actionTriggered.connect(self.pause_follow)
         self.status=QLabel();self.status.setWordWrap(True);self.status.setObjectName('secondary');layout.addWidget(self.status)
         composer=QFrame();composer.setObjectName('composer');cl=QVBoxLayout(composer);cl.setContentsMargins(10,8,10,8);cl.setSpacing(6)
         self.entry=Entry(self);self.entry.setPlaceholderText('メッセージを入力…');self.entry.setFrameShape(QFrame.Shape.NoFrame);self.entry.setTabChangesFocus(True);self.entry.setMinimumHeight(55);self.entry.setMaximumHeight(160);self.entry.textChanged.connect(self.resize_entry);self.entry.textChanged.connect(self.refresh)
@@ -179,13 +180,13 @@ class TextInput(QDialog):
         height=max(55,min(160,round(self.entry.document().size().height()*self.entry.fontMetrics().lineSpacing()+14)))
         self.entry.setFixedHeight(height)
     def showEvent(self,event):
-        super().showEvent(event);self.timer.start();self.refresh();self.entry.setFocus()
+        super().showEvent(event);self.timer.start();self.refresh();self.scroll_latest();self.entry.setFocus()
     def hideEvent(self,event):
         self.timer.stop();self.settings.setValue('geometry',self.saveGeometry());super().hideEvent(event)
     def sync_messages(self,log,name,key):
         entries=[tuple(e) for e in log.entries] if log else []
         if key==self.last_key and entries==self.last_entries:return
-        scroll=self.scroll.verticalScrollBar();follow=scroll.maximum()-scroll.value()<45;old=scroll.value()
+        self.follow_latest=True
         prefix=0
         if key==self.last_key:
             while prefix<min(len(entries),len(self.last_entries)) and entries[prefix]==self.last_entries[prefix]:prefix+=1
@@ -199,8 +200,15 @@ class TextInput(QDialog):
             if role=='User':self.message_layout.insertWidget(self.message_layout.count()-1,row,0,Qt.AlignmentFlag.AlignRight)
             else:self.message_layout.insertWidget(self.message_layout.count()-1,row,0,Qt.AlignmentFlag.AlignLeft)
         self.empty.setVisible(not entries);self.last_entries=entries;self.last_key=key;self.size_bubbles()
-        if follow:QTimer.singleShot(0,lambda:scroll.setValue(scroll.maximum()))
-        else:scroll.setValue(old)
+        self.scroll_latest()
+    def pause_follow(self,*_):
+        # Allow reading older messages until another message/delta arrives.
+        self.follow_latest=False
+    def scroll_range_changed(self,*_):
+        # QTextDocument and nested layouts can grow after sync_messages returns.
+        if self.follow_latest:self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum())
+    def scroll_latest(self):
+        self.follow_latest=True;self.scroll_range_changed();QTimer.singleShot(0,self.scroll_range_changed)
     def update_avatar(self,profile,name):
         key=(profile.get('id'),profile.get('vrm'),name)
         if key==self.avatar_key:return
@@ -218,8 +226,9 @@ class TextInput(QDialog):
         self.position_grips()
         if hasattr(self,'scroll'):self.size_bubbles()
     def eventFilter(self,watched,event):
-        if hasattr(self,'scroll') and watched is self.scroll.viewport() and event.type()==QEvent.Type.Resize:
-            QTimer.singleShot(0,self.size_bubbles)
+        if hasattr(self,'scroll') and watched is self.scroll.viewport():
+            if event.type()==QEvent.Type.Resize:QTimer.singleShot(0,self.size_bubbles)
+            elif event.type()==QEvent.Type.Wheel:self.pause_follow()
         return super().eventFilter(watched,event)
     def size_bubbles(self):
         width=max(1,self.scroll.viewport().width()-10)
@@ -245,7 +254,7 @@ class TextInput(QDialog):
         if not self.button.isEnabled() or not text:return
         d=self.window.realtime_dialog
         try:
-            d.transport.send({'type':'local.text_turn','text':text});self.pending=d.transport;self.refresh()
+            d.transport.send({'type':'local.text_turn','text':text});self.pending=d.transport;self.refresh();self.scroll_latest()
         except Exception as exc:self.error='送信失敗：'+str(exc);self.refresh()
     def result(self,transport,accepted):
         if transport is not self.pending:return

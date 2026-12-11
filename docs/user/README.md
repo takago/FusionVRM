@@ -7,7 +7,7 @@
 - [ボード](board.md)
 - [画像・動画生成と非同期タスク](media.md)
 - [能動通知](proactive.md)
-- [カメラ・画像入力](vision.md)
+- [カメラ撮影](vision.md)
 - [AIモーション](motion.md)
 - [MCP](mcp.md)
 - [トラブルシューティング](troubleshooting.md)
