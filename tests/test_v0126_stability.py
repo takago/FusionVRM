@@ -6,23 +6,25 @@ from fusionvrm.audio.realtime_audio import AudioIO, pcm
 from fusionvrm.realtime.realtime_client import Outbox, RecentIds, session_update, DEFAULTS
 
 class StabilityTests(unittest.TestCase):
-    def test_playback_overflow_drops_oldest_aligned(self):
-        with patch('fusionvrm.audio.realtime_audio.choose_format', return_value=(24000,2)), patch('fusionvrm.audio.realtime_audio.PLAYBACK_SECONDS', .001):
-            # integer 24 frames, stereo; test small capacity without allocating 600s.
+    def test_playback_keeps_stereo_aligned(self):
+        with patch('fusionvrm.audio.realtime_audio.choose_format', return_value=(24000,2)):
             a=AudioIO(capture=False)
             a.write(pcm(np.arange(20)))
             a.write(pcm(np.arange(20,40)))
-            self.assertEqual(np.frombuffer(a.pending,dtype='<i2').tolist(),np.repeat(np.arange(16,40),2).tolist())
-            self.assertAlmostEqual(a.diagnostics()['dropped_seconds'],16/24000)
-            self.assertIsNone(a.diagnostics()['played_ms'])
-            data=bytearray(16);a.play_callback(data,4,None,None)
-            self.assertEqual(np.frombuffer(data,dtype='<i2').tolist(),[16,16,17,17,18,18,19,19])
+            self.assertEqual(a.diagnostics()['queued_seconds'],40/24000)
+            self.assertEqual(a.diagnostics()['dropped_seconds'],0)
+            data=bytearray(96);a.play_callback(data,24,None,None)
+            self.assertEqual(np.frombuffer(data,dtype='<i2').tolist(),np.repeat(np.arange(24),2).tolist())
+            data=bytearray(96);a.play_callback(data,24,None,None)
+            self.assertEqual(np.frombuffer(data,dtype='<i2').tolist(),np.repeat(np.r_[24:40, np.zeros(8)],2).tolist())
             a.clear();a.reset_played();a.write(pcm(np.arange(24)));a.play_callback(bytearray(96),24,None,None)
             self.assertEqual(a.diagnostics()['played_ms'],1)
-    def test_single_oversized_audio_chunk(self):
-        with patch('fusionvrm.audio.realtime_audio.choose_format',return_value=(24000,1)),patch('fusionvrm.audio.realtime_audio.PLAYBACK_SECONDS',.001):
-            a=AudioIO(capture=False);a.write(pcm(np.arange(100)))
-            self.assertEqual(np.frombuffer(a.pending,dtype='<i2').tolist(),list(range(76,100)))
+    def test_single_large_audio_chunk(self):
+        with patch('fusionvrm.audio.realtime_audio.choose_format',return_value=(24000,1)):
+            a=AudioIO(capture=False);source=pcm(np.arange(24000*65)%30000);a.write(source)
+            self.assertEqual(a.diagnostics()['queued_seconds'],65)
+            data=bytearray(len(source));a.play_callback(data,24000*65,None,None)
+            self.assertEqual(data,source)
     def test_outbox_preserves_controls_and_order(self):
         q=Outbox(2,2)
         def audio(n):return {'type':'input_audio_buffer.append','audio':n}

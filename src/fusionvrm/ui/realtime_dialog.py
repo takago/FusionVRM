@@ -346,7 +346,7 @@ class RealtimeDialog(QDialog):
                 if self.isolation:
                     v=self.isolation.diagnostics()
                     if v['input']>=4 or v['output']>=4 or v['max_ms']>=40 or v['input_drop_seconds'] or v['output_drop_seconds']:self.system_log.appendPlainText(f"VoxLock: 入力 {v['input']} / 出力 {v['output']} / 推論 平均 {v['mean_ms']:.1f}ms / 最大 {v['max_ms']:.1f}ms / 最大待機 {v['queue_ms']:.1f}ms / 最大処理往復（IPC含む） {v['ipc_ms']:.1f}ms / 入力破棄 {v['input_drop_seconds']:.2f}秒 / 出力破棄 {v['output_drop_seconds']:.2f}秒")
-                if d['queued_seconds']>=1 or d['dropped_seconds'] or q['dropped'] or q['audio']>=32:self.system_log.appendPlainText(f"音声キュー: 再生 {d['queued_seconds']:.1f}秒 / 破棄 {d['dropped_seconds']:.1f}秒 / 送信 {q['audio']}件 / 送信破棄 {q['dropped']}件")
+                if d['queued_seconds']>=1 or d['dropped_seconds'] or q['dropped'] or q['audio']>=32:self.system_log.appendPlainText(f"音声キュー: 未再生 {d['queued_seconds']:.1f}秒 / 最大蓄積 {d['peak_seconds']:.1f}秒 / 自動破棄 {d['dropped_seconds']:.1f}秒 / 送信 {q['audio']}件 / 送信破棄 {q['dropped']}件")
             playing,level=self.audio.state()
             if self.notice_playback and not self.transport.notice_active and not playing:self.notice_playback=False
             self.transport.ui_notice_ready=self.ready and not self.listening and self.progress.phase not in ('listen','recognize')

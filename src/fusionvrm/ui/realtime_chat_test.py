@@ -37,7 +37,7 @@ class BoardChat(QWidget):
         self.received.connect(self.on_realtime_event);self.finished.connect(self.on_finished)
         self.timer=QTimer(self);self.timer.setInterval(20);self.timer.timeout.connect(self.tick);self.refresh()
     def refresh(self):
-        self.connect_button.setText('切断' if self.transport else '接続');self.send_button.setEnabled(self.ready and not self.busy and not (self.audio and self.audio.state()[0]));self.voice.setEnabled(not self.busy);self.cancel_button.setEnabled(bool(self.transport and self.busy))
+        self.connect_button.setText('切断' if self.transport else '接続');self.send_button.setEnabled(self.ready and not self.busy and not (self.audio and self.audio.state()[0]));self.voice.setEnabled(not self.busy);self.cancel_button.setEnabled(bool(self.transport and (self.busy or (self.audio and self.audio.state()[0]))))
     def toggle(self):
         if getattr(self.owner,'character_switching',False):return
         if self.transport:self.disconnect();return
@@ -84,6 +84,10 @@ class BoardChat(QWidget):
         except Exception as e:self.disconnect(str(e))
     def cancel_response(self):
         if not self.transport:return
+        if not self.busy and self.audio and self.audio.state()[0]:
+            if self.response:self.blocked.add(self.response)
+            self.character.boundary();self.interrupt_audio(self.transport);self.progress.clear()
+            self.status.setText('音声再生を中断しました');self.owner.show_cancel_notice();self.refresh();return
         try:self.transport.cancel_response();self.status.setText('中断要求を送信中')
         except queue.Full:self.system_log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
     def interrupt_audio(self,t):
@@ -160,7 +164,7 @@ class BoardChat(QWidget):
                     except queue.Empty:break
                 if time.monotonic()-self.last_diag>=30:
                     self.last_diag=time.monotonic();d=self.audio.diagnostics()
-                    if d['queued_seconds']>=1 or d['dropped_seconds']:self.system_log.appendPlainText(f"音声キュー: 再生 {d['queued_seconds']:.1f}秒 / 破棄 {d['dropped_seconds']:.1f}秒")
+                    if d['queued_seconds']>=1 or d['dropped_seconds']:self.system_log.appendPlainText(f"音声キュー: 未再生 {d['queued_seconds']:.1f}秒 / 最大蓄積 {d['peak_seconds']:.1f}秒 / 自動破棄 {d['dropped_seconds']:.1f}秒")
                 playing,level=self.audio.state();self.character.mouth(level if playing else 0)
                 if playing:self.progress.playing()
                 if not self.busy and not playing:self.audio.close();self.audio=None;self.character.mouth(0)

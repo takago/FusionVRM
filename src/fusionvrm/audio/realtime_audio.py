@@ -1,4 +1,4 @@
-"""PortAudio streams, bounded queues and stateful sample-rate conversion."""
+"""PortAudio streams, lossless playback FIFO and stateful sample-rate conversion."""
 import threading
 import queue
 import time
@@ -8,7 +8,6 @@ import numpy as np
 from fusionvrm.audio.playback_ledger import PlaybackLedger
 
 RATE = 24000
-PLAYBACK_SECONDS = 60
 
 def devices(capture):
     import sounddevice as sd
@@ -53,13 +52,36 @@ class Resampler:
 
 def pcm(x):return np.clip(np.rint(x),-32768,32767).astype('<i2').tobytes()
 
+class PlaybackFIFO:
+    """Unbounded PCM chunks; caller holds the AudioIO lock.
+
+    A partial read advances an offset rather than moving the remaining backlog.
+    Only the bytes needed by the current output callback are copied.
+    """
+    def __init__(self):
+        self.chunks=deque();self.offset=0;self.size=0
+    def __len__(self):return self.size
+    def extend(self,data):
+        if data:self.chunks.append(data);self.size+=len(data)
+    def read(self,n):
+        n=min(n,self.size);remaining=n;parts=[]
+        while remaining:
+            chunk=self.chunks[0];take=min(remaining,len(chunk)-self.offset)
+            parts.append(chunk[self.offset:self.offset+take])
+            remaining-=take;self.offset+=take
+            if self.offset==len(chunk):self.chunks.popleft();self.offset=0
+        self.size-=n
+        return b''.join(parts)
+    def clear(self):
+        self.chunks.clear();self.offset=0;self.size=0
+
 class AudioIO:
     def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0,aec_monitor=False,aec_monitor_source='default'):
         self.aec=None;self.duplex=None;self.aec_delay=aec_delay
         self.reference_hits=0;self.reference_misses=0
         self.monitor=None;self.aec_pending=deque(maxlen=128);self.reference_mode=None;self.reference_note_at=0.
-        self.lock=threading.Lock();self.input=queue.Queue(128);self.notes=queue.Queue(64);self.pending=bytearray();self.level=0.;self.playing=False;self.source=None;self.sink=None
-        self.ledger=PlaybackLedger();self.audio_key=None;self.dropped_bytes=0; self.played_bytes=0; self.high_water=0; self.played_valid=True
+        self.lock=threading.Lock();self.input=queue.Queue(128);self.notes=queue.Queue(64);self.pending=PlaybackFIFO();self.level=0.;self.playing=False;self.source=None;self.sink=None
+        self.ledger=PlaybackLedger();self.audio_key=None;self.played_bytes=0; self.high_water=0; self.played_valid=True
         self.in_fmt=choose_format(mic,True,mode) if capture else None
         self.out_fmt=choose_format(speaker,False,mode) if playback else None
         self.down=Resampler(self.in_fmt[0],RATE) if capture else None
@@ -116,7 +138,7 @@ class AudioIO:
     def play_callback(self,data,frames,t,status):
         if status:self.note('スピーカー: '+str(status))
         with self.lock:
-            n=min(len(data),len(self.pending));raw=bytes(self.pending[:n]);del self.pending[:n];data[:]=raw+bytes(len(data)-n)
+            raw=self.pending.read(len(data));n=len(raw);data[:]=raw+bytes(len(data)-n)
             self.played_bytes+=n
             self.ledger.consume(n//(2*self.out_fmt[1]),True)
             self.playing=bool(n);self.level=float(np.sqrt(np.mean(np.frombuffer(raw,dtype='<i2').astype(np.float32)**2)))/32768 if n else 0.
@@ -187,15 +209,9 @@ class AudioIO:
                 self.up.reset();self.audio_key=key
             x=self.up.process(np.frombuffer(raw,dtype='<i2'));data=pcm(np.repeat(x,self.out_fmt[1]))
             frame_bytes=self.out_fmt[1]*2
-            self.ledger.append(key,len(data)//frame_bytes)
-            capacity=int(self.out_fmt[0]*PLAYBACK_SECONDS)*frame_bytes
-            excess=max(0,len(self.pending)+len(data)-capacity)
-            if excess:
-                old=min(excess,len(self.pending));del self.pending[:old];data=data[excess-old:]
-                self.ledger.consume(excess//frame_bytes,False)
-                self.dropped_bytes+=excess; self.played_valid=False
-                self.note(f'音声再生キュー満杯: 古い音声 {excess/(self.out_fmt[0]*self.out_fmt[1]*2):.2f}秒を破棄')
-            self.pending.extend(data);self.high_water=max(self.high_water,len(self.pending))
+            # Never evict unplayed output to make room for newly received TTS.
+            self.pending.extend(data);self.ledger.append(key,len(data)//frame_bytes)
+            self.high_water=max(self.high_water,len(self.pending))
     def output_latency(self):
         stream=self.duplex or self.sink
         if stream is None:return 0.
@@ -204,7 +220,7 @@ class AudioIO:
     def diagnostics(self):
         with self.lock:
             scale=self.out_fmt[0]*self.out_fmt[1]*2 if self.out_fmt else 1
-            return dict(queued_seconds=len(self.pending)/scale, dropped_seconds=self.dropped_bytes/scale, played_ms=self.played_bytes*1000//scale if self.played_valid else None, peak_seconds=self.high_water/scale)
+            return dict(queued_seconds=len(self.pending)/scale, dropped_seconds=0.0, played_ms=self.played_bytes*1000//scale if self.played_valid else None, peak_seconds=self.high_water/scale)
     def item_diagnostics(self):
         with self.lock:return self.ledger.snapshot(self.out_fmt[0])
     def interrupt(self, active_response=None):

@@ -19,21 +19,22 @@ class ItemPlaybackTests(unittest.TestCase):
         self.assertEqual(d[('rB','iB',1)]['continuous_ms'],50)
         self.assertEqual(a.interrupt(),[dict(type='conversation.item.truncate',item_id='iB',content_index=1,audio_end_ms=50)])
         self.assertFalse(a.pending);self.assertEqual(a.interrupt(),[])
-    def test_gap_does_not_advance_prefix(self):
-        a=self.audio()
-        with patch('fusionvrm.audio.realtime_audio.PLAYBACK_SECONDS',.1):
-            self.write(a,'A',2400);self.play(a,1200);self.write(a,'A',2400)
-            self.play(a,2400)
+    def test_continuous_prefix_with_multiple_chunks(self):
+        a=self.audio();self.write(a,'A',2400);self.play(a,1200);self.write(a,'A',2400)
+        self.play(a,2400)
         d=a.item_diagnostics()[('rA','iA',0)]
-        self.assertEqual(d,dict(received_ms=200,played_ms=150,dropped_ms=50,queued_ms=0,continuous_ms=50))
-        self.assertEqual(a.interrupt()[0]['audio_end_ms'],50)
-    def test_overflow_spans_across_items(self):
+        self.assertEqual(d,dict(received_ms=200,played_ms=150,dropped_ms=0,queued_ms=50,continuous_ms=150))
+        self.assertEqual(a.interrupt()[0]['audio_end_ms'],150)
+    def test_long_backlog_spans_across_items(self):
         a=self.audio(channels=2)
-        with patch('fusionvrm.audio.realtime_audio.PLAYBACK_SECONDS',.1):
-            self.write(a,'A',2400);self.write(a,'B',3600)
-        d=a.item_diagnostics();self.assertEqual(d[('rA','iA',0)]['dropped_ms'],100)
-        self.assertEqual(d[('rB','iB',0)]['dropped_ms'],50)
-        self.assertEqual([e['audio_end_ms'] for e in a.interrupt()],[0,0])
+        for _ in range(40):self.write(a,'A',24000)
+        for _ in range(35):self.write(a,'B',24000)
+        self.assertEqual(a.diagnostics()['queued_seconds'],75)
+        d=a.item_diagnostics();self.assertEqual(d[('rA','iA',0)]['dropped_ms'],0)
+        self.assertEqual(d[('rB','iB',0)]['dropped_ms'],0)
+        self.play(a,24000*40+12000)
+        self.assertEqual(a.interrupt(),[dict(type='conversation.item.truncate',item_id='iB',content_index=0,audio_end_ms=500)])
+        self.assertFalse(a.state()[0]);self.assertEqual(len(a.pending),0)
     def test_active_response_all_received_played(self):
         a=self.audio();self.write(a,'A',2400);self.play(a,2400)
         self.assertEqual(a.interrupt('rA')[0]['audio_end_ms'],100)
