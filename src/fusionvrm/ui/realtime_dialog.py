@@ -136,12 +136,13 @@ class RealtimeDialog(QDialog):
             self.audio=AudioIO(mic,speaker,aec=cfg['aec'],aec_delay=cfg['aec_delay'],aec_monitor=cfg['aec_monitor'],aec_monitor_source=cfg['aec_monitor_source'].strip() or 'default');self.audio.start()
             self.system_log.appendPlainText('AEC3: '+('ON' if cfg['aec'] else 'OFF'));self.system_log.appendPlainText(f'音声形式：マイク {self.audio.in_fmt} / スピーカー {self.audio.out_fmt}')
             self.transport=transport
+            # Access only thread-safe audio state and plain snapshot, not Qt widgets.
+            # Shared by text turns, notifications and isolated touch reactions.
+            audio=self.audio
+            transport.playback_state=lambda:(audio.state()[0],transport.ui_notice_ready)
+            transport.ui_notice_ready=False
             if transport.notifications:
                 from fusionvrm.proactive.events import EventServer
-                # Access only thread-safe audio state and plain snapshot, not Qt widgets.
-                audio=self.audio
-                transport.playback_state=lambda:(audio.state()[0],transport.ui_notice_ready)
-                transport.ui_notice_ready=False
                 try:
                     if cfg.get('proactive'):
                         self.event_server=EventServer(transport.notifications,cfg['proactive_port'],cfg['proactive_token'],host=cfg['proactive_host']);self.event_server.start()
@@ -286,7 +287,11 @@ class RealtimeDialog(QDialog):
             self.character.user(text,interrupt=self.cfg['interrupt'],explicit_motion=not bool(t.tools))
             self.log.append_user(text);self.status.setText('応答生成中')
         elif kind=='response.created':
-            self.character.boundary();self.response=e['response']['id'];self.text_stream=None;self.response_done=False;self.item=None;self.audio_index=0;self.status.setText('応答生成中')
+            if not e.get('local_touch'):self.character.boundary()
+            else:
+                emotion=e.get('local_touch_emotion','happy')
+                if emotion in ('happy','surprised'):self.ctl.dispatch.emit(dict(op='emotion',name=emotion,value=.65,duration=1.2,fade_in=.2,fade_out=.5))
+            self.response=e['response']['id'];self.text_stream=None;self.response_done=False;self.item=None;self.audio_index=0;self.status.setText('応答生成中')
         elif kind=='response.output_item.added' and rid==self.response and e.get('item',{}).get('type')=='message':
             self.item=e['item']['id']
         elif kind=='response.output_audio.delta' and rid==self.response and rid not in self.blocked:
@@ -301,8 +306,9 @@ class RealtimeDialog(QDialog):
         elif kind in ('response.output_audio_transcript.delta','response.output_text.delta') and rid==self.response and rid not in self.blocked:
             if not getattr(self,'text_stream',None):self.text_stream=kind
             if self.text_stream!=kind:return
-            self.character.delta(e.get('delta') or '')
-            self.log.delta(rid,e.get('delta') or '')
+            if not e.get('local_touch'):
+                self.character.delta(e.get('delta') or '')
+                self.log.delta(rid,e.get('delta') or '')
         elif kind=='response.function_call_arguments.done':self.system_log.appendPlainText('ツール呼び出し：'+str(e.get('name','')))
         elif kind=='response.done':
             r=e['response']
@@ -313,9 +319,9 @@ class RealtimeDialog(QDialog):
                 self.response_done=True
                 if e.get('local_playback_gate'):self.preamble.arm(e['local_playback_gate'])
                 if r.get('status') in ('cancelled','failed'):
-                    self.character.boundary()
+                    if not e.get('local_touch'):self.character.boundary()
                     if self.cfg['interrupt']:self.interrupt_audio(t)
-                elif r['id'] not in self.blocked:self.character.flush()
+                elif r['id'] not in self.blocked and not e.get('local_touch'):self.character.flush()
                 self.status.setText('応答エラー' if r.get('status')=='failed' else ('ツール実行中' if e.get('local_tools_pending') else '会話中'))
         elif kind in ('error','conversation.item.input_audio_transcription.failed'):
             msg=e.get('error',{}).get('message',kind);self.system_log.appendPlainText('エラー：'+msg)
@@ -343,7 +349,7 @@ class RealtimeDialog(QDialog):
                 if d['queued_seconds']>=1 or d['dropped_seconds'] or q['dropped'] or q['audio']>=32:self.system_log.appendPlainText(f"音声キュー: 再生 {d['queued_seconds']:.1f}秒 / 破棄 {d['dropped_seconds']:.1f}秒 / 送信 {q['audio']}件 / 送信破棄 {q['dropped']}件")
             playing,level=self.audio.state()
             if self.notice_playback and not self.transport.notice_active and not playing:self.notice_playback=False
-            if self.transport.notifications:self.transport.ui_notice_ready=self.ready and not self.listening and self.progress.phase not in ('listen','recognize')
+            self.transport.ui_notice_ready=self.ready and not self.listening and self.progress.phase not in ('listen','recognize')
             if playing:self.status.setText('AI発話中');self.progress.playing()
             elif self.was_playing:self.status.setText('会話中')
             self.character.mouth(level)

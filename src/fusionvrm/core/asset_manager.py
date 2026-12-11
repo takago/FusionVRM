@@ -80,3 +80,29 @@ def import_model(source, root=None):
                 if not target.is_symlink() and target.is_file() and digest(target)==sha:return target
         raise FileExistsError('VRM import name conflict')
     finally: Path(tmp).unlink(missing_ok=True)
+
+
+def model_thumbnail(path):
+    """Read only a bounded, embedded VRM 0/1 thumbnail; never follow image URIs."""
+    try:
+        path=Path(path)
+        with path.open('rb') as f:
+            magic,version,total=struct.unpack('<4sII',f.read(12))
+            if magic!=b'glTF' or version!=2 or total!=path.stat().st_size:return None
+            size,kind=struct.unpack('<I4s',f.read(8))
+            if kind!=b'JSON' or not 0<size<=16*1024*1024 or size+28>total:return None
+            g=json.loads(f.read(size));length,kind=struct.unpack('<I4s',f.read(8));base=f.tell()
+            if kind!=b'BIN\0' or base+length>total:return None
+            extensions=g.get('extensions',{});meta=extensions.get('VRMC_vrm',{}).get('meta',{})
+            image=meta.get('thumbnailImage')
+            if image is None:
+                tex=extensions.get('VRM',{}).get('meta',{}).get('texture')
+                if type(tex) is not int or tex<0:return None
+                image=g['textures'][tex]['source']
+            if type(image) is not int or image<0:return None
+            entry=g['images'][image];view=entry.get('bufferView')
+            if type(view) is not int or view<0 or entry.get('mimeType') not in ('image/png','image/jpeg'):return None
+            buf=g['bufferViews'][view];offset=buf.get('byteOffset',0);count=buf['byteLength']
+            if buf.get('buffer')!=0 or not 0<count<=4*1024*1024 or offset<0 or offset+count>length:return None
+            f.seek(base+offset);return f.read(count)
+    except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,struct.error):return None

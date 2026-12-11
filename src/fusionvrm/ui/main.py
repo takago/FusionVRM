@@ -33,6 +33,7 @@ from fusionvrm.character.view_geometry import DEFAULT_ASPECTS, width_for, center
 
 from fusionvrm.character.character_controller import Controller, Bridge
 from fusionvrm.character.character_profiles import active, migrate, model_path
+from fusionvrm.character.touch_reactions import touch_settings, reaction_event
 from fusionvrm.ui.character_manager import CharacterManager
 from fusionvrm.mcp.control_server import create_app
 from fusionvrm.ui.tool_test import ToolTest
@@ -53,7 +54,8 @@ class Window(QWebEngineView):
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,True)
         self.channel=QWebChannel(self.page());self.channel.registerObject('bridge',ctl.bridge);self.page().setWebChannel(self.channel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.menu)
-        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response);ctl.bridge.mic_requested.connect(self.toggle_mic);ctl.bridge.text_requested.connect(self.open_text_input);ctl.bridge.camera_requested.connect(self.toggle_camera_permission)
+        self._drag_offset=None;ctl.bridge.drag_requested.connect(self.handle_drag);ctl.bridge.cancel_requested.connect(self.cancel_realtime_response);ctl.bridge.mic_requested.connect(self.toggle_mic);ctl.bridge.text_requested.connect(self.toggle_text_input);ctl.bridge.touch_requested.connect(self.body_touch);ctl.bridge.camera_requested.connect(self.toggle_camera_permission)
+        self.touch_enabled=bool(config.get("touch_enabled",False));self.last_touch=-1e9
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg={"framing":"full","zoom":1.,"yaw":0.,"pitch":0.,"idle":"natural","idle_strength":100,"idle_motion":"","input_shape":True,"auto_width":True,**config.get("view",{})}
         self.view_cfg['input_shape']=True
@@ -143,6 +145,8 @@ class Window(QWebEngineView):
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
         a=m.addAction('カーソル重ね時に受信文字数を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
         m.addAction('テキスト対話…',self.open_text_input)
+        touch=m.addAction('マウス接触反応');touch.setCheckable(True);touch.setChecked(self.touch_enabled);touch.triggered.connect(self.toggle_touch)
+        m.addAction('マウス接触反応設定…',self.open_touch_settings)
         m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self._can_cancel))
         m.addSeparator();fr=m.addMenu('表示設定');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
@@ -242,12 +246,46 @@ class Window(QWebEngineView):
             self.vision.auto_camera.setChecked(True)
         else:self.vision.toggle_camera()
         self.refresh_feedback()
+    def toggle_text_input(self):
+        if getattr(self,'text_input',None) and self.text_input.isVisible():self.text_input.hide()
+        else:self.open_text_input()
+    def toggle_touch(self,checked):
+        self.touch_enabled=bool(checked);self.config['touch_enabled']=self.touch_enabled
+        self.save_view();self.refresh_feedback()
+    def open_touch_settings(self):
+        p=active(self.config)
+        if not p:return
+        from fusionvrm.ui.touch_settings import TouchSettings
+        d=TouchSettings(self,p)
+        if d.exec():
+            p['touch_reactions']=d.reactions();p['touch_settings']=d.options();self.save_view();self.refresh_feedback()
+    def touch_available(self):
+        d=self.realtime_dialog
+        return bool(self.touch_enabled and not self.quitting and not self.character_switching and not self._tray_hidden and d and d.transport and d.ready and d.cfg.get('interrupt') and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not (d.audio and d.audio.state()[0]) and not getattr(d.transport,'notice_active',False) and not self.ctl.snapshot().get('motion') and not self.ctl.snapshot().get('motion_loading') and not (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
+    @Slot(str)
+    def body_touch(self,region):
+        profile=active(self.config) or {};settings=touch_settings(profile)
+        if not self.touch_available() or time.monotonic()-self.last_touch<settings['interval']:return
+        d=self.realtime_dialog
+        event=reaction_event(profile,region,d.log.entries)
+        if not event:return
+        try:
+            d.transport.send({**event,'expires':time.monotonic()+1.5})
+            self.last_touch=time.monotonic()
+        except Exception:pass
     def open_text_input(self):
         if self.quitting or self.character_switching:return
         if not self.realtime_dialog or not self.realtime_dialog.transport:self.set_mode('chat')
         if not getattr(self,'text_input',None):
             from fusionvrm.ui.text_input import TextInput
             self.text_input=TextInput(self)
+            if not self.text_input.has_geometry:
+                anchor=self.avatar_anchor if self.desktop_stage else self.geometry().center()
+                screen=QApplication.screenAt(anchor) or QApplication.primaryScreen()
+                if screen:
+                    area=screen.availableGeometry();w=self.text_input.width();h=self.text_input.height()
+                    x=anchor.x()+140 if anchor.x()+140+w<=area.right() else anchor.x()-140-w
+                    self.text_input.move(max(area.left(),min(x,area.right()-w+1)),max(area.top(),min(anchor.y()-h//2,area.bottom()-h+1)))
         self.text_input.show();self.text_input.raise_();self.text_input.activateWindow();self.text_input.entry.setFocus()
     def toggle_mic(self):
         if self.realtime_dialog and self.realtime_dialog.transport:
@@ -424,7 +462,8 @@ class Window(QWebEngineView):
         elif notices:
             recent=time.monotonic()-getattr(session,'notice_received_at',0)<1.2
             notice=('⚠ 緊急通知' if critical else ('🔔 通知を受信' if recent else '🔔 通知を保留中'))+f'（{len(notices)}件）'
-        controls=dict(board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
+        touch=touch_settings(active(self.config) or {})
+        controls=dict(touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
         if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
             self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()
         state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))

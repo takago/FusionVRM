@@ -42,7 +42,7 @@ class AboutDialog(QDialog):
         links.setOpenExternalLinks(True)
         links.setWordWrap(True)
         layout.addWidget(links)
-        thanks = QLabel('VRM，Three.js，Qt，Text-to-VRMA，ARDY，VoxLock，Silero VAD，WebRTCなどの開発者の皆様に感謝します．')
+        thanks = QLabel('VRM，Three.js，Qt，Text-to-VRMA，ARDY，three-procedural-locomotion，VoxLock，Silero VAD，WebRTCなどの開発者の皆様に感謝します．')
         thanks.setWordWrap(True)
         layout.addWidget(thanks)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
