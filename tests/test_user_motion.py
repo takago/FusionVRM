@@ -18,8 +18,8 @@ class UserMotionTest(unittest.TestCase):
         return lane
     def test_priority_and_ordinary_conversation(self):
         lane=self.lane();lane.feed('右手を上げて');self.assertTrue(lane.blocked())
-        lane.accept(1,('motion','Raise the right hand',3));self.assertEqual(lane.calls[0][0],'stop');self.assertTrue(lane.valid(1))
-        lane.feed('ありがとう');lane.accept(2,('none','',None));self.assertTrue(lane.valid(1));self.assertEqual(len(lane.calls),1)
+        lane.accept(1,('motion','Raise the right hand',3));self.assertFalse(lane.calls);self.assertTrue(lane.valid(1))
+        lane.feed('ありがとう');lane.accept(2,('none','',None));self.assertTrue(lane.valid(1));self.assertEqual(len(lane.calls),0)
         lane.phase='playing';lane.active='test';lane.motion_done('other');self.assertTrue(lane.blocked());lane.motion_done('test');self.assertFalse(lane.blocked())
     def test_new_command_and_reset(self):
         lane=self.lane();lane.feed('右手を上げて');lane.accept(1,('motion','raise',3))
@@ -46,7 +46,7 @@ class UserMotionTest(unittest.TestCase):
             raise RuntimeError('server unavailable')
         generate=Mock(side_effect=fail);lane.ctl.text_motion=SimpleNamespace(generate=generate)
         lane.work();generate.assert_called_once()
-        self.assertEqual([op for op,_ in lane.calls],['stop']);self.assertEqual(lane.phase,'idle')
+        self.assertEqual([op for op,_ in lane.calls],[]);self.assertEqual(lane.phase,'idle')
 
     def test_llm_contract(self):
         with patch('fusionvrm.motion.user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":"Raise right hand","duration":3}'}}]}):

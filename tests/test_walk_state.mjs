@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inFloor} from '../renderer/walk-state.js';
+test('floor bounds accept arbitrary non-grid coordinates',()=>{
+  assert.equal(inFloor(1.234,-2.456),true);
+  assert.equal(inFloor(5.1,0),false);
+  assert.equal(inFloor(NaN,0),false);
+});
+
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const src=readFileSync(new URL('../renderer/avatar.js',import.meta.url),'utf8');
+const funcs=src.slice(src.indexOf('function finishMotion('),src.indexOf('let emotional='));
+for(const mode of [false,true])test('motion completion never starts walking: '+mode,()=>{
+ let reports=[]; const c={walkMode:mode,motionNotify:true,motionId:"test",sampledPose:null,report:v=>reports.push(v),startWalk(){throw Error('automatic walk')}};
+ runInNewContext(funcs+'finishMotion()',c); assert.equal(reports.length,1);assert.equal(reports[0].event,'motion_done');
+});
+test('disabling grid stops current walk without starting another',()=>{
+ let stopped=0;const c={walkMode:true,walkGrid:{visible:true},destination:{visible:true},lastMask:0,endWalk(){stopped++},fit(){},startWalk(){throw Error('automatic walk')}};
+ runInNewContext(funcs+'setWalkMode(false)',c);assert.equal(stopped,1);assert.equal(c.walkMode,false);assert.equal(c.walkGrid.visible,false);assert.equal(c.destination.visible,false);
+});
+test('motion completion reports its own ID exactly once',()=>{
+ const reports=[];const c={motionNotify:true,motionId:'abc',sampledPose:{},report:v=>reports.push(v)};
+ runInNewContext(funcs+"finishMotion('replaced');finishMotion();",c);
+ assert.equal(reports.length,1);assert.equal(reports[0].motion_id,'abc');assert.equal(reports[0].reason,'replaced');assert.equal(c.motionId,null);
+});

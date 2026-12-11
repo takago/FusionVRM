@@ -164,7 +164,7 @@ class Autonomous:
                 self.last_epoch=epoch;self.last_text=text
                 a=self.cfg['autonomous'];e=self.cfg['expression']
                 if a['emotion_enabled']:self.ctl.dispatch.emit(dict(op='emotion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,name=d['expression'],value=d['intensity']*e['intensity'],duration=e['duration'],fade_in=e['fade_in'],fade_out=e['fade_out']))
-                if a['motion_enabled'] and not self.motion_blocked() and time.monotonic()-self.last_motion>=a['motion_interval'] and not self.ctl.snapshot()['motion']:
+                if a['motion_enabled'] and not self.motion_blocked() and time.monotonic()-self.last_motion>=a['motion_interval'] and not (self.ctl.snapshot()['motion'] or self.ctl.snapshot().get('motion_loading')):
                     choice=select_motion(d,self.cfg)
                     if not choice:self.log('動作見送り: 動作指定なし，または生成API無効')
                     if choice:
@@ -181,7 +181,7 @@ class Autonomous:
         while not self.closed:
             try:epoch,stamp,prompt,duration=self.motions.get(timeout=.2)
             except queue.Empty:continue
-            if not self.valid(epoch,stamp) or self.motion_blocked() or self.ctl.snapshot()['motion']:continue
+            if not self.valid(epoch,stamp) or self.motion_blocked() or self.ctl.snapshot()['motion'] or self.ctl.snapshot().get('motion_loading'):continue
             with self.lock:self.motion_busy=True
             temp=None
             try:
@@ -198,8 +198,8 @@ class Autonomous:
                         self.log('生成失敗: '+str(exc)[:200])
                 if r is None:continue
                 name,p=r['name'],Path(r['path'])
-                if self.valid(epoch,stamp) and not self.motion_blocked() and not self.ctl.snapshot()['motion']:
-                    f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,url=p.as_uri(),name=name,loop=False,fade=.3,speed=1.)
+                if self.valid(epoch,stamp) and not self.motion_blocked() and not (self.ctl.snapshot()['motion'] or self.ctl.snapshot().get('motion_loading')):
+                    f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,url=p.as_uri(),name=name,loop=False,fade=.6,speed=1.)
                     # The renderer has loaded all VRMA bytes when it acknowledges playback.
                     # Transfer ownership to the future; never delete while the loader is reading.
                     if temp is not None:

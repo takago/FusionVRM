@@ -17,6 +17,7 @@ FusionVRM自身のMITライセンスは第三者のコード・モデル・ラ�
 | pywebrtc-audio | Apache-2.0（WebRTC等の第三者条件も適用） | https://pypi.org/project/pywebrtc-audio/ |
 | Three.js | MIT | https://github.com/mrdoob/three.js |
 | three-vrm / three-vrm-animation | MIT | https://github.com/pixiv/three-vrm |
+| three-procedural-locomotion v0.11.1 | MIT | https://github.com/PabloMesquida/three-procedural-locomotion/blob/v0.11.1/LICENSE |
 | Vite | MIT | https://github.com/vitejs/vite |
 | Silero VAD v6.2.1 | MIT | https://github.com/snakers4/silero-vad/blob/v6.2.1/LICENSE |
 
@@ -29,3 +30,5 @@ Silero VADの取得時には上流LICENSEを `models/LICENSE.silero-vad.txt` に
 `src/fusionvrm/resources/assets/fusionvrm.png` は本プロジェクト用に生成AIで作成した図案を縮小・整形したものです．外部のアイコン素材は使用していません．
 
 - VoxLock (Apache-2.0), https://github.com/arbazsiddiqui/voxlock — optional-at-runtime target-speaker extraction; installed as a Python dependency, model downloaded separately.
+
+- three-procedural-locomotion v0.11.1 — Copyright (c) 2026 Pablo Mesquida．MITライセンス．上流LICENSEは上記リンクを参照し，ビルド時にライセンス文を同梱します．

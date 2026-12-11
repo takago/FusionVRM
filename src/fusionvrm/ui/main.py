@@ -57,6 +57,7 @@ class Window(QWebEngineView):
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg={"framing":"full","zoom":1.,"yaw":0.,"pitch":0.,"idle":"natural","idle_strength":100,"idle_motion":"","input_shape":True,"auto_width":True,**config.get("view",{})}
         self.view_cfg['input_shape']=True
+        self.walk_mode=False
         self.frame_aspects=dict(DEFAULT_ASPECTS);self._width_adjusting=False
         self.safe_view=safe_view;self._model_loaded=False;self._mask_resume_at=0.
         if safe_view:self.view_cfg.update(framing="full",zoom=1.,yaw=0.,pitch=0.,auto_width=False,input_shape=False,width=420,height=680)
@@ -147,7 +148,12 @@ class Window(QWebEngineView):
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
             a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
         if not self.desktop_stage:fr.addSeparator();fr.addAction('横幅を自動調整',self.reset_width)
-        fr.addAction('キャラクターの位置をリセット',self.reset_position)
+        fr.addSeparator()
+        a=fr.addAction('移動モード（床クリック・グリッド）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
+        fr.addAction('グリッドの原点へ歩いて戻る',lambda:self.ctl.submit('walk_home')).setEnabled(self.desktop_stage)
+        fr.addAction('3D空間内の位置をリセット（即時）',lambda:self.ctl.submit('reset_world_position')).setEnabled(self.desktop_stage)
+        fr.addAction('画面中央に表示位置を戻す',self.reset_position)
+        fr.addAction('姿勢をリセット（Aポーズ）',lambda:self.ctl.submit('reset_body_pose'))
         cm=m.addMenu('キャラクター');cg=QActionGroup(cm);cg.setExclusive(True)
         for profile in self.config['characters']:
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
@@ -483,7 +489,11 @@ class Window(QWebEngineView):
         if hasattr(self,'save_timer') and not self.quitting:
             self.shape_key=None;self._mask_resume_at=time.monotonic()+.25;self.save_timer.start(400)
     def send_view(self):
-        self.ctl.submit('view',framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
+        self.ctl.submit('view',framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
+    def set_walk_mode(self,enabled):
+        self.walk_mode=bool(enabled and self.desktop_stage)
+        self.shape_key=None
+        self.send_view()
     def send_idle(self):
         mode=self.view_cfg['idle'];p=motion_files().get(self.view_cfg['idle_motion']) if mode=='custom' else None
         if mode=='custom' and not p:mode='natural'

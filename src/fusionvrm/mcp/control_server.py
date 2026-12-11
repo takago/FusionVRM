@@ -70,7 +70,7 @@ def create_mcp(c, *, realtime=False):
         if save or not play:
             result=await asyncio.to_thread(c.text_motion.generate,prompt,duration,save=True)
             path=Path(result.pop('path'))
-            if play:result['playback']=await c.call('motion',url=path.as_uri(),name=result['name'],loop=False,fade=.25,speed=1.0)
+            if play:result['playback']=await c.call('motion',url=path.as_uri(),name=result['name'],loop=False,fade=.6,speed=1.0)
             return result
         def generate_preview():
             # Worker owns the directory until generation returns. Cancellation of the
@@ -101,7 +101,7 @@ def create_mcp(c, *, realtime=False):
                 await asyncio.sleep(.1)
         try:
             path=Path(result.pop('path'))
-            result['playback']=await c.call('motion',url=path.as_uri(),name=result['name'],loop=False,fade=.25,speed=1.0)
+            result['playback']=await c.call('motion',url=path.as_uri(),name=result['name'],loop=False,fade=.6,speed=1.0)
             return result
         finally:
             directory.cleanup()

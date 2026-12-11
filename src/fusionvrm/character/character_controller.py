@@ -58,7 +58,7 @@ class Controller(QObject):
     def __init__(self, auto_cfg):
         super().__init__(); self.bridge=Bridge(); self.bridge.received.connect(self.report); self.bridge.initialized.connect(self.ready)
         self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
-        self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
+        self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
     def expire_pending(self):
         now=time.monotonic()
@@ -66,6 +66,7 @@ class Controller(QObject):
             for ident,deadline in list(self.pending_deadlines.items()):
                 if deadline<=now:
                     self.pending_deadlines.pop(ident,None);item=self.pending.pop(ident,None)
+                    if self.state.get('motion_loading')==ident:self.state['motion_loading']=None
                     if item and not item[0].done():item[0].cancel()
     def set_local_lipsync(self, enabled):
         with self.lock:
@@ -91,7 +92,7 @@ class Controller(QObject):
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
-        if op in ('load','motion','stop','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs:
+        if op in ('load','motion','stop','reset_world_position','reset_body_pose','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs:
             if self.autonomous:self.autonomous.user_motion.cancel()
             self.manual_until=time.monotonic()+self.manual_seconds
             self.dispatch.emit({'op':'emotion_clear'})
@@ -112,7 +113,7 @@ class Controller(QObject):
         if c.get('autonomous') and (self.autonomous is None or not self.autonomous.enabled or (self.local_lipsync and not self.autonomous.realtime) or time.monotonic()<self.manual_until):
             if c.get('id'):self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'manual control priority'}))
             return
-        if c.get('autonomous') and 'auto_epoch' in c and (not self.autonomous.valid(c['auto_epoch'],c['auto_stamp']) or (c.get('op')=='motion' and self.snapshot()['motion'])):
+        if c.get('autonomous') and 'auto_epoch' in c and (not self.autonomous.valid(c['auto_epoch'],c['auto_stamp']) or (c.get('op')=='motion' and (self.snapshot()['motion'] or self.snapshot().get('motion_loading')))):
             self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'stale or busy'}));return
         if not self.snapshot()['ready']:
             self.report(json.dumps({'event':'result','id':c.get('id'),'ok':False,'error':'renderer not ready'})); return
@@ -151,25 +152,37 @@ class Controller(QObject):
                 self.report(json.dumps(dict(event='result',id=c.get('id'),ok=True)))
             except Exception as e:self.report(json.dumps(dict(event='result',id=c.get('id'),ok=False,error=str(e))))
             return
+        if c.get('op')=='motion':
+            with self.lock:self.state['motion_loading']=ident
+            if a:a.log(f"[MOTION] {ident} loading {c.get('name','')}")
         self.bridge.command.emit(json.dumps(c))
     @Slot(str)
     def report(self,raw):
         d=json.loads(raw); event=d.get('event')
         with self.lock:
             if event=='loaded':
-                self.state['expressions']=d.get('expressions',[]); self.state['motion']=None
+                self.state['expressions']=d.get('expressions',[]); self.state['motion']=None;self.state['motion_id']=None;self.state['motion_loading']=None
                 if self.view_window:self.view_window.model_framing(d.get('frame_aspects',{}))
+            elif event=='motion_started':
+                ident=d.get('motion_id');item=self.pending.get(ident)
+                if item and item[1]=='motion':
+                    self.state['motion']=item[2]['name'];self.state['motion_id']=ident;self.motion_user_token=item[2].get('user_motion_token')
+                    if self.autonomous:self.autonomous.log(f"[MOTION] {ident} started {item[2]['name']}")
             elif event=='motion_done':
-                name=self.state['motion'];self.state['motion']=None
-                if self.autonomous:self.autonomous.user_motion.motion_done(name)
+                ident=d.get('motion_id')
+                if ident and ident==self.state.get('motion_id'):
+                    name=self.state['motion'];self.state['motion']=None;self.state['motion_id']=None
+                    if self.autonomous:
+                        self.autonomous.log(f"[MOTION] {ident} {d.get('reason','finished')} {name}")
+                        token=getattr(self,'motion_user_token',None)
+                        if token is not None:self.autonomous.user_motion.motion_done(name,token)
             elif event=='result':
                 self.pending_deadlines.pop(d.get('id'),None);item=self.pending.pop(d.get('id'),None)
+                if self.state.get('motion_loading')==d.get('id'):self.state['motion_loading']=None
                 if not item:return
                 f,op,k=item
                 if d.get('ok'):
                     if op=='load': self.state['model']=k['model']
-                    elif op=='motion': self.state['motion']=k['name']
-                    elif op=='stop': self.state['motion']=None
                     elif op=='scale': self.state['scale']=k['value']
                     elif op=='auto': self.state['auto']=k['value']
                 if not f.done():

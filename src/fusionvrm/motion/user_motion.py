@@ -5,7 +5,7 @@ from pathlib import Path
 from fusionvrm.motion.autonomous import request_json, decision_duration
 from fusionvrm.core.config_store import motion_config
 
-PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は待機姿勢に戻ります．JSONのみ: {"action":"none|motion|reset","motion_prompt":"","duration":3}'''
+PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．JSONのみ: {"action":"none|motion|reset","motion_prompt":"","duration":3}'''
 
 def classify(text, cfg):
     payload=dict(model=cfg['model'],temperature=0,stream=False,messages=[dict(role='system',content=PROMPT),dict(role='user',content=text)])
@@ -44,9 +44,9 @@ class UserMotion:
             self.classifying=False
             if action=='none':return
             self.seq+=1;token=self.seq;self.phase='generate';self.active=None
-        # Immediately invalidate old renderer loads, even if generation is busy.
+        # Keep the current motion playing until its replacement is ready.
         self.auto.realtime_boundary()
-        f=self.ctl.submit('stop',user_motion_token=token,fade=.25)
+        f=self.ctl.submit('reset_body_pose',user_motion_token=token) if action=='reset' else None
         self.auto.replace(self.commands,(token,action,prompt,duration,f))
     def classify_work(self):
         while not self.auto.closed:
@@ -66,7 +66,7 @@ class UserMotion:
             if not self.valid(token):continue
             temp=None;playing=False
             try:
-                if not stop.result(timeout=10).get('ok'):continue
+                if stop is not None and not stop.result(timeout=10).get('ok'):continue
                 if action=='reset' or not self.valid(token):continue
                 m=self.auto.cfg['text_to_vrma']
                 policy=self.auto.policy;r=None
@@ -86,7 +86,7 @@ class UserMotion:
                 with self.lock:
                     if not self.valid(token):continue
                     self.phase='playing';self.active=r['name']
-                f=self.ctl.submit('motion',user_motion_token=token,url=Path(r['path']).as_uri(),name=r['name'],loop=False,fade=.3,speed=1.)
+                f=self.ctl.submit('motion',user_motion_token=token,url=Path(r['path']).as_uri(),name=r['name'],loop=False,fade=.6,speed=1.)
                 if temp:f.add_done_callback(lambda _,d=temp:d.cleanup());temp=None
                 playing=bool(f.result(timeout=60).get('ok'))
                 self.auto.log('ユーザ動作再生開始: '+r['name'] if playing else 'ユーザ動作再生失敗: '+r['name'])
@@ -94,7 +94,7 @@ class UserMotion:
             finally:
                 if temp:temp.cleanup()
                 if not playing:self.finish(token)
-    def motion_done(self,name):
+    def motion_done(self,name,token=None):
         with self.lock:
-            if self.active==name and self.active is not None:
+            if (token is None or token==self.seq) and self.active==name and self.active is not None:
                 self.active=None;self.phase='idle'

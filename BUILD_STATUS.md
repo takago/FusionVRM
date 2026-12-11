@@ -123,3 +123,29 @@ v0.17.5/v0.17.6はキューが16件で，入力メッセージの長さはAudioI
 - Added automatic CUDA driver/device detection and optional isolated GPU venv setup (`setup.sh`, `fusionvrm --setup-voxlock`). CPU ONNX Runtime dependencies remain unchanged. CUDA installation is explicitly tested with a streaming probe and CUDA-node profiling before publishing the runtime marker.
 - GPU uses VoxLock 1.3.1 FP32 with explicit CUDA EP sessions; existing 40ms IPC/overload behavior is retained. GPU inference runs in an isolated supervised subprocess; device selection and CPU fallback diagnostics are exposed. CPU/RSS are monitored separately; GPU utilization/VRAM are not added to the GUI.
 - The headless environment has no NVIDIA GPU, ONNX Runtime, VoxLock model, or PySide6. Real installation of CUDA dependencies, GPU inference performance/quality, GUI, end-to-end audio, renderer/wheel build and full regression suite were not verified. Focused mock/IPC tests and CPU-only setup command were exercised.
+
+## v0.18.0 — Grid walking and desktop return
+
+Source changes: floor-click walking mode, input-shape floor region, retained VRMA horizontal displacement, procedural desktop return, and menu controls. The new dependency requires GitHub access; this source archive does not contain node_modules or built renderer assets. Runtime verification on Linux/X11 is required.
+
+## v0.18.2 — Native walking and fixed session coordinates
+
+Reverted custom steering; use the native moveTo API, fixed local session frame, and exclusive walking bone updates. Real renderer and IK not verified.
+
+## v0.18.3 — Position menu separation
+
+- Desktop anchor and world-space walking home labels clarified; immediate world reset added.
+- Immediate reset cancels active/pending animation and locomotion, retains root orientation and screen anchor.
+- Node tests (including mocked reset lifecycle): 23 passed; Python version/menu metadata tests: 2 passed. Renderer build and actual Qt/VRM interaction not verified here.
+
+## v0.18.4 — Hold final body pose
+
+- Preserve normalized bone transforms after VRMA completion, interruption, and procedural walking. Suppress automatic body idle while a final pose is held; facial expressions, blink, lip sync and explicit gaze remain available.
+- Add manual A-pose reset without changing world position or root orientation; world-position reset preserves the sampled body pose. Existing walk engine and native moveTo are unchanged.
+- Node tests: 27 passed; Python metadata tests: 2 passed; renderer and Python syntax checks passed. Renderer build, Qt and actual VRM playback remain unverified.
+
+## v0.18.5 — No automatic walking return
+
+- Both modes retain final VRMA displacement and body pose. Switching out of grid mode stops active walking without starting a return. Manual walking home and resets remain available; locomotion engine unchanged.
+- Verified upstream v0.11.1 MIT license and added README acknowledgment and third-party notice. Existing postbuild collects installed dependency licenses.
+- Node tests: 28 passed; Python metadata tests: 2 passed; avatar.js syntax passed. Actual VRM/Qt runtime and renderer build not verified.

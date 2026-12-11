@@ -6,14 +6,15 @@
     "postbuild": "python3 tools/renderer_manifest.py"
   },
   "dependencies": {
-    "three": "^0.180.0",
-    "@pixiv/three-vrm": "^3.4.0",
-    "@pixiv/three-vrm-animation": "^3.4.0"
+    "three": "0.186.1",
+    "@pixiv/three-vrm": "3.5.4",
+    "@pixiv/three-vrm-animation": "^3.5.4",
+    "three-procedural-locomotion": "git+https://github.com/PabloMesquida/three-procedural-locomotion.git#v0.11.1"
   },
   "devDependencies": {
     "vite": "^6.0.0"
   },
   "name": "fusionvrm",
-  "version": "0.17.9",
+  "version": "0.18.7",
   "license": "MIT"
 }
