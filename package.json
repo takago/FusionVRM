@@ -9,12 +9,13 @@
     "three": "0.186.1",
     "@pixiv/three-vrm": "3.5.4",
     "@pixiv/three-vrm-animation": "^3.5.4",
-    "three-procedural-locomotion": "git+https://github.com/PabloMesquida/three-procedural-locomotion.git#v0.11.1"
+    "three-procedural-locomotion": "git+https://github.com/PabloMesquida/three-procedural-locomotion.git#v0.11.1",
+    "xpbd-body": "git+https://github.com/opaopa6969/xpbd-body.git#main"
   },
   "devDependencies": {
     "vite": "^6.0.0"
   },
   "name": "fusionvrm",
-  "version": "0.19.1",
+  "version": "0.19.4",
   "license": "MIT"
 }

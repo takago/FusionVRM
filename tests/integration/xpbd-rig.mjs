@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {PhysicsRig} from '../../renderer/touch-physics-rig.js';
+import {applyImpulse} from '../../renderer/physics-forces.js';
+// Minimal normalized humanoid hierarchy, with optional shoulder/upperChest absent.
+function fixture(){const scene=new THREE.Group(),map=new Map();function bone(name,parent,p){const n=new THREE.Object3D();n.name=name;n.position.fromArray(p);(map.get(parent)??scene).add(n);map.set(name,n);return n;}
+ bone('hips',null,[0,1,0]);bone('spine','hips',[0,.13,0]);bone('chest','spine',[0,.15,0]);bone('neck','chest',[0,.15,0]);bone('head','neck',[0,.08,0]);
+ for(const s of ['left','right']){const d=s==='left'?1:-1;bone(s+'UpperArm','chest',[d*.18,.08,0]);bone(s+'LowerArm',s+'UpperArm',[d*.25,0,0]);bone(s+'Hand',s+'LowerArm',[d*.24,0,0]);bone(s+'UpperLeg','hips',[d*.1,-.05,0]);bone(s+'LowerLeg',s+'UpperLeg',[0,-.42,0]);bone(s+'Foot',s+'LowerLeg',[0,-.42,0]);}
+ scene.updateMatrixWorld(true);return {scene,map,humanoid:{getNormalizedBoneNode:n=>map.get(n)}};}
+test('XPBD rig uses measured offsets, omits missing optional bones and anchors hips',()=>{const f=fixture();const r=new PhysicsRig(f,{gravity:false,contacts:false});assert.equal(r.byName.get('leftUpperArm').parent,'chest');assert.equal(r.byName.get('hips').body.invM,0);assert.ok(Math.abs(r.byName.get('leftUpperArm').length-.25)<1e-8);r.dispose();});
+test('physical impulse stays finite and does not change pelvis or leg transforms',()=>{const f=fixture();const r=new PhysicsRig(f,{gravity:false,contacts:false});const hip=f.map.get('hips').position.clone(),leg=f.map.get('leftUpperLeg').quaternion.clone();r.captureTargets();const b=r.byName.get('leftLowerArm').body;applyImpulse(b,b.worldPoint([0.08,0,0]),[0,0,.2]);for(let i=0;i<120;i++)assert.ok(r.step(1/60,null,25));r.apply();assert.ok(f.map.get('hips').position.equals(hip));assert.ok(f.map.get('leftUpperLeg').quaternion.equals(leg));assert.ok(f.map.get('leftLowerArm').quaternion.toArray().every(Number.isFinite));r.dispose();});
+test('reset synchronizes a nonidentity target without applying rotations twice',()=>{const f=fixture();const r=new PhysicsRig(f,{gravity:false,contacts:false});const n=f.map.get('leftUpperArm');n.rotation.z=-.7;f.scene.updateMatrixWorld(true);const want=n.quaternion.clone();r.reset();r.apply();assert.ok(n.quaternion.angleTo(want)<1e-6);r.dispose();});

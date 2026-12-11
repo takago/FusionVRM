@@ -34,6 +34,7 @@ from fusionvrm.character.view_geometry import DEFAULT_ASPECTS, width_for, center
 from fusionvrm.character.character_controller import Controller, Bridge
 from fusionvrm.character.character_profiles import active, migrate, model_path
 from fusionvrm.character.touch_reactions import touch_settings, reaction_event
+from fusionvrm.character.touch_physics import physics_settings
 from fusionvrm.ui.character_manager import CharacterManager
 from fusionvrm.mcp.control_server import create_app
 from fusionvrm.ui.tool_test import ToolTest
@@ -145,8 +146,10 @@ class Window(QWebEngineView):
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
         a=m.addAction('カーソル重ね時に受信文字数を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
         m.addAction('テキスト対話…',self.open_text_input)
-        touch=m.addAction('マウス接触反応');touch.setCheckable(True);touch.setChecked(self.touch_enabled);touch.triggered.connect(self.toggle_touch)
-        m.addAction('マウス接触反応設定…',self.open_touch_settings)
+        touch=m.addAction('マウス接触反応（音声）');touch.setCheckable(True);touch.setChecked(self.touch_enabled);touch.triggered.connect(self.toggle_touch)
+        m.addAction('マウス接触反応（音声）設定…',self.open_touch_settings)
+        physics=m.addAction('マウス接触反応（揺れ）');physics.setCheckable(True);physics.setChecked(physics_settings(self.config)['enabled']);physics.triggered.connect(self.toggle_touch_physics)
+        m.addAction('マウス接触反応（揺れ）設定…',self.open_touch_physics_settings)
         m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self._can_cancel))
         m.addSeparator();fr=m.addMenu('表示設定');fg=QActionGroup(fr);fg.setExclusive(True)
         for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
@@ -252,6 +255,15 @@ class Window(QWebEngineView):
     def toggle_touch(self,checked):
         self.touch_enabled=bool(checked);self.config['touch_enabled']=self.touch_enabled
         self.save_view();self.refresh_feedback()
+    def toggle_touch_physics(self,checked):
+        self.config['touch_physics']={**physics_settings(self.config),'enabled':bool(checked)}
+        self.save_view();self.refresh_feedback()
+    def open_touch_physics_settings(self):
+        from fusionvrm.ui.touch_physics_settings import TouchPhysicsSettings
+        d=TouchPhysicsSettings(self,self.config)
+        if d.exec():
+            self.config['touch_physics']={**physics_settings(self.config),**d.options()}
+            self.save_view();self.refresh_feedback()
     def open_touch_settings(self):
         p=active(self.config)
         if not p:return
@@ -463,7 +475,7 @@ class Window(QWebEngineView):
             recent=time.monotonic()-getattr(session,'notice_received_at',0)<1.2
             notice=('⚠ 緊急通知' if critical else ('🔔 通知を受信' if recent else '🔔 通知を保留中'))+f'（{len(notices)}件）'
         touch=touch_settings(active(self.config) or {})
-        controls=dict(touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
+        controls=dict(touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
         if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
             self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()
         state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))

@@ -1,5 +1,5 @@
 // Screen-space bone capsules, gated by the rendered body silhouette.
-export function pickRegion(x,y,segments){
+export function pickRegion(x,y,segments,detail=false){
     let best=null,score=Infinity;
     for(const s of segments){
         const dx=s.b.x-s.a.x,dy=s.b.y-s.a.y;
@@ -8,7 +8,7 @@ export function pickRegion(x,y,segments){
         if(d>1)continue;
         const depth=s.a.z+(s.b.z-s.a.z)*t;
         const v=d+.15*depth+(s.bias||0);
-        if(v<score){best=s.region;score=v;}
+        if(v<score){best=detail?s:s.region;score=v;}
     }
     return best;
 }

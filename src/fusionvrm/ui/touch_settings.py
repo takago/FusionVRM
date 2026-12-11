@@ -4,7 +4,7 @@ from fusionvrm.character.touch_reactions import REGIONS,phrases,touch_settings
 
 class TouchSettings(QDialog):
     def __init__(self,owner,profile):
-        super().__init__(owner);self.setWindowTitle('マウス接触反応設定 — '+profile.get('name',''));self.resize(520,680)
+        super().__init__(owner);self.setWindowTitle('マウス接触反応（音声）設定 — '+profile.get('name',''));self.resize(520,680)
         layout=QVBoxLayout(self);settings=touch_settings(profile);options=QFormLayout();layout.addLayout(options)
         self.mode=QComboBox()
         for label,value in [('登録済みセリフ','fixed'),('AIによるリアルタイム生成','ai'),('混合（固定／AIをランダム選択）','mixed')]:self.mode.addItem(label,value)

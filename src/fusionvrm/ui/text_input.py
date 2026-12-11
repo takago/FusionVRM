@@ -1,12 +1,52 @@
 """Non-modal text chat, using the same Realtime session as voice conversation."""
-from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent
-from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader
+from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent,QSize
+from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor,QPainter,QPen
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QPlainTextEdit,
-    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy)
+    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu)
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
 from fusionvrm.ui.chat_geometry import bubble_width
+from fusionvrm.board.board import CornerGrip
+from fusionvrm.board.icons import vector_icon
+from fusionvrm.ui.chat_style import chat_palette, chat_stylesheet, normalize_opacity
+
+
+class ChatGrip(CornerGrip):
+    """Same resize behavior as the board, with theme-aware lines."""
+    def paintEvent(self,event):
+        painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(0 if self.left else self.width(),0 if self.top else self.height())
+        painter.scale(1 if self.left else -1,1 if self.top else -1)
+        color=QColor(chat_palette(self.board.dark)['muted']);color.setAlpha(225 if self.underMouse() else 135)
+        pen=QPen(color,1.25);pen.setCapStyle(Qt.PenCapStyle.RoundCap);painter.setPen(pen)
+        for n in (9,13,17):painter.drawLine(3,n,n,3)
+
+
+class DragHeader(QWidget):
+    def __init__(self,owner):
+        super().__init__(owner);self.owner=owner;self.offset=None
+        self.setCursor(Qt.CursorShape.SizeAllCursor);self.setToolTip('左ドラッグで移動')
+    def mousePressEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            handle=self.owner.windowHandle()
+            if handle and handle.startSystemMove():event.accept();return
+            self.offset=event.globalPosition().toPoint()-self.owner.frameGeometry().topLeft();event.accept()
+        else:super().mousePressEvent(event)
+    def mouseMoveEvent(self,event):
+        if self.offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.owner.move(event.globalPosition().toPoint()-self.offset);event.accept()
+        else:super().mouseMoveEvent(event)
+    def mouseReleaseEvent(self,event):
+        self.offset=None;super().mouseReleaseEvent(event)
+
+
+def icon_button(name,tooltip,parent,callback):
+    button=QPushButton(parent);button.setObjectName('iconButton');button.setFixedSize(32,32)
+    button.setIcon(vector_icon(name));button.setIconSize(QSize(18,18));button.setToolTip(tooltip)
+    button.setAccessibleName(tooltip);button.setAutoDefault(False);button.clicked.connect(callback)
+    return button
+
 
 class Entry(QPlainTextEdit):
     def __init__(self, owner):
@@ -64,49 +104,77 @@ class Message(QFrame):
         super().__init__(parent);self.role=role;self.text=text;self.setObjectName('userBubble' if role=='User' else 'aiBubble')
         layout=QVBoxLayout(self);layout.setContentsMargins(12,8,12,8);layout.setSpacing(4)
         header=QHBoxLayout();self.label=QLabel('あなた' if role=='User' else name);self.label.setObjectName('messageName');self.label.setTextFormat(Qt.TextFormat.PlainText);header.addWidget(self.label);header.addStretch()
-        copy=QPushButton('コピー');copy.setObjectName('quiet');copy.setAutoDefault(False);copy.clicked.connect(lambda:QApplication.clipboard().setText(self.text));header.addWidget(copy);layout.addLayout(header);self.header=header
+        self.copy=icon_button('copy','コピー',self,lambda:QApplication.clipboard().setText(self.text));self.copy.setObjectName('quiet');self.copy.setFixedSize(25,24);self.copy.setIconSize(QSize(15,15));header.addWidget(self.copy);layout.addLayout(header);self.header=header
         self.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Fixed)
         self.body=MessageText(self);layout.addWidget(self.body);self.body.show_text(text,role!='User')
+    def set_icon_color(self,color):
+        self.copy.setIcon(vector_icon('copy',color))
     def update_text(self,text):
         if text!=self.text:self.text=text;self.body.show_text(text,self.role!='User')
 
 class TextInput(QDialog):
     def __init__(self,window):
         super().__init__(window);self.window=window;self.pending=None;self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.avatar_key=None
-        self.setWindowTitle('FusionVRM — テキストチャット');self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);self.resize(520,680);self.setMinimumSize(340,320)
+        self.setWindowTitle('FusionVRM — テキストチャット')
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True);self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground,True)
+        self.resize(520,680);self.setMinimumSize(340,320)
         self.settings=QSettings('FusionVRM','TextChat');self.dark=self.settings.value('dark',True,type=bool)
+        self.opacity=normalize_opacity(self.settings.value('opacity',92))
         geo=self.settings.value('geometry');self.has_geometry=bool(geo and self.restoreGeometry(geo))
-        layout=QVBoxLayout(self);layout.setContentsMargins(16,14,16,12);layout.setSpacing(10)
-        header=QHBoxLayout();self.avatar=QLabel('F');self.avatar.setObjectName('avatar');self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter);self.avatar.setFixedSize(42,42);self.avatar.setTextFormat(Qt.TextFormat.PlainText);header.addWidget(self.avatar)
-        names=QVBoxLayout();names.setSpacing(2);self.name=QLabel('FusionVRM');self.name.setObjectName('chatName');self.name.setTextFormat(Qt.TextFormat.PlainText);names.addWidget(self.name);self.connection=QLabel('未接続');self.connection.setObjectName('secondary');names.addWidget(self.connection);header.addLayout(names,1)
-        self.theme=QPushButton('ライト／ダーク');self.theme.setAutoDefault(False);self.theme.clicked.connect(self.toggle_theme);header.addWidget(self.theme);layout.addLayout(header)
-        self.scroll=QScrollArea();self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(QFrame.Shape.NoFrame);self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);layout.addWidget(self.scroll,1)
-        self.messages=QWidget();self.messages.setObjectName('messages');self.message_layout=QVBoxLayout(self.messages);self.message_layout.setContentsMargins(2,8,2,8);self.message_layout.setSpacing(12)
-        self.empty=QLabel('メッセージを送って会話を始めましょう．');self.empty.setWordWrap(True);self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter);self.empty.setObjectName('secondary');self.message_layout.addWidget(self.empty);self.message_layout.addStretch(1);self.scroll.setWidget(self.messages);self.scroll.viewport().installEventFilter(self)
+        outer=QVBoxLayout(self);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
+        self.panel=QFrame(self);self.panel.setObjectName('chatPanel');outer.addWidget(self.panel)
+        layout=QVBoxLayout(self.panel);layout.setContentsMargins(18,14,18,18);layout.setSpacing(10)
+        header=QHBoxLayout();header.setSpacing(4)
+        self.drag_header=DragHeader(self);drag=QHBoxLayout(self.drag_header);drag.setContentsMargins(0,0,0,0);drag.setSpacing(10)
+        self.avatar=QLabel('F');self.avatar.setObjectName('avatar');self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter);self.avatar.setFixedSize(42,42);self.avatar.setTextFormat(Qt.TextFormat.PlainText);drag.addWidget(self.avatar)
+        names=QVBoxLayout();names.setSpacing(1)
+        brand=QLabel('FusionVRM  ·  Chat');brand.setObjectName('eyebrow');names.addWidget(brand)
+        self.name=QLabel('FusionVRM');self.name.setObjectName('chatName');self.name.setTextFormat(Qt.TextFormat.PlainText);self.name.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred);names.addWidget(self.name)
+        self.connection=QLabel('未接続');self.connection.setObjectName('connection');names.addWidget(self.connection);drag.addLayout(names,1)
+        for label in (self.avatar,brand,self.name,self.connection):label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        header.addWidget(self.drag_header,1)
+        self.theme=icon_button('sun','ライト／ダーク切替',self.panel,self.toggle_theme);header.addWidget(self.theme)
+        self.more=icon_button('more','チャット表示設定',self.panel,self.open_appearance);header.addWidget(self.more)
+        self.hide_button=icon_button('close','チャットを閉じる',self.panel,self.hide);header.addWidget(self.hide_button);layout.addLayout(header)
+        line=QFrame();line.setObjectName('headerLine');line.setFixedHeight(1);layout.addWidget(line)
+        self.scroll=QScrollArea();self.scroll.setObjectName('chatScroll');self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(QFrame.Shape.NoFrame);self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);layout.addWidget(self.scroll,1)
+        self.scroll.viewport().setObjectName('chatViewport');self.scroll.viewport().setAutoFillBackground(False)
+        self.messages=QWidget();self.messages.setObjectName('messages');self.messages.setAutoFillBackground(False);self.message_layout=QVBoxLayout(self.messages);self.message_layout.setContentsMargins(2,8,2,8);self.message_layout.setSpacing(12)
+        self.empty=QLabel('メッセージを送って会話を始めましょう．');self.empty.setWordWrap(True);self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter);self.empty.setObjectName('secondary');self.message_layout.addWidget(self.empty);self.message_layout.addStretch(1);self.scroll.setWidget(self.messages);self.messages.setAutoFillBackground(False);self.scroll.viewport().installEventFilter(self)
         self.status=QLabel();self.status.setWordWrap(True);self.status.setObjectName('secondary');layout.addWidget(self.status)
         composer=QFrame();composer.setObjectName('composer');cl=QVBoxLayout(composer);cl.setContentsMargins(10,8,10,8);cl.setSpacing(6)
         self.entry=Entry(self);self.entry.setPlaceholderText('メッセージを入力…');self.entry.setFrameShape(QFrame.Shape.NoFrame);self.entry.setTabChangesFocus(True);self.entry.setMinimumHeight(55);self.entry.setMaximumHeight(160);self.entry.textChanged.connect(self.resize_entry);self.entry.textChanged.connect(self.refresh)
-        cl.addWidget(self.entry);bar=QHBoxLayout();hint=QLabel('Enter：送信 / Shift＋Enter：改行');hint.setObjectName('secondary');bar.addWidget(hint,1)
+        cl.addWidget(self.entry);bar=QHBoxLayout();hint=QLabel('Enter：送信 / Shift＋Enter：改行');hint.setObjectName('secondary');hint.setWordWrap(True);bar.addWidget(hint,1)
         self.stop_button=QPushButton('停止');self.stop_button.setAutoDefault(False);self.stop_button.clicked.connect(window.cancel_realtime_response);bar.addWidget(self.stop_button)
-        self.button=QPushButton('送信 ↑');self.button.setObjectName('send');self.button.setAutoDefault(False);self.button.clicked.connect(self.submit);bar.addWidget(self.button);cl.addLayout(bar);layout.addWidget(composer)
+        self.button=QPushButton('送信');self.button.setIconSize(QSize(17,17));self.button.setObjectName('send');self.button.setAutoDefault(False);self.button.clicked.connect(self.submit);bar.addWidget(self.button);cl.addLayout(bar);layout.addWidget(composer)
+        self.grips=[ChatGrip(self,left,top) for left,top in ((True,True),(False,True),(True,False),(False,False))];self.position_grips()
         self.timer=QTimer(self);self.timer.setInterval(150);self.timer.timeout.connect(self.refresh);self.apply_theme();self.resize_entry()
     def apply_theme(self):
-        bg,panel,user,fg,muted,border,accent=('#17191f','#242830','#343b4e','#edf0f5','#a4adbc','#414650','#5678b4') if self.dark else ('#f5f6f9','#ffffff','#e3ebfc','#202633','#596579','#d5dae3','#315ea6')
-        self.setStyleSheet(f'''QDialog, QWidget#messages, QScrollArea {{background:{bg};color:{fg};}}
-            QLabel {{color:{fg};}} QLabel#secondary {{color:{muted};font-size:12px;}} QLabel#chatName {{font-size:17px;font-weight:600;}}
-            QLabel#avatar {{background:{accent};color:white;border-radius:21px;font-size:19px;font-weight:600;}}
-            QFrame#userBubble {{background:{user};border-radius:13px;}} QFrame#aiBubble {{background:{panel};border-radius:13px;}}
-            QLabel#messageName {{color:{muted};font-size:12px;font-weight:600;}}
-            QTextBrowser,QPlainTextEdit {{background:transparent;color:{fg};font-size:14px;selection-background-color:{accent};}}
-            QFrame#composer {{background:{panel};border:1px solid {border};border-radius:14px;}}
-            QPushButton {{background:{panel};color:{fg};border:1px solid {border};border-radius:8px;padding:6px 10px;}}
-            QPushButton#quiet {{border:0;background:transparent;color:{muted};font-size:11px;padding:2px 5px;}}
-            QPushButton#send {{background:{accent};color:white;border:0;font-weight:600;}}
-            QPushButton:disabled {{color:{muted};background:{bg};}}''')
-        # QTextDocument uses the widget's palette for default text.
-        for row in self.rows:row.body.viewport().update()
+        palette=chat_palette(self.dark)
+        self.setStyleSheet(chat_stylesheet(self.dark,self.opacity))
+        color=palette['fg'];muted=palette['muted']
+        self.theme.setIcon(vector_icon('sun' if self.dark else 'moon',color))
+        self.theme.setToolTip('ライトに切替' if self.dark else 'ダークに切替')
+        self.theme.setAccessibleName(self.theme.toolTip())
+        self.more.setIcon(vector_icon('more',color));self.hide_button.setIcon(vector_icon('close',color))
+        self.button.setIcon(vector_icon('send','#ffffff'));self.stop_button.setIcon(vector_icon('stop',color))
+        for row in self.rows:row.set_icon_color(muted);row.body.viewport().update()
+        for grip in self.grips:grip.update()
+        self.position_grips();self.size_bubbles()
     def toggle_theme(self):
         self.dark=not self.dark;self.settings.setValue('dark',self.dark);self.apply_theme()
+    def open_appearance(self):
+        menu=QMenu(self);menu.addSection('チャット背景の不透明度')
+        for value in (70,80,92,100):
+            action=menu.addAction(f'{value}%');action.setCheckable(True);action.setChecked(self.opacity==value)
+            action.triggered.connect(lambda checked=False,v=value:self.set_opacity(v))
+        menu.exec(self.more.mapToGlobal(self.more.rect().bottomLeft()))
+    def set_opacity(self,value):
+        self.opacity=normalize_opacity(value);self.settings.setValue('opacity',self.opacity);self.apply_theme()
+    def position_grips(self):
+        for grip in getattr(self,'grips',[]):
+            grip.move(0 if grip.left else self.width()-grip.width(),0 if grip.top else self.height()-grip.height());grip.raise_()
     def resize_entry(self):
         height=max(55,min(160,round(self.entry.document().size().height()*self.entry.fontMetrics().lineSpacing()+14)))
         self.entry.setFixedHeight(height)
@@ -127,7 +195,7 @@ class TextInput(QDialog):
         while len(self.rows)>prefix:
             row=self.rows.pop();self.message_layout.removeWidget(row);row.hide();row.deleteLater()
         for _,role,text in entries[prefix:]:
-            row=Message(role,name,text,self.messages);self.rows.append(row)
+            row=Message(role,name,text,self.messages);row.set_icon_color(chat_palette(self.dark)['muted']);self.rows.append(row)
             if role=='User':self.message_layout.insertWidget(self.message_layout.count()-1,row,0,Qt.AlignmentFlag.AlignRight)
             else:self.message_layout.insertWidget(self.message_layout.count()-1,row,0,Qt.AlignmentFlag.AlignLeft)
         self.empty.setVisible(not entries);self.last_entries=entries;self.last_key=key;self.size_bubbles()
@@ -147,6 +215,7 @@ class TextInput(QDialog):
         except (KeyError,OSError,TypeError,ValueError):pass
     def resizeEvent(self,event):
         super().resizeEvent(event)
+        self.position_grips()
         if hasattr(self,'scroll'):self.size_bubbles()
     def eventFilter(self,watched,event):
         if hasattr(self,'scroll') and watched is self.scroll.viewport() and event.type()==QEvent.Type.Resize:
@@ -164,6 +233,8 @@ class TextInput(QDialog):
         playing=bool(d and d.audio and d.audio.state()[0]);busy=bool(d and (d.progress.phase in BUSY_PHASES or playing))
         ready=bool(connected and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not playing)
         self.connection.setText('● 接続中' if connected else '接続待ち' if d and d.transport else '未接続')
+        if self.connection.property('connected')!=connected:
+            self.connection.setProperty('connected',connected);self.connection.style().unpolish(self.connection);self.connection.style().polish(self.connection)
         self.button.setEnabled(ready and self.pending is None and bool(self.entry.toPlainText().strip()))
         self.stop_button.setEnabled(busy);self.entry.setReadOnly(self.pending is not None)
         status='送信処理中' if self.pending else ('音声で回答中' if playing else d.status.text() if d and d.transport and not ready else '入力できます' if ready else 'リアルタイムチャットを開始してください')

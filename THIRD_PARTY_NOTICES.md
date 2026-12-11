@@ -18,6 +18,7 @@ FusionVRM自身のMITライセンスは第三者のコード・モデル・ラ�
 | Three.js | MIT | https://github.com/mrdoob/three.js |
 | three-vrm / three-vrm-animation | MIT | https://github.com/pixiv/three-vrm |
 | three-procedural-locomotion v0.11.1 | MIT | https://github.com/PabloMesquida/three-procedural-locomotion/blob/v0.11.1/LICENSE |
+| xpbd-body | MIT | https://github.com/opaopa6969/xpbd-body/blob/main/LICENSE |
 | Vite | MIT | https://github.com/vitejs/vite |
 | Silero VAD v6.2.1 | MIT | https://github.com/snakers4/silero-vad/blob/v6.2.1/LICENSE |
 
@@ -32,3 +33,5 @@ Silero VADの取得時には上流LICENSEを `models/LICENSE.silero-vad.txt` に
 - VoxLock (Apache-2.0), https://github.com/arbazsiddiqui/voxlock — optional-at-runtime target-speaker extraction; installed as a Python dependency, model downloaded separately.
 
 - three-procedural-locomotion v0.11.1 — Copyright (c) 2026 Pablo Mesquida．MITライセンス．上流LICENSEは上記リンクを参照し，ビルド時にライセンス文を同梱します．
+
+- xpbd-body — Copyright (c) 2026 opaopa6969．MITライセンス．上流LICENSEはビルド時に収集・同梱します．参照用ライセンス文は `src/fusionvrm/resources/licenses/xpbd-body-MIT.txt` にも収録しています．
