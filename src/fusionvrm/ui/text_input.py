@@ -127,8 +127,13 @@ class TextInput(QDialog):
         names=QVBoxLayout();names.setSpacing(1)
         brand=QLabel('FusionVRM  ·  Chat');brand.setObjectName('eyebrow');names.addWidget(brand)
         self.name=QLabel('FusionVRM');self.name.setObjectName('chatName');self.name.setTextFormat(Qt.TextFormat.PlainText);self.name.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred);names.addWidget(self.name)
-        self.connection=QLabel('未接続');self.connection.setObjectName('connection');names.addWidget(self.connection);drag.addLayout(names,1)
-        for label in (self.avatar,brand,self.name,self.connection):label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.connection_icon=QLabel();self.connection_icon.setFixedSize(22,22)
+        self.connection=QLabel('待機');self.connection.setObjectName('connection')
+        connection_row=QHBoxLayout();connection_row.setSpacing(5)
+        connection_row.addWidget(self.connection_icon);connection_row.addWidget(self.connection,1)
+        names.addLayout(connection_row);drag.addLayout(names,1)
+        self._feedback_icon_key=None
+        for label in (self.avatar,brand,self.name,self.connection_icon,self.connection):label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         header.addWidget(self.drag_header,1)
         self.theme=icon_button('sun','ライト／ダーク切替',self.panel,self.toggle_theme);header.addWidget(self.theme)
         self.more=icon_button('more','チャット表示設定',self.panel,self.open_appearance);header.addWidget(self.more)
@@ -145,7 +150,7 @@ class TextInput(QDialog):
         composer=QFrame();composer.setObjectName('composer');cl=QVBoxLayout(composer);cl.setContentsMargins(10,8,10,8);cl.setSpacing(6)
         self.entry=Entry(self);self.entry.setPlaceholderText('メッセージを入力…');self.entry.setFrameShape(QFrame.Shape.NoFrame);self.entry.setTabChangesFocus(True);self.entry.setMinimumHeight(55);self.entry.setMaximumHeight(160);self.entry.textChanged.connect(self.resize_entry);self.entry.textChanged.connect(self.refresh)
         cl.addWidget(self.entry);bar=QHBoxLayout();hint=QLabel('Enter：送信 / Shift＋Enter：改行');hint.setObjectName('secondary');hint.setWordWrap(True);bar.addWidget(hint,1)
-        self.stop_button=QPushButton('停止');self.stop_button.setAutoDefault(False);self.stop_button.clicked.connect(window.cancel_realtime_response);bar.addWidget(self.stop_button)
+        self.stop_button=QPushButton('停止');self.stop_button.setAutoDefault(False);self.stop_button.clicked.connect(self.stop_response);bar.addWidget(self.stop_button)
         self.button=QPushButton('送信');self.button.setIconSize(QSize(17,17));self.button.setObjectName('send');self.button.setAutoDefault(False);self.button.clicked.connect(self.submit);bar.addWidget(self.button);cl.addLayout(bar);layout.addWidget(composer)
         self.grips=[ChatGrip(self,left,top) for left,top in ((True,True),(False,True),(True,False),(False,False))];self.position_grips()
         self.timer=QTimer(self);self.timer.setInterval(150);self.timer.timeout.connect(self.refresh);self.apply_theme();self.resize_entry()
@@ -177,7 +182,10 @@ class TextInput(QDialog):
         height=max(55,min(160,round(self.entry.document().size().height()*self.entry.fontMetrics().lineSpacing()+14)))
         self.entry.setFixedHeight(height)
     def showEvent(self,event):
-        super().showEvent(event);self.timer.start();self.refresh();self.scroll_latest();self.entry.setFocus()
+        super().showEvent(event)
+        feedback=getattr(self.window,'_tray_feedback',None)
+        if feedback is not None:self.set_tray_feedback(*feedback)
+        self.timer.start();self.refresh();self.scroll_latest();self.entry.setFocus()
     def hideEvent(self,event):
         self.timer.stop();self.settings.setValue('geometry',self.saveGeometry());super().hideEvent(event)
     def sync_messages(self,log,name,key):
@@ -232,17 +240,26 @@ class TextInput(QDialog):
         for row in self.rows:
             target=bubble_width(width,row.body.natural_width,row.header.minimumSize().width(),row.role)
             if row.width()!=target or row.minimumWidth()!=target:row.setFixedWidth(target)
+    def set_tray_feedback(self,icon,status,tooltip):
+        """Display the exact tray icon, including its current pulse phase."""
+        key=icon.cacheKey()
+        if key!=self._feedback_icon_key:
+            self.connection_icon.setPixmap(icon.pixmap(self.connection_icon.size()))
+            self._feedback_icon_key=key
+        if self.connection.text()!=status:self.connection.setText(status)
+        if self.connection.toolTip()!=tooltip:
+            self.connection.setToolTip(tooltip)
+            self.connection_icon.setToolTip(tooltip)
+            self.drag_header.setToolTip(tooltip)
+
     def refresh(self):
         d=self.window.realtime_dialog;p=active(self.window.config) or {};name=p.get('name','FusionVRM');self.name.setText(name);self.update_avatar(p,name)
         if self.pending and (not d or d.transport is not self.pending):self.pending=None;self.error='接続が終了しました．入力は保持しています．'
         connected=bool(d and d.transport and d.ready)
-        playing=bool(d and d.audio and d.audio.state()[0]);busy=bool(d and (d.progress.phase in BUSY_PHASES or playing))
+        playing=bool(d and d.audio and d.audio.state()[0]);busy=bool(d and (d.progress.phase in BUSY_PHASES|{'listen','recognize'} or d.listening or playing or self.pending is not None))
         ready=bool(connected and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not playing)
-        self.connection.setText('● 接続中' if connected else '接続待ち' if d and d.transport else '未接続')
-        if self.connection.property('connected')!=connected:
-            self.connection.setProperty('connected',connected);self.connection.style().unpolish(self.connection);self.connection.style().polish(self.connection)
         self.button.setEnabled(ready and self.pending is None and bool(self.entry.toPlainText().strip()))
-        self.stop_button.setEnabled(busy);self.entry.setReadOnly(self.pending is not None)
+        self.stop_button.setEnabled(bool(connected and (busy or self.error.startswith('応答中のため未送信'))));self.entry.setReadOnly(self.pending is not None)
         status='送信処理中' if self.pending else ('音声で回答中' if playing else d.status.text() if d and d.transport and not ready else '入力できます' if ready else 'リアルタイムチャットを開始してください')
         self.status.setText(self.error or status)
         log = d.log if d else None
@@ -264,13 +281,22 @@ class TextInput(QDialog):
             self.error = d.status.text()
         self.refresh()
 
+    def stop_response(self):
+        d = self.window.realtime_dialog
+        if d and d.transport:
+            d.cancel_response()
+
     def submit(self):
         self.error='';self.refresh();text=self.entry.toPlainText().strip()
         if not self.button.isEnabled() or not text:return
         d=self.window.realtime_dialog
         try:
-            d.transport.send({'type':'local.text_turn','text':text});self.pending=d.transport;self.refresh();self.scroll_latest()
-        except Exception as exc:self.error='送信失敗：'+str(exc);self.refresh()
+            self.pending=d.transport
+            self.pending.send({'type':'local.text_turn','text':text})
+            self.refresh();self.scroll_latest()
+        except Exception as exc:
+            self.pending=None
+            self.error='送信失敗：'+str(exc);self.refresh()
     def result(self,transport,accepted):
         if transport is not self.pending:return
         self.pending=None

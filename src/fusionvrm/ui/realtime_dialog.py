@@ -247,6 +247,13 @@ class RealtimeDialog(QDialog):
         if t is not self.transport:return
         kind=e.get('type');rid=e.get('response_id')
         if self.mic_muted and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):return
+        if kind in ('local.input_expired','local.transport_idle'):
+            if kind=='local.input_expired' or self.progress.phase in ('listen','recognize','think','tool','board','board_read','motion','retry','answer','tool_failed') or self.listening:
+                self.listening=False
+                if kind=='local.transport_idle' or self.progress.phase in ('listen','recognize'):
+                    self.progress.clear()
+                    self.status.setText('会話中')
+            return
         if kind in ('local.text_accepted','local.text_rejected'):
             accepted=kind=='local.text_accepted'
             if accepted:
@@ -254,6 +261,7 @@ class RealtimeDialog(QDialog):
                 if not self.progress.response:self.progress.begin(True)
                 self.status.setText('応答生成中')
             dialog=getattr(self.window,'text_input',None)
+            if not accepted:self.system_log.appendPlainText('テキスト送信保留：'+str(e.get('reason','unknown')))
             if dialog:dialog.result(t,accepted)
             return
         if kind=='local.proactive_received':
@@ -275,7 +283,7 @@ class RealtimeDialog(QDialog):
             self.notice_playback=False
             if rid:self.blocked.add(rid)
             if self.response:self.blocked.add(self.response)
-            self.character.boundary();self.interrupt_audio(t);self.progress.clear();self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice();return
+            self.character.boundary();self.interrupt_audio(t);self.progress.clear();self.listening=False;self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice();return
         if rid not in self.blocked and not (kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped') and not self.cfg['interrupt'] and self.progress.response):self.progress.event(e)
         if kind=='local.tool_retry':self.status.setText(f"やり直しています（{e.get('attempt',0)}/2）")
         elif kind=='local.tool_failed':self.preamble.clear();self.status.setText('ツール実行失敗')
@@ -295,6 +303,7 @@ class RealtimeDialog(QDialog):
         elif kind=='input_audio_buffer.speech_stopped':self.listening=False;self.status.setText('認識中')
         elif kind=='conversation.item.deleted':self.status.setText('会話中')
         elif kind=='conversation.item.input_audio_transcription.completed':
+            self.listening=False
             text=(e.get('transcript') or '').strip()
             if not text:
                 self.listening=False
@@ -342,6 +351,7 @@ class RealtimeDialog(QDialog):
                 elif r['id'] not in self.blocked and not e.get('local_touch'):self.character.flush()
                 self.status.setText('応答エラー' if r.get('status')=='failed' else ('ツール実行中' if e.get('local_tools_pending') else '会話中'))
         elif kind in ('error','conversation.item.input_audio_transcription.failed'):
+            if kind.endswith('.failed'):self.listening=False
             msg=e.get('error',{}).get('message',kind);self.system_log.appendPlainText('エラー：'+msg)
             self.system_log.appendPlainText('エラー詳細：'+str(e.get('error') or {})[:2000])
             if not self.ready:self.stop();self.report_error(msg)
@@ -351,8 +361,6 @@ class RealtimeDialog(QDialog):
             if not self.ready and time.monotonic()>self.deadline:raise RuntimeError('接続タイムアウト')
             if self.capture_worker and self.capture_worker.error:raise RuntimeError(self.capture_worker.error)
             self.preamble.tick(self.audio)
-            if self.progress.expire_recognition():
-                self.listening=False;self.status.setText('会話中')
             session_audio.drain_notes(self.audio, self.system_log.appendPlainText)
             if time.monotonic()-self.last_diag>=30:
                 self.last_diag=time.monotonic();d=self.audio.diagnostics();q=self.transport.out.diagnostics()

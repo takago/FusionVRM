@@ -152,7 +152,11 @@ class Transport:
         self.thread.start()
     def stop(self):self.stop_event.set()
     def send(self,event):
-        if not self.stop_event.is_set():self.out.put_nowait(event)
+        if self.stop_event.is_set():
+            if event.get('type') == 'local.text_turn':
+                raise RuntimeError('Realtime connection is closing')
+            return
+        self.out.put_nowait(event)
     def cancel_response(self):
         # Private queue command: never sent to the provider.
         self.send({"type":"local.cancel_response"})
@@ -246,6 +250,12 @@ class Transport:
             sent_calls=set()
             session_ready=False
             user_busy=False
+            user_deadline=None
+            user_phase=None
+            auto_response_seen=False
+            text_sending=False
+            idle_since=None
+            idle_reported=False
             quiet_since=time.monotonic()
             last_notice=-1e9
             interrupting=None
@@ -378,22 +388,32 @@ class Transport:
                         await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user'})}}))
                 return True
             async def receive():
-                nonlocal pending,pending_calls,sent_calls,camera_for_next,turn_task,session_ready,user_busy,quiet_since,interrupting,notice_request,notice_response,response_has_calls,touch_pending
+                nonlocal pending,pending_calls,sent_calls,camera_for_next,turn_task,session_ready,user_busy,user_deadline,user_phase,quiet_since,interrupting,notice_request,notice_response,response_has_calls,touch_pending,idle_since,idle_reported,auto_response_seen
                 async for raw in ws:
                     e=json.loads(raw)
                     if e.get('type')=='session.created':
                         if e.get('session',{}).get('type')!='realtime':raise ValueError('ASR-only model')
                         await refresh_camera_tools(initial=True)
                     kind=e.get('type')
+                    if kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','response.created','response.done'):
+                        idle_since=None
+                        idle_reported=False
                     if kind=='session.updated':session_ready=True
                     if self.mic_muted.is_set() and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
                         continue
-                    if kind=='input_audio_buffer.cleared':user_busy=False;quiet_since=time.monotonic()
+                    if kind=='input_audio_buffer.cleared':
+                        user_busy=False;user_deadline=None;user_phase=None;quiet_since=time.monotonic()
                     if kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped'):
                         user_busy=True
                         quiet_since=time.monotonic()
+                        if kind.endswith('speech_started') or user_phase!='listen':
+                            auto_response_seen=False
+                        user_phase='listen' if kind.endswith('speech_started') else 'recognize'
+                        user_deadline=quiet_since+float(self.cfg.get('speech_timeout',120) if user_phase=='listen' else self.cfg.get('recognition_timeout',30))
                     if kind in ('conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
                         user_busy=False
+                        user_deadline=None
+                        user_phase=None
                         quiet_since=time.monotonic()
                     if kind=='response.done' and interrupting and e.get('response',{}).get('id')==interrupting:
                         response_state.current_response=None
@@ -450,6 +470,11 @@ class Transport:
                             await ws.send(json.dumps(cancel))
                             LOG.add(source,'予期しない応答を中断',response_id=rid)
                             continue
+                        if not controlled_audio and user_phase in ('recognize','auto_response'):
+                            auto_response_seen=True
+                            user_busy=False
+                            user_deadline=None
+                            user_phase=None
                         response_state.current_response=rid
                         response_state.continuation_requested=False
                         camera_for_next=False
@@ -484,7 +509,13 @@ class Transport:
                                 if ident:transcription_ids.add(ident)
                                 if turn_task and not turn_task.done():turn_task.cancel()
                                 turn_task=asyncio.create_task(start_audio_turn())
-                        elif turns and not controlled_audio:turns.reset()
+                        elif not controlled_audio:
+                            if turns:turns.reset()
+                            if not self.cfg.get('text_test') and (e.get('transcript') or '').strip() and not response_state.current_response and not auto_response_seen:
+                                user_busy=True
+                                user_phase='auto_response'
+                                user_deadline=time.monotonic()+start_timeout
+                            auto_response_seen=False
                     event_rid=e.get('response_id') or (e.get('response') or {}).get('id')
                     if event_rid and event_rid in touch_ids:
                         e=dict(e,local_touch=True)
@@ -552,7 +583,7 @@ class Transport:
                         schedule_cleanup()
                     self.event(self,e)
             async def send():
-                nonlocal user_busy,quiet_since,modality,pending,pending_calls,sent_calls,camera_for_next,turn_task,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled,touch_pending
+                nonlocal user_busy,user_deadline,user_phase,quiet_since,modality,pending,pending_calls,sent_calls,camera_for_next,turn_task,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled,touch_pending,text_sending
                 async def dispatch_notice():
                     nonlocal interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
                     if self.stop_event.is_set() or not self.notifications or not session_ready or self.playback_state is None:return
@@ -595,6 +626,17 @@ class Transport:
                     self.notice_active=True
                     self.event(self,{'type':'local.proactive_status','message':'通知開始: '+event.source+' / '+event.priority,'stage':'start','priority':event.priority})
                     await request_response(notification_request(event,self.cfg['instructions']))
+                def text_block_reason():
+                    if not session_ready:return 'session_not_ready'
+                    if user_busy:return 'voice_input_pending'
+                    if response_state.current_response:return 'response_active'
+                    if response_state.continuation_requested:return 'response_requested'
+                    if interrupting:return 'interrupt_pending'
+                    if pending and not pending.done():return 'tool_active'
+                    if turn_task and not turn_task.done():return 'audio_turn_pending'
+                    if camera_tasks:return 'camera_active'
+                    if self.playback_state and self.playback_state()[0]:return 'audio_playing'
+                    return ''
                 while True:
                     await refresh_camera_tools()
                     try:e=self.out.get_nowait()
@@ -615,24 +657,34 @@ class Transport:
                         continue
                     if e.get('type')=='local.text_turn':
                         text=e.get('text','').strip()
-                        if not text or not session_ready or user_busy or response_state.current_response or response_state.continuation_requested or interrupting or (pending and not pending.done()) or (turn_task and not turn_task.done()) or camera_tasks or (self.playback_state and self.playback_state()[0]):
-                            self.event(self,{'type':'local.text_rejected'})
+                        reason=text_block_reason() or ('empty' if not text else '')
+                        if reason:
+                            LOG.add(source,'テキスト送信保留',reason=reason)
+                            self.event(self,{'type':'local.text_rejected','reason':reason})
                             continue
                         schedule_cleanup()
                         if not await wait_cleanup():return
-                        if user_busy or response_state.current_response or response_state.continuation_requested:
-                            self.event(self,{'type':'local.text_rejected'})
+                        reason=text_block_reason()
+                        if reason:
+                            LOG.add(source,'テキスト送信保留',reason=reason)
+                            self.event(self,{'type':'local.text_rejected','reason':reason})
                             continue
-                        if turns:turns.reset()
-                        await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
-                        item,response=text_turn(text,True)
-                        await ws.send(json.dumps(item))
-                        modality=['audio']
-                        camera_for_next=False
-                        await request_response(response)
-                        self.event(self,{'type':'local.text_accepted','text':text})
+                        text_sending=True
+                        try:
+                            if turns:turns.reset()
+                            await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
+                            item,response=text_turn(text,True)
+                            await ws.send(json.dumps(item))
+                            modality=['audio']
+                            camera_for_next=False
+                            self.event(self,{'type':'local.text_accepted','text':text})
+                            await request_response(response)
+                        finally:
+                            text_sending=False
                         continue
                     if e.get('type')=='local.mic_clear':
+                        user_deadline=None
+                        user_phase=None
                         user_busy=False
                         quiet_since=time.monotonic()
                         await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
@@ -645,7 +697,10 @@ class Transport:
                         notice_request=False
                         self.notice_active=False
                         touch_pending=None
-                        if interrupting:notice_request=False
+                        if interrupting:
+                            interrupting=None
+                            interrupt_ack=False
+                            notices_disabled=True
                         # Cancel a running local batch and close outstanding function
                         # calls with explicit error results, without requesting follow-up.
                         rid=response_state.current_response
@@ -659,6 +714,13 @@ class Transport:
                             if rid:cancel['response_id']=rid
                             await ws.send(json.dumps(cancel))
                         response_state.clear()
+                        if user_busy:
+                            user_busy=False
+                            user_deadline=None
+                            user_phase=None
+                            quiet_since=time.monotonic()
+                            self.out.discard_audio()
+                            await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
                         schedule_cleanup()
                         self.event(self,{'type':'local.response_cancelled','response_id':rid})
                         continue
@@ -686,10 +748,27 @@ class Transport:
                         continue
                     await ws.send(json.dumps(e))
             async def watchdog():
-                nonlocal interrupting,notice_request,notices_disabled,touch_pending
+                nonlocal interrupting,notice_request,notices_disabled,touch_pending,user_busy,user_deadline,user_phase,quiet_since,idle_since,idle_reported
                 while True:
                     await asyncio.sleep(.1)
-                    if response_state.response_deadline is None or time.monotonic()<response_state.response_deadline:continue
+                    now=time.monotonic()
+                    if user_busy and user_deadline is not None and now>=user_deadline:
+                        user_busy=False
+                        user_deadline=None
+                        user_phase=None
+                        quiet_since=now
+                        LOG.add(source,'音声入力待機タイムアウト')
+                        self.event(self,{'type':'local.input_expired'})
+                    active=(text_sending or user_busy or response_state.current_response or response_state.continuation_requested or interrupting or (pending and not pending.done()) or (turn_task and not turn_task.done()) or camera_tasks or (cleanup_task and not cleanup_task.done()) or self.out.diagnostics()['control'])
+                    if active or not session_ready:
+                        idle_since=None
+                        idle_reported=False
+                    elif idle_since is None:
+                        idle_since=now
+                    elif not idle_reported and now-idle_since>=1:
+                        idle_reported=True
+                        self.event(self,{'type':'local.transport_idle'})
+                    if response_state.response_deadline is None or now<response_state.response_deadline:continue
                     rid=response_state.current_response
                     if rid:interrupted.add(rid)
                     if interrupting:

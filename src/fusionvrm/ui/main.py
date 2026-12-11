@@ -120,6 +120,7 @@ class Window(QWebEngineView):
         if isinstance(config.get('ai_motion'),bool) and self.ai_available():self.autonomy.set_enabled(config['ai_motion'])
         self._tray_hidden=False
         self.tray=QSystemTrayIcon(QIcon(str(ROOT/'assets/fusionvrm.png')),self);self.traymenu=QMenu();self.traymenu.aboutToShow.connect(self.refresh_tray_menu);self.tray.setContextMenu(self.traymenu);self.tray.show();self.tray.activated.connect(self.tray_activated);self.refresh_tray_menu()
+        self._tray_feedback=(self.tray.icon(),'待機','FusionVRM — 待機')
         self.feedback_timer=QTimer(self);self.feedback_timer.setInterval(200);self.feedback_timer.timeout.connect(self.refresh_feedback);self.feedback_timer.start()
         self._stage_layout=None
         if self.desktop_stage:self.refresh_stage_geometry()
@@ -483,11 +484,16 @@ class Window(QWebEngineView):
                     painter=QPainter(image);painter.setRenderHint(QPainter.RenderHint.Antialiasing);painter.setPen(QPen(QColor('#263849'),2));painter.setBrush(QBrush(QColor(color)));painter.drawEllipse(43,43,18,18);painter.end()
                 self._tray_icons[key]=QIcon(QPixmap.fromImage(image))
             self.tray.setIcon(self._tray_icons[key])
-        tooltip='FusionVRM — '+{'busy':'処理中','speaking':'AI発話中','listening':'音声入力・認識中','error':'エラー','connected':'接続中','idle':'待機','hidden':'待機'}[state]
-        if self._tray_hidden:tooltip+='（非表示）'
+        status={'busy':'処理中','speaking':'AI発話中','listening':'音声入力・認識中','error':'エラー','connected':'接続中','idle':'待機','hidden':'待機'}[state]
+        if self._tray_hidden:status+='（非表示）'
+        tooltip='FusionVRM — '+status
         if label:tooltip+='\n'+label
         if self.vision and self.vision.camera_ready():tooltip+=' / カメラON'
         self.tray.setToolTip(tooltip)
+        self._tray_feedback=(self._tray_icons[key],status,tooltip)
+        chat=getattr(self,'text_input',None)
+        if chat is not None and chat.isVisible():
+            chat.set_tray_feedback(*self._tray_feedback)
     def quit_app(self):
         if self.quitting or self._quit_confirming:return
         if self.media.count():

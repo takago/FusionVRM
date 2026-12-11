@@ -26,7 +26,6 @@ def chat_stylesheet(dark,opacity):
         QScrollArea#chatScroll, QWidget#chatViewport, QWidget#messages {{background:transparent;border:0;}}
         QLabel {{color:{p['fg']};background:transparent;}}
         QLabel#secondary, QLabel#connection {{color:{p['muted']};font-size:12px;}}
-        QLabel#connection[connected="true"] {{color:{p['connected']};}}
         QLabel#eyebrow {{color:{p['muted']};font-size:10px;}}
         QLabel#chatName {{font-size:17px;font-weight:600;}}
         QLabel#avatar {{background:{p['accent']};color:white;border-radius:21px;font-size:19px;font-weight:600;}}
