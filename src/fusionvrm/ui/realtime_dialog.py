@@ -343,6 +343,7 @@ class RealtimeDialog(QDialog):
                 self.notice_playback=False
                 self.system_log.appendPlainText('応答エラー：'+str(r.get('status_details') or r.get('error') or '詳細なし')[:2000])
             if r['id']==self.response and r['id'] not in self.blocked:
+                session_audio.complete_response(self.audio, r)
                 if not e.get('local_touch') and not self.notice_playback and r.get('status')=='completed':
                     self.log.record_usage(r.get('usage'))
                 self.response_done=True

@@ -128,6 +128,7 @@ class BoardChat(QWidget):
         elif kind=='response.done':
             r=e.get('response',{})
             if r.get('id')!=self.response:return
+            session_audio.complete_response(self.audio, r)
             if e.get('local_playback_gate'):self.preamble.arm(e['local_playback_gate'])
             if r.get('status') in ('cancelled','failed'):
                 self.character.boundary()

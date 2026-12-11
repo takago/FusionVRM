@@ -17,12 +17,21 @@ def write_audio(audio, event, response_id, raw):
                 content_index=event.get('content_index', 0))
 
 
+def complete_response(audio, response):
+    if audio is not None and response.get('status') == 'completed':
+        audio.complete_response(response.get('id'))
+
+
 def interrupt_audio(audio, transport, response_id, log):
     ok = True
     if audio:
         for event in audio.interrupt(response_id):
             try:
                 transport.send(event)
+                if event.get('type') == 'conversation.item.truncate':
+                    log(f"会話履歴の切り詰め要求：割り込み（未再生部分または生成途中） / "
+                        f"item={event['item_id']} / content={event['content_index']} / "
+                        f"連続再生済み {event['audio_end_ms']}ms")
             except queue.Full:
                 ok = False
                 log('制御送信キュー満杯')

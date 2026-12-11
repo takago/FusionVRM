@@ -8,6 +8,7 @@ class Record:
     played: int = 0
     dropped: int = 0
     prefix: int = 0
+    response_completed: bool = False
 
 class PlaybackLedger:
     def __init__(self):
@@ -42,9 +43,22 @@ class PlaybackLedger:
         for key,r in list(self.records.items()):
             if r.received == r.played and len(self.records)>4096:del self.records[key]
 
+    def complete_response(self, response_id):
+        """A successful response.done seals received audio, not its playback."""
+        if response_id is None:
+            return
+        for key, record in self.records.items():
+            if key is not None and key[0] == response_id:
+                record.response_completed = True
+
     def truncations(self, rate, active_key=None):
-        return [dict(type='conversation.item.truncate',item_id=key[1],content_index=key[2],audio_end_ms=r.prefix*1000//rate)
-                for key,r in self.records.items() if key is not None and (r.prefix<r.received or key==active_key)]
+        # A stale UI response ID must not turn a completely heard answer into
+        # a truncation. An unfinished response can still have future audio.
+        return [dict(type='conversation.item.truncate', item_id=key[1],
+                     content_index=key[2], audio_end_ms=r.prefix*1000//rate)
+                for key, r in self.records.items()
+                if key is not None and (r.prefix < r.received or
+                                        (key == active_key and not r.response_completed))]
 
     def snapshot(self, rate):
         return {key:dict(received_ms=r.received*1000//rate,played_ms=r.played*1000//rate,

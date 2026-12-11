@@ -284,6 +284,11 @@ class AudioIO:
             return dict(queued_seconds=len(self.pending)/scale, dropped_seconds=0.0, played_ms=self.played_bytes*1000//scale if self.played_valid else None, peak_seconds=self.high_water/scale)
     def item_diagnostics(self):
         with self.lock:return self.ledger.snapshot(self.out_fmt[0])
+    def complete_response(self, response_id):
+        """Record generation completion independently of queued playback."""
+        with self.lock:
+            self.ledger.complete_response(response_id)
+
     def interrupt(self, active_response=None):
         """Atomically snapshot unplayed items and discard the pending PCM."""
         with self.lock:

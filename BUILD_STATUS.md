@@ -266,3 +266,10 @@ v0.20.0を基準とする．メニュー・設定形式・音声FIFO・歩行/VR
 - 78 focused Python tests passed, including 7 new priority tests: empty recognition deletion, listening takeover, committed STT cleanup, unrelated deletion, failed transcription, timeout/retry and Outbox ordering. 48 JavaScript tests passed; Python compileall passed.
 - Public Gateway realtime.py checked: empty recognition sends conversation.item.deleted; buffer clear does not cancel committed STT. Normal chat now uses client-controlled audio response creation and waits for cleanup acknowledgment before sending the text turn.
 - Actual Gateway connection, PySide6 UI, hardware microphone/speaker, VoxLock and AEC3 integration, full Python suite and renderer build not tested. Servers omitting item IDs or required acknowledgments may require session reset. No measured additional latency.
+
+## v0.21.5 再生完了済み応答の履歴保護
+
+- 基準：v0.21.4 dev source．変更は音声台帳，AudioIO，共通音声イベント処理，通常・診断チャットの応答完了イベント，バージョン情報，文書，回帰テストに限定．WebSocket通信実装・Gateway・依存ライブラリは変更なし．
+- `response.done` の status=completed を応答ID単位で台帳に記録．連続再生済みフレームが受信フレームを満たす場合は，UIに同じ応答IDが残っていても truncate しない．未再生部分のある場合，または実際に生成途中の応答では従来の切り詰めを維持．完了イベントで音声キューを消去しない．切り詰め送信キュー登録時に理由・項目ID・再生済み時間をログに残す．
+- 追加回帰テスト10件を含む重点Pythonテスト76件合格（GUIハンドラはAST抽出とモック，通信は模擬WebSocket）．JavaScript全48件合格．Pythonコンパイル検査合格．通常の2往復で不要なtruncateが発生しないこと，完了前後の再生順序，未再生が残る場合，複数項目，失敗・中断，診断画面，長文FIFO，音声入力優先，停止処理を確認．
+- 実Gateway/LLMとの会話・履歴，Qtの実画面，実音声デバイスの出力遅延，VoxLock/AEC3実機，全Pythonテスト，レンダラービルドは未検証．再生済みの判定は従来と同じPortAudioコールバックへの引渡し済みフレーム数であり，物理スピーカーでの発音完了時刻とは異なる．完了イベント欠落・遅延や，本当に途中で切り詰めた際のGateway側の文章履歴処理は別の問題として残り得る．同じ回答の反復が今回の経路に由来するかは実機で確認が必要．
