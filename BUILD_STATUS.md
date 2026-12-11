@@ -258,3 +258,11 @@ v0.20.0を基準とする．メニュー・設定形式・音声FIFO・歩行/VR
 - v0.21.2を基準に，既存のトレイアイコン（同じQIconと点滅位相）・状態名・ツールチップをチャット上部でも使用する．既存200msタイマーから同時に更新し，チャットを開いた際は直近の状態を反映する．アイコンが変化しない間はPixmapの再生成を省略する．
 - トレイの色・状態優先順位・点滅周期，チャット送信可否・音声・通信・メニューは変更しない．
 - 関連Pythonテスト21件合格・1件スキップ（PySide6なし），JavaScript全48件合格，コンパイル検査合格．共有アイコンと点滅位相の受け渡しはモック・静的検査で確認．実際のQt/X11表示・システムトレイでの点滅の見え方，実Gatewayとの結合，レンダラービルド，全Pythonテストは未検証．
+
+
+## v0.21.4
+
+- Base: v0.21.3 dev source. Changed only Realtime transport, normal dialog, text input, version metadata, documentation and regression tests.
+- 78 focused Python tests passed, including 7 new priority tests: empty recognition deletion, listening takeover, committed STT cleanup, unrelated deletion, failed transcription, timeout/retry and Outbox ordering. 48 JavaScript tests passed; Python compileall passed.
+- Public Gateway realtime.py checked: empty recognition sends conversation.item.deleted; buffer clear does not cancel committed STT. Normal chat now uses client-controlled audio response creation and waits for cleanup acknowledgment before sending the text turn.
+- Actual Gateway connection, PySide6 UI, hardware microphone/speaker, VoxLock and AEC3 integration, full Python suite and renderer build not tested. Servers omitting item IDs or required acknowledgments may require session reset. No measured additional latency.

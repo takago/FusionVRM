@@ -115,10 +115,11 @@ class RealtimeDialog(QDialog):
             mic=self.devices['mic'].currentData();speaker=self.devices['speaker'].currentData()
             tools = session_audio.make_local_tools(self.window, cfg)
             cfg['local_preamble_gate']=True
+            cfg['client_audio_turns']=True
             cfg['media_notifications']=bool(self.window.media.cfg['enabled'] and self.window.media.cfg['notify'])
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
             self.window.prepare_realtime()
-            self.window.config['realtime']=common_config({k:v for k,v in cfg.items() if k != 'media_notifications'});self.window.config['realtime_auto_start']=self.auto_start.isChecked()
+            self.window.config['realtime']=common_config({k:v for k,v in cfg.items() if k not in ('media_notifications','client_audio_turns')});self.window.config['realtime_auto_start']=self.auto_start.isChecked()
             if not self.window.save_view():raise RuntimeError('設定の保存に失敗しました')
             self.cfg=cfg
             if self.window.lipsync_test:self.window.lipsync_test.stop()
@@ -258,11 +259,12 @@ class RealtimeDialog(QDialog):
             accepted=kind=='local.text_accepted'
             if accepted:
                 text=e['text'];self.character.user(text,source='Text',explicit_motion=not bool(t.tools));self.log.append_user(text)
+                self.listening=False
                 if not self.progress.response:self.progress.begin(True)
                 self.status.setText('応答生成中')
             dialog=getattr(self.window,'text_input',None)
             if not accepted:self.system_log.appendPlainText('テキスト送信保留：'+str(e.get('reason','unknown')))
-            if dialog:dialog.result(t,accepted)
+            if dialog:dialog.result(t,accepted,e.get('reason',''))
             return
         if kind=='local.proactive_received':
             event=e['event'];self.notice_received_at=time.monotonic();self.notice_priority=event.priority;self.record_notice(f'通知受信 [{event.priority}] {event.source}: {event.message}');return
@@ -284,7 +286,7 @@ class RealtimeDialog(QDialog):
             if rid:self.blocked.add(rid)
             if self.response:self.blocked.add(self.response)
             self.character.boundary();self.interrupt_audio(t);self.progress.clear();self.listening=False;self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice();return
-        if rid not in self.blocked and not (kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped') and not self.cfg['interrupt'] and self.progress.response):self.progress.event(e)
+        if not e.get('local_unrelated_delete') and rid not in self.blocked and not (kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped') and not self.cfg['interrupt'] and self.progress.response):self.progress.event(e)
         if kind=='local.tool_retry':self.status.setText(f"やり直しています（{e.get('attempt',0)}/2）")
         elif kind=='local.tool_failed':self.preamble.clear();self.status.setText('ツール実行失敗')
         elif kind=='local.tool_recovered':self.status.setText('回答を準備中')
@@ -301,7 +303,7 @@ class RealtimeDialog(QDialog):
                 self.character.boundary()
                 self.interrupt_audio(t)
         elif kind=='input_audio_buffer.speech_stopped':self.listening=False;self.status.setText('認識中')
-        elif kind=='conversation.item.deleted':self.status.setText('会話中')
+        elif kind=='conversation.item.deleted' and not e.get('local_unrelated_delete'):self.status.setText('会話中')
         elif kind=='conversation.item.input_audio_transcription.completed':
             self.listening=False
             text=(e.get('transcript') or '').strip()

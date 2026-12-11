@@ -34,12 +34,12 @@ class Outbox:
     def get_nowait(self):
         with self.lock:
             if not self.items:raise queue.Empty
-            # A local cancellation may overtake queued PCM, but never a preceding
+            # A local cancellation or text turn may overtake queued PCM, but never a preceding
             # protocol control (e.g. user item, commit, response.create).
             index=0
             for i,item in enumerate(self.items):
                 if not self.is_audio(item):
-                    if item.get('type')=='local.cancel_response':index=i
+                    if item.get('type') in ('local.cancel_response','local.text_turn'):index=i
                     break
             e=self.items[index]
             del self.items[index]
@@ -137,6 +137,7 @@ class Transport:
         self.playback_state=None
         self.analysis_lane=None
         self.mic_muted=threading.Event()
+        self.text_audio_gate=threading.Event()
         self.mic_lock=threading.Lock()
         self.notice_active=False
         if (cfg.get('proactive') or cfg.get('media_notifications')) and not cfg.get('text_test'):
@@ -171,7 +172,7 @@ class Transport:
         if self.tools and hasattr(self.tools,'set_camera_enabled'):self.tools.set_camera_enabled(enabled)
     def audio(self,pcm):
         with self.mic_lock:
-            if not self.mic_muted.is_set():self.send({'type':'input_audio_buffer.append','audio':base64.b64encode(pcm).decode('ascii')})
+            if not self.mic_muted.is_set() and not self.text_audio_gate.is_set():self.send({'type':'input_audio_buffer.append','audio':base64.b64encode(pcm).decode('ascii')})
     def run(self):
         error='切断しました'
         try:asyncio.run(self.connect())
@@ -195,7 +196,7 @@ class Transport:
             definitions=await self.tools.definitions() if self.tools else None
             pending=None
             # Keep audio turn ownership stable across camera toggles.
-            controlled_audio=not self.cfg.get('text_test') and (self.notifications is not None or bool(getattr(self.tools,'camera_request',None)) or any(d.get('name')=='camera_capture' for d in (definitions or [])))
+            controlled_audio=not self.cfg.get('text_test') and (self.cfg.get('client_audio_turns') or self.notifications is not None or bool(getattr(self.tools,'camera_request',None)) or any(d.get('name')=='camera_capture' for d in (definitions or [])))
             tool_update_lock=asyncio.Lock()
             published_camera=None
             from fusionvrm.vision.protocol import CameraHistory,operation_status
@@ -252,6 +253,13 @@ class Transport:
             user_busy=False
             user_deadline=None
             user_phase=None
+            voice_id=None
+            committed_voice=set()
+            cancelled_voice=RecentIds()
+            cancelled_terminal=RecentIds()
+            discard_wait=set()
+            clearing_voice=False
+            clear_ack=asyncio.Event()
             auto_response_seen=False
             text_sending=False
             idle_since=None
@@ -388,7 +396,7 @@ class Transport:
                         await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user'})}}))
                 return True
             async def receive():
-                nonlocal pending,pending_calls,sent_calls,camera_for_next,turn_task,session_ready,user_busy,user_deadline,user_phase,quiet_since,interrupting,notice_request,notice_response,response_has_calls,touch_pending,idle_since,idle_reported,auto_response_seen
+                nonlocal pending,pending_calls,sent_calls,camera_for_next,turn_task,session_ready,user_busy,user_deadline,user_phase,quiet_since,interrupting,notice_request,notice_response,response_has_calls,touch_pending,idle_since,idle_reported,auto_response_seen,voice_id
                 async for raw in ws:
                     e=json.loads(raw)
                     if e.get('type')=='session.created':
@@ -399,22 +407,76 @@ class Transport:
                         idle_since=None
                         idle_reported=False
                     if kind=='session.updated':session_ready=True
-                    if self.mic_muted.is_set() and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
-                        continue
+                    # Gateway emits item.deleted (not transcription.completed) for
+                    # empty STT. Only the matching audio item may end a voice turn.
+                    ident=e.get('item_id')
+                    speech=kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped')
+                    terminal=kind in ('conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed')
+                    committed=kind=='input_audio_buffer.committed'
                     if kind=='input_audio_buffer.cleared':
-                        user_busy=False;user_deadline=None;user_phase=None;quiet_since=time.monotonic()
-                    if kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped'):
+                        if clearing_voice:clear_ack.set()
+                        elif not committed_voice:
+                            user_busy=False;user_deadline=None;user_phase=None;voice_id=None;quiet_since=time.monotonic()
+                    if (speech or committed) and clearing_voice:
+                        if ident and ident not in cancelled_terminal:
+                            cancelled_voice.add(ident)
+                            if committed:
+                                committed_voice.add(ident);discard_wait.add(ident)
+                        continue
+                    if committed and ident:
+                        if ident in cancelled_terminal:continue
+                        committed_voice.add(ident)
+                        if ident in cancelled_voice:
+                            discard_wait.add(ident)
+                            continue
+                    if speech and ident and ident in cancelled_voice:continue
+                    if kind in ('conversation.item.added','conversation.item.done','conversation.item.created') and (e.get('item') or {}).get('id') in cancelled_voice:continue
+                    if terminal and not ident and clearing_voice:
+                        if kind.endswith('.completed') and (e.get('transcript') or '').strip():
+                            LOG.add(source,'音声入力取り消し失敗：item_id がありません')
+                            discard_wait.add(None)
+                        continue
+                    if terminal and ident and (ident in cancelled_voice or clearing_voice):
+                        cancelled_voice.add(ident)
+                        if ident in cancelled_terminal:continue
+                        cancelled_terminal.add(ident)
+                        committed_voice.discard(ident)
+                        if kind.endswith('.completed') and (e.get('transcript') or '').strip():
+                            # clear cannot cancel an already committed STT request.
+                            # Remove its history entry before allowing the text turn.
+                            discard_wait.add(ident)
+                            await ws.send(json.dumps({'type':'conversation.item.delete','item_id':ident}))
+                        else:discard_wait.discard(ident)
+                        continue
+                    if kind=='conversation.item.deleted' and ident and ident in cancelled_voice:
+                        cancelled_terminal.add(ident)
+                        committed_voice.discard(ident);discard_wait.discard(ident)
+                        continue
+                    if self.mic_muted.is_set() and (speech or terminal):
+                        if terminal and ident:committed_voice.discard(ident)
+                        continue
+                    if speech or (committed and ident):
                         user_busy=True
                         quiet_since=time.monotonic()
-                        if kind.endswith('speech_started') or user_phase!='listen':
-                            auto_response_seen=False
+                        if kind.endswith('speech_started') or user_phase!='listen':auto_response_seen=False
+                        if ident:
+                            voice_id=ident
                         user_phase='listen' if kind.endswith('speech_started') else 'recognize'
                         user_deadline=quiet_since+float(self.cfg.get('speech_timeout',120) if user_phase=='listen' else self.cfg.get('recognition_timeout',30))
-                    if kind in ('conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
-                        user_busy=False
-                        user_deadline=None
-                        user_phase=None
-                        quiet_since=time.monotonic()
+                    voice_deleted=kind=='conversation.item.deleted' and ident and (ident==voice_id or ident in committed_voice)
+                    if terminal or voice_deleted:
+                        if ident:committed_voice.discard(ident)
+                        if not ident or not voice_id or ident==voice_id:
+                            user_busy=False
+                            user_deadline=None
+                            user_phase=None
+                            voice_id=None
+                            quiet_since=time.monotonic()
+                        if voice_deleted:
+                            LOG.add(source,'空の音声認識結果を破棄',item_id=ident)
+                            if not user_busy:self.event(self,{'type':'local.input_expired'})
+                            continue
+                    if kind=='conversation.item.deleted':e=dict(e,local_unrelated_delete=True)
                     if kind=='response.done' and interrupting and e.get('response',{}).get('id')==interrupting:
                         response_state.current_response=None
                         response_state.response_deadline=None
@@ -475,6 +537,7 @@ class Transport:
                             user_busy=False
                             user_deadline=None
                             user_phase=None
+                            voice_id=None
                         response_state.current_response=rid
                         response_state.continuation_requested=False
                         camera_for_next=False
@@ -583,7 +646,7 @@ class Transport:
                         schedule_cleanup()
                     self.event(self,e)
             async def send():
-                nonlocal user_busy,user_deadline,user_phase,quiet_since,modality,pending,pending_calls,sent_calls,camera_for_next,turn_task,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled,touch_pending,text_sending
+                nonlocal user_busy,user_deadline,user_phase,quiet_since,modality,pending,pending_calls,sent_calls,camera_for_next,turn_task,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled,touch_pending,text_sending,voice_id,clearing_voice,auto_response_seen
                 async def dispatch_notice():
                     nonlocal interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
                     if self.stop_event.is_set() or not self.notifications or not session_ready or self.playback_state is None:return
@@ -628,7 +691,6 @@ class Transport:
                     await request_response(notification_request(event,self.cfg['instructions']))
                 def text_block_reason():
                     if not session_ready:return 'session_not_ready'
-                    if user_busy:return 'voice_input_pending'
                     if response_state.current_response:return 'response_active'
                     if response_state.continuation_requested:return 'response_requested'
                     if interrupting:return 'interrupt_pending'
@@ -670,9 +732,34 @@ class Transport:
                             self.event(self,{'type':'local.text_rejected','reason':reason})
                             continue
                         text_sending=True
+                        with self.mic_lock:
+                            self.text_audio_gate.set()
+                            self.out.discard_audio()
                         try:
+                            takeover=bool(self.cfg.get('client_audio_turns') or user_busy or voice_id or committed_voice or discard_wait)
+                            if takeover:
+                                clearing_voice=True
+                                clear_ack.clear()
+                                discard_wait.discard(None)
+                                if voice_id:cancelled_voice.add(voice_id)
+                                for ident in committed_voice:
+                                    cancelled_voice.add(ident);discard_wait.add(ident)
+                                user_busy=False;user_deadline=None;user_phase=None;voice_id=None
+                                auto_response_seen=False;quiet_since=time.monotonic()
+                                LOG.add(source,'テキスト入力を優先：音声入力を取り消し')
+                                await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
+                                deadline=time.monotonic()+float(self.cfg.get('text_takeover_timeout',8))
+                                while (not clear_ack.is_set() or discard_wait) and time.monotonic()<deadline:
+                                    await asyncio.sleep(.01)
+                                reason='voice_cleanup_pending' if not clear_ack.is_set() or discard_wait else text_block_reason()
+                                if reason:
+                                    LOG.add(source,'テキスト送信保留',reason=reason)
+                                    self.event(self,{'type':'local.input_expired'})
+                                    self.event(self,{'type':'local.text_rejected','reason':reason})
+                                    continue
+                            else:
+                                await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
                             if turns:turns.reset()
-                            await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
                             item,response=text_turn(text,True)
                             await ws.send(json.dumps(item))
                             modality=['audio']
@@ -680,12 +767,17 @@ class Transport:
                             self.event(self,{'type':'local.text_accepted','text':text})
                             await request_response(response)
                         finally:
+                            clearing_voice=False
                             text_sending=False
+                            with self.mic_lock:
+                                self.out.discard_audio()
+                                self.text_audio_gate.clear()
                         continue
                     if e.get('type')=='local.mic_clear':
                         user_deadline=None
                         user_phase=None
                         user_busy=False
+                        voice_id=None
                         quiet_since=time.monotonic()
                         await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
                         continue
@@ -718,6 +810,7 @@ class Transport:
                             user_busy=False
                             user_deadline=None
                             user_phase=None
+                            voice_id=None
                             quiet_since=time.monotonic()
                             self.out.discard_audio()
                             await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))

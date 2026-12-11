@@ -257,9 +257,9 @@ class TextInput(QDialog):
         if self.pending and (not d or d.transport is not self.pending):self.pending=None;self.error='接続が終了しました．入力は保持しています．'
         connected=bool(d and d.transport and d.ready)
         playing=bool(d and d.audio and d.audio.state()[0]);busy=bool(d and (d.progress.phase in BUSY_PHASES|{'listen','recognize'} or d.listening or playing or self.pending is not None))
-        ready=bool(connected and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not playing)
+        ready=bool(connected and d.progress.phase not in BUSY_PHASES and not playing)
         self.button.setEnabled(ready and self.pending is None and bool(self.entry.toPlainText().strip()))
-        self.stop_button.setEnabled(bool(connected and (busy or self.error.startswith('応答中のため未送信'))));self.entry.setReadOnly(self.pending is not None)
+        self.stop_button.setEnabled(bool(connected and (busy or self.error.startswith('未送信'))));self.entry.setReadOnly(self.pending is not None)
         status='送信処理中' if self.pending else ('音声で回答中' if playing else d.status.text() if d and d.transport and not ready else '入力できます' if ready else 'リアルタイムチャットを開始してください')
         self.status.setText(self.error or status)
         log = d.log if d else None
@@ -297,9 +297,14 @@ class TextInput(QDialog):
         except Exception as exc:
             self.pending=None
             self.error='送信失敗：'+str(exc);self.refresh()
-    def result(self,transport,accepted):
+    def result(self,transport,accepted,reason=""):
         if transport is not self.pending:return
         self.pending=None
         if accepted:self.error='';self.entry.clear()
-        else:self.error='応答中のため未送信です．再度送信してください．'
+        else:
+            labels={'voice_cleanup_pending':'音声認識の取り消し待ち','voice_input_pending':'音声入力待ち',
+                    'response_active':'応答生成中','response_requested':'応答開始待ち','interrupt_pending':'中断処理中',
+                    'tool_active':'ツール実行中','audio_turn_pending':'音声応答開始待ち','camera_active':'カメラ処理中',
+                    'audio_playing':'音声再生中','session_not_ready':'接続準備中','empty':'入力なし'}
+            self.error='未送信：'+labels.get(reason,'通信処理中')+'．再度送信してください．'
         self.refresh()
