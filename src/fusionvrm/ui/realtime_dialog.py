@@ -106,12 +106,12 @@ class RealtimeDialog(QDialog):
         self.window.config['realtime']={**self.window.config.get('realtime',{}),**common_config(self.config())};self.window.config['realtime_auto_start']=self.auto_start.isChecked()
         if self.window.save_view():self.status.setText('設定を保存しました')
         else:self.status.setText('設定の保存に失敗しました')
-    def start(self):
+    def start(self, *, reconnect=False, mic_muted=False):
         if self.transport or self.enrolling:return
         cfg=self.config();key=self.key.text().strip()
         try:
             if not key:raise ValueError('APIキーを入力してください')
-            if endpoint(cfg['url'],cfg['model']).startswith('ws://') and QMessageBox.question(self,'暗号化なし','APIキーと音声を暗号化せず送信します．接続しますか？')!=QMessageBox.StandardButton.Yes:return
+            if not reconnect and endpoint(cfg['url'],cfg['model']).startswith('ws://') and QMessageBox.question(self,'暗号化なし','APIキーと音声を暗号化せず送信します．接続しますか？')!=QMessageBox.StandardButton.Yes:return
             mic=self.devices['mic'].currentData();speaker=self.devices['speaker'].currentData()
             tools = session_audio.make_local_tools(self.window, cfg)
             cfg['local_preamble_gate']=True
@@ -145,7 +145,10 @@ class RealtimeDialog(QDialog):
                         self.system_log.appendPlainText(f"通知API: {cfg['proactive_host']}:{cfg['proactive_port']}")
                 except (OSError,ValueError) as e:
                     self.system_log.appendPlainText('通知API開始失敗: '+type(e).__name__+'（会話は継続）')
-            self.capture_worker=ChatCapture(self.audio,self.isolation,transport,not cfg['aec'] and cfg['mute_playback']);self.mic_muted=False;self.notice_playback=False;self.notice_received_at=0.;self.notice_priority='';self.capture_worker.start();self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.deadline=time.monotonic()+15
+            self.capture_worker=ChatCapture(self.audio,self.isolation,transport,not cfg['aec'] and cfg['mute_playback']);self.mic_muted=mic_muted;self.notice_playback=False;self.notice_received_at=0.;self.notice_priority='';
+            if mic_muted:self.capture_worker.set_muted(True)
+            self.capture_worker.start();self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.deadline=time.monotonic()+15
+            self.log.clear();self.listening=False;self.text_stream=None
             self.set_fields_enabled(False);self.status.setText('接続中');self.timer.start();transport.start();self.window.update_mode('chat')
         except Exception as e:
             self.stop();self.report_error(str(e))
@@ -158,6 +161,27 @@ class RealtimeDialog(QDialog):
         self.ctl.local_mouth(0)
         return session_audio.interrupt_audio(self.audio, t, self.response,
                                              self.system_log.appendPlainText)
+    def clear_conversation(self):
+        """End the old session before opening an independent conversation."""
+        old = self.transport
+        if old is None:
+            self.log.clear()
+            return True
+        muted = self.mic_muted
+        old.stop()
+        self.clear_audio()
+        joined = self.stop()
+        self.log.clear()
+        # WebSocket shutdown has a bounded close timeout. Never start a new
+        # session while the old transport or native capture worker is active.
+        if old.thread.is_alive():
+            old.thread.join(timeout=2)
+        if not joined or old.thread.is_alive():
+            self.report_error('旧セッションの終了待ちです．再度チャットを開始してください．')
+            return False
+        self.start(reconnect=True, mic_muted=muted)
+        return self.transport is not None
+
     def stop(self):
         self.preamble.clear()
         if self.event_server:self.event_server.close();self.event_server=None
@@ -183,6 +207,7 @@ class RealtimeDialog(QDialog):
         self.was_playing=False
         if self.owns_audio:self.character.stop();self.owns_audio=False
         self.set_fields_enabled(True);self.status.setText('停止');self.window.realtime_stopped()
+        return joined
     def set_fields_enabled(self,value):
         for w in [*self.fields.values(),*self.devices.values(),self.key,self.test_button,self.save_button,self.auto_start,self.enroll_button,self.delete_voice_button]:w.setEnabled(value)
         if value:
@@ -307,6 +332,8 @@ class RealtimeDialog(QDialog):
                 self.notice_playback=False
                 self.system_log.appendPlainText('応答エラー：'+str(r.get('status_details') or r.get('error') or '詳細なし')[:2000])
             if r['id']==self.response and r['id'] not in self.blocked:
+                if not e.get('local_touch') and not self.notice_playback and r.get('status')=='completed':
+                    self.log.record_usage(r.get('usage'))
                 self.response_done=True
                 if e.get('local_playback_gate'):self.preamble.arm(e['local_playback_gate'])
                 if r.get('status') in ('cancelled','failed'):

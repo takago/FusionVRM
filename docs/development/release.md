@@ -11,7 +11,7 @@ fusionvrm
 
 ```bash
 git diff --cached --stat
-git commit -m "Release v0.21.0"
+git commit -m "Release v0.21.1"
 git push origin main
 ```
 

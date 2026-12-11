@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent,QSize
 from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QPlainTextEdit,
-    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu)
+    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox)
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
@@ -133,6 +133,8 @@ class TextInput(QDialog):
         self.theme=icon_button('sun','ライト／ダーク切替',self.panel,self.toggle_theme);header.addWidget(self.theme)
         self.more=icon_button('more','チャット表示設定',self.panel,self.open_appearance);header.addWidget(self.more)
         self.hide_button=icon_button('close','チャットを閉じる',self.panel,self.hide);header.addWidget(self.hide_button);layout.addLayout(header)
+        stats=QHBoxLayout();self.tokens=QLabel('会話トークン数（概算）：0');self.tokens.setObjectName('secondary');self.tokens.setWordWrap(True);stats.addWidget(self.tokens,1)
+        self.clear_button=QPushButton('会話をクリア…');self.clear_button.setAutoDefault(False);self.clear_button.clicked.connect(self.clear_conversation);stats.addWidget(self.clear_button);layout.addLayout(stats)
         line=QFrame();line.setObjectName('headerLine');line.setFixedHeight(1);layout.addWidget(line)
         self.scroll=QScrollArea();self.scroll.setObjectName('chatScroll');self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(QFrame.Shape.NoFrame);self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);layout.addWidget(self.scroll,1)
         self.scroll.viewport().setObjectName('chatViewport');self.scroll.viewport().setAutoFillBackground(False)
@@ -243,7 +245,25 @@ class TextInput(QDialog):
         self.stop_button.setEnabled(busy);self.entry.setReadOnly(self.pending is not None)
         status='送信処理中' if self.pending else ('音声で回答中' if playing else d.status.text() if d and d.transport and not ready else '入力できます' if ready else 'リアルタイムチャットを開始してください')
         self.status.setText(self.error or status)
-        self.sync_messages(d.log if d else None,name,(id(d),p.get('id'),name))
+        log = d.log if d else None
+        label = log.token_label() if log else '会話トークン数（概算）：0'
+        if self.tokens.text() != label:
+            self.tokens.setText(label)
+        self.tokens.setToolTip('API値は直近の応答の入力＋出力トークン数（累積ではありません）．概算値は会話テキストのみで，システム指示・ツール・画像等は含みません．上限は不明です．')
+        self.clear_button.setEnabled(bool(d and (d.transport or log.entries)))
+        self.sync_messages(log,name,(id(d),p.get('id'),name))
+    def clear_conversation(self):
+        d = self.window.realtime_dialog
+        if not d:
+            return
+        if QMessageBox.question(self, '会話をクリア', '現在の会話履歴を消去します．応答・音声再生は停止し，接続中の場合は新しいセッションを開始します．よろしいですか？') != QMessageBox.StandardButton.Yes:
+            return
+        self.pending = None
+        self.error = ''
+        if not d.clear_conversation():
+            self.error = d.status.text()
+        self.refresh()
+
     def submit(self):
         self.error='';self.refresh();text=self.entry.toPlainText().strip()
         if not self.button.isEnabled() or not text:return
