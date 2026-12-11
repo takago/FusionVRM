@@ -28,6 +28,7 @@ class TouchPhysicsSettings(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(self.defaults)
         layout.addWidget(buttons)
     def defaults(self):
-        for name, field in self.fields.items(): field.setValue(physics_settings({})[name])
+        defaults = physics_settings({})
+        for name, field in self.fields.items(): field.setValue(defaults[name])
     def options(self):
         return {name: field.value() for name, field in self.fields.items()}

@@ -28,12 +28,9 @@ def preferred_camera(settings):
     raise ValueError('カメラがありません')
 
 
-def decode_preview(header,data):
-    # QImage is reentrant; decode outside the GUI thread. Never use QPixmap here.
-    return header,QImage.fromData(data)
-
 def decode_capture(header,data):
-    return header,data,QImage.fromData(data),attachment_event(data,'image/jpeg')
+    if QImage.fromData(data).isNull():raise ValueError('Invalid camera frame')
+    return header,attachment_event(data,'image/jpeg')
 
 class CameraController(QObject):
     def __init__(self,owner):
@@ -45,7 +42,7 @@ class CameraController(QObject):
             self.settings.remove(key)
         self.settings.sync()
         self.camera=None;self.camera_id=None;self.camera_health=None
-        self.next_probe=0.;self.sequence=0;self.preview_future=None;self.capture_future=None
+        self.next_probe=0.;self.probe_future=None;self.capture_future=None
         self.capture_request=None;self.pending=None
         self.capture_sound=None;self.capture_pcm=capture_pcm()
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(67)
@@ -65,7 +62,7 @@ class CameraController(QObject):
             if self.camera:self.stop_camera()
             self.settings.setValue('camera_id',device_id);self.settings.sync()
             self.camera=CameraProcess(device_id);self.camera_id=device_id
-            self.camera_health=CameraHealth(time.monotonic());self.next_probe=0.;self.sequence=0
+            self.camera_health=CameraHealth(time.monotonic());self.next_probe=0.
             self.owner.camera_permission_changed()
         except Exception as e:self.camera_failed('カメラを利用できません（'+str(e)+'）')
 
@@ -81,7 +78,7 @@ class CameraController(QObject):
         self.camera_id=None;self.camera_health=None;self.next_probe=0.
         self.owner.camera_permission_changed()
         self.fail_capture('Camera stopped')
-        probe,self.preview_future=self.preview_future,None
+        probe,self.probe_future=self.probe_future,None
         if probe:probe.cancel()
         if camera:camera.close()
 
@@ -97,7 +94,7 @@ class CameraController(QObject):
         if not self.camera_ready() or self.pending or self.capture_request:raise ValueError('Camera unavailable or busy')
         session=self.owner.active_realtime()
         if not session or not session.ready:raise ValueError('Realtime not connected')
-        if self.preview_future:self.preview_future.cancel();self.preview_future=None
+        if self.probe_future:self.probe_future.cancel();self.probe_future=None
         self.capture_future=self.camera.request('CAPTURE',transform=decode_capture)
         self.capture_request=(future,time.monotonic(),session.transport)
 
@@ -107,9 +104,8 @@ class CameraController(QObject):
         f,self.capture_future=self.capture_future,None
         if future.done() or not future.set_running_or_notify_cancel():return
         try:
-            header,data,image,event=f.result()
-            if image.isNull() or not self.camera_health or not self.camera_health.accept(header,True,time.monotonic()):raise ValueError('Invalid or stale camera frame')
-            self.sequence=self.camera_health.sequence
+            header,event=f.result()
+            if not self.camera_health or not self.camera_health.accept(header,True,time.monotonic()):raise ValueError('Invalid or stale camera frame')
             self.play_capture_sound()
             session=self.owner.active_realtime()
             if not session or not session.ready or session.transport is not transport:raise ValueError('Realtime session changed')
@@ -148,20 +144,19 @@ class CameraController(QObject):
             if future.cancelled():self.fail_capture('Capture cancelled')
             elif self.capture_future and self.capture_future.done():self.finish_capture()
             elif now-requested>2.8:self.fail_capture('No fresh camera frame')
-        if self.preview_future and self.preview_future.done():
-            f,self.preview_future=self.preview_future,None
+        if self.probe_future and self.probe_future.done():
+            f,self.probe_future=self.probe_future,None
             try:
-                header,image=f.result();health=self.camera_health
+                header,payload=f.result();health=self.camera_health
                 first=health is not None and health.last_frame is None
-                if health and not health.expired(time.monotonic()) and health.accept(header,not image.isNull(),time.monotonic()):
-                    self.sequence=health.sequence
+                if health and not health.expired(time.monotonic()) and health.accept(header,header.get('ok') is True and not payload,time.monotonic()):
                     if first:self.owner.camera_permission_changed()
             except Exception:pass
         if self.camera and self.camera_health.expired(time.monotonic()):
             self.camera_failed('カメラを利用できません（映像取得タイムアウト）')
-        if self.camera and not self.preview_future and not self.capture_request and now>=self.next_probe:
+        if self.camera and not self.probe_future and not self.capture_request and now>=self.next_probe:
             self.next_probe=now+.5
-            try:self.preview_future=self.camera.request('FRAME',after_seq=self.sequence,transform=decode_preview)
+            try:self.probe_future=self.camera.request('PROBE',after_seq=self.camera_health.sequence)
             except Exception:self.camera_failed('カメラを利用できません（取得失敗）')
         if self.pending:
             session=self.owner.active_realtime()

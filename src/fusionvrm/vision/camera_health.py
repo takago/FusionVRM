@@ -1,4 +1,4 @@
-"""Camera readiness is based on decoded, fresh frames, never process creation."""
+"""Camera readiness is based on locally validated, fresh frames, never process creation."""
 
 class CameraHealth:
     TIMEOUT = 3.0

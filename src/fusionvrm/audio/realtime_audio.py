@@ -1,7 +1,6 @@
 """PortAudio streams, bounded queues and stateful sample-rate conversion."""
 import threading
 import queue
-import math
 import time
 from collections import deque
 from fusionvrm.audio.echo_reference import MonitorReference, CAPTURE_HOLD

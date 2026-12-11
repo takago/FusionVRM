@@ -2,9 +2,10 @@
 import re
 from fusionvrm.board.settings import board_settings
 from fusionvrm.board.icons import vector_icon
+from fusionvrm.ui.window_controls import CornerGrip, position_grips
 from collections import deque
-from PySide6.QtCore import Qt, QUrl, QTimer, QPoint, QEvent, QRect, QSize
-from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence, QPainter, QPen
+from PySide6.QtCore import Qt, QUrl, QTimer, QEvent, QRect, QSize
+from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QHBoxLayout, QLabel, QWidget, QFrame, QMenu, QCheckBox, QSlider
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -48,34 +49,6 @@ class BoardPage(QWebEnginePage):
     def createWindow(self, kind):
         return None
 
-
-class CornerGrip(QWidget):
-    def __init__(self, board, left, top):
-        super().__init__(board);self.board=board;self.left=left;self.top=top;self.start=None
-        self.setFixedSize(18,18);self.setCursor(Qt.CursorShape.SizeFDiagCursor if left==top else Qt.CursorShape.SizeBDiagCursor)
-        self.setMouseTracking(True)
-    def enterEvent(self,event):self.update();super().enterEvent(event)
-    def leaveEvent(self,event):self.update();super().leaveEvent(event)
-    def paintEvent(self,event):
-        painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.translate(0 if self.left else self.width(),0 if self.top else self.height())
-        painter.scale(1 if self.left else -1,1 if self.top else -1)
-        pen=QPen(QColor(220,240,250,220 if self.underMouse() else 110),1.25)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap);painter.setPen(pen)
-        for n in (9,13,17):painter.drawLine(3,n,n,3)
-    def mousePressEvent(self,event):
-        if event.button()!=Qt.MouseButton.LeftButton:return
-        edges=(Qt.Edge.LeftEdge if self.left else Qt.Edge.RightEdge)|(Qt.Edge.TopEdge if self.top else Qt.Edge.BottomEdge)
-        handle=self.board.windowHandle()
-        if handle and handle.startSystemResize(edges):event.accept();return
-        self.start=(event.globalPosition().toPoint(),self.board.geometry());event.accept()
-    def mouseMoveEvent(self,event):
-        if self.start is None or not event.buttons() & Qt.MouseButton.LeftButton:return
-        point,r=self.start;delta=event.globalPosition().toPoint()-point
-        w=max(self.board.minimumWidth(),r.width()+(-delta.x() if self.left else delta.x()))
-        h=max(self.board.minimumHeight(),r.height()+(-delta.y() if self.top else delta.y()))
-        self.board.setGeometry(r.x()+r.width()-w if self.left else r.x(),r.y()+r.height()-h if self.top else r.y(),w,h);event.accept()
-    def mouseReleaseEvent(self,event):self.start=None;event.accept()
 
 class MiniBrowser(QWidget):
     """Native floating browser. No screen capture or synthetic browser input."""
@@ -184,8 +157,7 @@ class MiniBrowser(QWidget):
         self.geometry_settings.sync()
 
     def position_grips(self):
-        for grip in getattr(self,'grips',[]):
-            grip.move(0 if grip.left else self.width()-grip.width(),0 if grip.top else self.height()-grip.height());grip.raise_()
+        position_grips(self)
     def board_menu(self,pos):
         menu=QMenu(self);menu.addAction('ボードを非表示',self.hide_board);menu.addAction('位置リセット',self.reset_position);menu.exec(self.handle.mapToGlobal(pos))
     def save_board_geometry(self):

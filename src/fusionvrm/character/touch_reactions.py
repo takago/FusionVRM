@@ -1,7 +1,7 @@
 """Local, bounded touch settings; phrases are data, never tool instructions."""
 import json
 import random
-import math
+from fusionvrm.core.numbers import bounded_float
 
 REGIONS = {
     'head': ('頭', 'happy', ['なでてくれるの？', 'えへへ．']),
@@ -42,10 +42,7 @@ def touch_settings(profile):
     result=DEFAULT_SETTINGS.copy()
     if raw.get('mode') in ('fixed','ai','mixed'):result['mode']=raw['mode']
     for key,lo,hi in [('dwell',0.1,2.0),('interval',0.0,30.0)]:
-        try:
-            v=float(raw.get(key,result[key]))
-            if math.isfinite(v):result[key]=round(max(lo,min(hi,v)),1)
-        except (ValueError,TypeError,OverflowError):pass
+        result[key]=round(bounded_float(raw.get(key),result[key],lo,hi),1)
     if isinstance(raw.get('context'),bool):result['context']=raw['context']
     return result
 

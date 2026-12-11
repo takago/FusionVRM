@@ -1,26 +1,22 @@
 """Non-modal text chat, using the same Realtime session as voice conversation."""
 from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent,QSize
-from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor,QPainter,QPen
+from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QPlainTextEdit,
     QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu)
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
 from fusionvrm.ui.chat_geometry import bubble_width
-from fusionvrm.board.board import CornerGrip
+from fusionvrm.ui.window_controls import CornerGrip, position_grips
 from fusionvrm.board.icons import vector_icon
 from fusionvrm.ui.chat_style import chat_palette, chat_stylesheet, normalize_opacity
 
 
 class ChatGrip(CornerGrip):
     """Same resize behavior as the board, with theme-aware lines."""
-    def paintEvent(self,event):
-        painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.translate(0 if self.left else self.width(),0 if self.top else self.height())
-        painter.scale(1 if self.left else -1,1 if self.top else -1)
+    def grip_color(self):
         color=QColor(chat_palette(self.board.dark)['muted']);color.setAlpha(225 if self.underMouse() else 135)
-        pen=QPen(color,1.25);pen.setCapStyle(Qt.PenCapStyle.RoundCap);painter.setPen(pen)
-        for n in (9,13,17):painter.drawLine(3,n,n,3)
+        return color
 
 
 class DragHeader(QWidget):
@@ -141,7 +137,7 @@ class TextInput(QDialog):
         self.scroll=QScrollArea();self.scroll.setObjectName('chatScroll');self.scroll.setWidgetResizable(True);self.scroll.setFrameShape(QFrame.Shape.NoFrame);self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);layout.addWidget(self.scroll,1)
         self.scroll.viewport().setObjectName('chatViewport');self.scroll.viewport().setAutoFillBackground(False)
         self.messages=QWidget();self.messages.setObjectName('messages');self.messages.setAutoFillBackground(False);self.message_layout=QVBoxLayout(self.messages);self.message_layout.setContentsMargins(2,8,2,8);self.message_layout.setSpacing(12)
-        self.empty=QLabel('メッセージを送って会話を始めましょう．');self.empty.setWordWrap(True);self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter);self.empty.setObjectName('secondary');self.message_layout.addWidget(self.empty);self.message_layout.addStretch(1);self.scroll.setWidget(self.messages);self.messages.setAutoFillBackground(False);self.scroll.viewport().installEventFilter(self)
+        self.empty=QLabel('メッセージを送って会話を始めましょう．');self.empty.setWordWrap(True);self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter);self.empty.setObjectName('secondary');self.message_layout.addWidget(self.empty);self.message_layout.addStretch(1);self.scroll.setWidget(self.messages);self.scroll.viewport().installEventFilter(self)
         scroll=self.scroll.verticalScrollBar();scroll.rangeChanged.connect(self.scroll_range_changed);scroll.sliderPressed.connect(self.pause_follow);scroll.actionTriggered.connect(self.pause_follow)
         self.status=QLabel();self.status.setWordWrap(True);self.status.setObjectName('secondary');layout.addWidget(self.status)
         composer=QFrame();composer.setObjectName('composer');cl=QVBoxLayout(composer);cl.setContentsMargins(10,8,10,8);cl.setSpacing(6)
@@ -174,8 +170,7 @@ class TextInput(QDialog):
     def set_opacity(self,value):
         self.opacity=normalize_opacity(value);self.settings.setValue('opacity',self.opacity);self.apply_theme()
     def position_grips(self):
-        for grip in getattr(self,'grips',[]):
-            grip.move(0 if grip.left else self.width()-grip.width(),0 if grip.top else self.height()-grip.height());grip.raise_()
+        position_grips(self)
     def resize_entry(self):
         height=max(55,min(160,round(self.entry.document().size().height()*self.entry.fontMetrics().lineSpacing()+14)))
         self.entry.setFixedHeight(height)

@@ -31,10 +31,10 @@ def window():
     names={'toggle_camera','start_camera','stop_camera','camera_failed','camera_ready','tick','request_capture','finish_capture','fail_capture','on_event'}
     methods=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in names]
     camera=MagicMock();camera.process.poll.return_value=None
-    clock=[10.];ns={'CameraProcess':lambda _:camera,'CameraHealth':CameraHealth,'QImage':lambda:None,'time':SimpleNamespace(monotonic=lambda:clock[0]),'decode_preview':None,'decode_capture':None,'camera_devices':lambda:[('device','A'),('device2','B')],'preferred_camera':lambda settings:'device'}
+    clock=[10.];ns={'CameraProcess':lambda _:camera,'CameraHealth':CameraHealth,'time':SimpleNamespace(monotonic=lambda:clock[0]),'decode_capture':None,'camera_devices':lambda:[('device','A'),('device2','B')],'preferred_camera':lambda settings:'device'}
     exec(compile(ast.Module(body=methods,type_ignores=[]),str(source),'exec'),ns)
     owner=MagicMock();owner.active_realtime.return_value=SimpleNamespace(ready=True,transport=object())
-    w=SimpleNamespace(camera=None,camera_id=None,camera_health=None,next_probe=0.,settings=MagicMock(),owner=owner,capture_request=None,capture_future=None,preview_future=None,pending=None,play_capture_sound=MagicMock())
+    w=SimpleNamespace(camera=None,camera_id=None,camera_health=None,next_probe=0.,settings=MagicMock(),owner=owner,capture_request=None,capture_future=None,probe_future=None,pending=None,play_capture_sound=MagicMock())
     states=[];owner.camera_permission_changed.side_effect=lambda:states.append(w.camera_ready())
     w.states=states
     for name in names:setattr(w,name,MethodType(ns[name],w))
@@ -48,8 +48,8 @@ def test_hidden_camera_waits_for_frame_then_detects_loss(window):
     assert w.states==[False]
     with pytest.raises(ValueError):w.request_capture(Future())
     f=Future();camera.request.return_value=f
-    w.tick();camera.request.assert_called_once()
-    f.set_result((header(10.1),SimpleNamespace(isNull=lambda:False)))
+    w.tick();camera.request.assert_called_once_with('PROBE',after_seq=0)
+    f.set_result((dict(header(10.1),ok=True),b''))
     clock[0]=10.2;w.tick()
     assert w.camera_ready()
     assert w.states==[False,True]
@@ -68,8 +68,8 @@ def test_camera_failure_never_grants_permission(window,failure):
     if failure=='exit':camera.process.poll.return_value=1;w.tick()
     elif failure=='timeout':clock[0]=13.1;w.tick()
     elif failure=='invalid':
-        f=Future();f.set_result((header(10.1),SimpleNamespace(isNull=lambda:True)))
-        w.preview_future=f;clock[0]=10.2;w.tick();assert not w.camera_ready()
+        f=Future();f.set_result((dict(header(10.1),ok=True),b'unexpected payload'))
+        w.probe_future=f;clock[0]=10.2;w.tick();assert not w.camera_ready()
         clock[0]=13.2;w.tick()
     elif failure=='cancel':w.toggle_camera()
     assert w.camera is None and not w.camera_ready()
@@ -78,7 +78,7 @@ def test_camera_failure_never_grants_permission(window,failure):
 
 def ready_camera(w,camera,clock):
     w.start_camera('device');f=Future();camera.request.return_value=f;w.tick()
-    f.set_result((header(10.1),SimpleNamespace(isNull=lambda:False)))
+    f.set_result((dict(header(10.1),ok=True),b''))
     clock[0]=10.2;w.tick();assert w.camera_ready()
 
 
@@ -95,7 +95,7 @@ def test_device_menu_select_on_and_switch(window):
 def test_headless_capture_sound_and_ack(window):
     w,camera,clock,ns=window;ready_camera(w,camera,clock)
     captured=Future();camera.request.return_value=captured;reply=Future();w.request_capture(reply)
-    clock[0]=10.4;captured.set_result((header(10.3,2),b'jpeg',SimpleNamespace(isNull=lambda:False),{'event_id':'photo'}));w.tick()
+    clock[0]=10.4;captured.set_result((header(10.3,2),{'event_id':'photo'}));w.tick()
     assert reply.result()['local_camera'] is True
     w.play_capture_sound.assert_called_once();assert w.pending
     transport=w.owner.active_realtime.return_value.transport

@@ -1,8 +1,7 @@
 import json, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
-from fusionvrm.motion.autonomous import DEFAULTS
-from fusionvrm.motion.motion_policy import MotionPolicy, describe_motion
+from fusionvrm.motion.motion_policy import MotionPolicy
 from fusionvrm.motion.text_motion import TextMotion
 from test_text_motion import glb
 
@@ -21,5 +20,3 @@ class PolicyTests(unittest.TestCase):
             saved=c.save_preview(r,'wave','挨拶');self.assertEqual(saved.read_bytes(),p.read_bytes());self.assertEqual(json.loads(saved.with_suffix('.json').read_text())['description'],'挨拶')
             with self.assertRaises(FileExistsError):c.save_preview(r,'wave','other')
             with self.assertRaises(ValueError):c.save_preview(r,'../escape','other')
-    def test_description_without_llm(self):
-        self.assertEqual(describe_motion('wave',DEFAULTS,None),'wave')

@@ -8,11 +8,39 @@ from datetime import datetime
 from fusionvrm.vision.camera_ipc import LatestFrame, send_packet, receive_packet, MAX_FRAME
 
 
+def camera_reply(command, sample, backend, encode_capture):
+    """Validate the frame locally; only a capture needs encoded image bytes."""
+    seq, ns, stamp, frame = sample
+    image = frame.toImage()
+    if image.isNull():
+        raise ValueError('Invalid camera frame')
+    data = b''
+    if command == 'CAPTURE':
+        image, data = encode_capture(image, stamp)
+    return dict(ok=True, sequence=seq, acquired_ns=ns, stamp=stamp,
+                width=image.width(), height=image.height(), backend=backend), data
+
+
 def main():
     from PySide6.QtCore import Qt, QTimer, QBuffer, QIODevice, QRectF
     from PySide6.QtGui import QGuiApplication, QPainter
     from PySide6.QtMultimedia import QCamera, QMediaDevices, QMediaCaptureSession, QVideoSink
     from fusionvrm.vision.timestamp import draw_timestamp
+    def encode_capture(image, stamp):
+        limit = 1280
+        if max(image.width(), image.height()) > limit:
+            image = image.scaled(limit, limit, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        painter = QPainter(image)
+        draw_timestamp(painter, QRectF(image.rect()), stamp)
+        painter.end()
+        for quality in (90, 70, 50):
+            buf = QBuffer(); buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            if image.save(buf, 'JPEG', quality):
+                data = bytes(buf.data())
+                if len(data) <= MAX_FRAME:
+                    return image, data
+        raise ValueError('Camera frame exceeds size limit')
+
     path, device_id, parent = sys.argv[1:4]
     app = QGuiApplication([sys.argv[0]])
     device = next((d for d in QMediaDevices.videoInputs() if bytes(d.id()).hex()==device_id),None)
@@ -56,22 +84,11 @@ def main():
                 conn.settimeout(2.5)
                 try:
                     request,_=receive_packet(conn);cmd=request.get('command')
-                    if cmd not in ('FRAME','CAPTURE'):raise ValueError('Unknown camera command')
-                    after=max(time.monotonic_ns(),int(request.get('requested_ns',0))) if cmd=='CAPTURE' else None
-                    seq,ns,stamp,frame=latest.get(after_ns=after,after_seq=int(request.get('after_seq',0)),timeout=1.8 if cmd=='CAPTURE' else .3)
-                    image=frame.toImage()
-                    if image.isNull():raise ValueError('Invalid camera frame')
-                    limit=1280 if cmd=='CAPTURE' else 960
-                    if max(image.width(),image.height())>limit:image=image.scaled(limit,limit,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
-                    if cmd=='CAPTURE':
-                        p=QPainter(image);draw_timestamp(p,QRectF(image.rect()),stamp);p.end()
-                    for quality in (90 if cmd=='CAPTURE' else 75,70,50):
-                        buf=QBuffer();buf.open(QIODevice.OpenModeFlag.WriteOnly)
-                        if image.save(buf,'JPEG',quality):
-                            data=bytes(buf.data())
-                            if len(data)<=MAX_FRAME:break
-                    else:raise ValueError('Camera frame exceeds size limit')
-                    send_packet(conn,dict(ok=True,sequence=seq,acquired_ns=ns,stamp=stamp,width=image.width(),height=image.height(),backend=backend),data)
+                    if cmd not in ('PROBE','CAPTURE'):raise ValueError('Unknown camera command')
+                    capture=cmd=='CAPTURE'
+                    after=max(time.monotonic_ns(),int(request.get('requested_ns',0))) if capture else None
+                    sample=latest.get(after_ns=after,after_seq=int(request.get('after_seq',0)),timeout=1.8 if capture else .3)
+                    send_packet(conn,*camera_reply(cmd,sample,backend,encode_capture))
                 except Exception as exc:
                     try:send_packet(conn,dict(ok=False,error=str(exc)[:200]))
                     except OSError:pass

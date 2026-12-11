@@ -5,7 +5,6 @@ import subprocess
 import threading
 import time
 import urllib.request
-from pathlib import Path
 from fusionvrm.audio.lipsync import mouth_level
 
 from fusionvrm.core.paths import DATA_DIR as ROOT

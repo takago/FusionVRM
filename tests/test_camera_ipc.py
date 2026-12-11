@@ -38,3 +38,28 @@ def test_v4l2_drains_old_and_corrupt_buffers_until_eagain():
     last=drain_ready(dequeue,lambda b:released.append(b.index))
     assert last.index==4 and sorted(released)==[0,1,2,3]
     assert drain_ready(dequeue,lambda b:None) is None
+
+
+def test_probe_validates_without_encoding_or_payload():
+    from fusionvrm.vision.camera_worker import camera_reply
+    from unittest.mock import Mock
+    image=Mock();image.isNull.return_value=False;image.width.return_value=640;image.height.return_value=480
+    frame=Mock();frame.toImage.return_value=image;encode=Mock()
+    sample=(1,123,'stamp',frame)
+    header,payload=camera_reply('PROBE',sample,'mock',encode)
+    assert header==dict(ok=True,sequence=1,acquired_ns=123,stamp='stamp',width=640,height=480,backend='mock')
+    assert payload==b''
+    encode.assert_not_called();frame.toImage.assert_called_once()
+    image.isNull.return_value=True
+    with pytest.raises(ValueError,match='Invalid camera frame'):
+        camera_reply('PROBE',sample,'mock',encode)
+    encode.assert_not_called()
+
+
+def test_capture_still_encodes_and_returns_image():
+    from fusionvrm.vision.camera_worker import camera_reply
+    from unittest.mock import Mock
+    image=Mock();image.isNull.return_value=False;image.width.return_value=1280;image.height.return_value=720
+    frame=Mock();frame.toImage.return_value=image;encode=Mock(return_value=(image,b'jpeg'))
+    header,payload=camera_reply('CAPTURE',(2,456,'stamp',frame),'mock',encode)
+    encode.assert_called_once_with(image,'stamp');assert payload==b'jpeg' and header['sequence']==2

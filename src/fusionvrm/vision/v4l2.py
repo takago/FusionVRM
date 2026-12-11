@@ -2,7 +2,6 @@
 Uses the generic Linux ioctl ABI on 64-bit x86/ARM. No extra packages.
 """
 import ctypes as C
-import errno
 import fcntl
 import mmap
 import os
