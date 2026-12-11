@@ -3,3 +3,5 @@ recursive-include src/fusionvrm/resources *
 include package.json package-lock.json index.html
 recursive-include renderer *.js
 recursive-include tools *.py
+include VERSION Makefile setup.sh build.sh
+recursive-include tools *.sh

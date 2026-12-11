@@ -23,9 +23,10 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 - **キャラクター管理**：複数のVRMモデル，性格，話し方，音声を登録し，メニューから切り替え．
 - **リアルタイム音声対話**：OpenAI互換Realtime APIを利用した会話，リップシンク，WebRTC AEC3によるエコー除去（PC再生音のモニター参照に対応）．
 - **テキスト対話**：キャラクターの左ダブルクリックまたは右クリックメニューの「テキスト対話…」から入力し，音声対話と同じRealtimeセッションで音声回答を受け取れます．
-- **登録話者音声抽出**：VoxLock（INT8・CPU）により登録した話者の音声を抽出．
+- **登録話者音声抽出**：VoxLock（CPU・対応環境ではCUDA）により登録した話者の音声を抽出．
 - **音声入力テスト**：マイク，AEC3，VoxLock，ローカルVADの比較・試聴・WAV保存．
 - **PC音声連動**：PCの再生音声に合わせたリップシンクと，発話内容に応じた表情・身体動作．
+- **床クリック移動**：透過グリッド上の任意地点へ歩行し，モーション終了後の位置・姿勢を保持．
 - **AIモーション**：Text-to-VRMAによる自然言語からの身体動作の毎回新規生成．登録済みVRMAは手動で再生可能．
 - **デスクトップ描画**：X11環境で全モニターを覆う単一の透明な描画空間を利用し，モニター間を移動できるキャラクター表示．
 - **自然な頭上ステータス**：発声検出時は「聴いています」，発声終了後は「音声を認識中」を即時表示．思考中は「うーん」「えーと」などをランダムに表示し，通常の待機動作を維持．
@@ -38,7 +39,7 @@ FusionVRMは，VRMキャラクターをデスクトップ上に表示し，AIと
 
 ## 動作環境
 
-Linux Mint（X11推奨），Python 3.12推奨（3.11以上）を想定しています．FusionVRM本体にCUDAやPyTorchは不要です．会話LLM，STT，TTS，モーション生成は別途用意するAPIサーバで実行します．VoxLockとローカルSilero VADはCPUで実行します．
+Linux Mint（X11推奨），Python 3.12推奨（3.11以上）を想定しています．FusionVRM本体にCUDAやPyTorchは不要です．会話LLM，STT，TTS，モーション生成は別途用意するAPIサーバで実行します．VoxLockはCPUまたは対応するCUDA環境で実行でき，ローカルSilero VADはCPUで実行します．
 
 ### 必要な外部サービス
 
@@ -98,7 +99,7 @@ xdg-open ~/.local/share/fusionvrm/characters/
 cp ~/Downloads/avatar.vrm ~/.local/share/fusionvrm/characters/
 ```
 
-既存の別のフォルダにあるVRMを直接選択することもできます．ファイルは自動コピーされないため，選択後に移動・削除しないでください．
+既存の別のフォルダにあるVRMを直接選択することもできます．VRMは専用フォルダにコピーして管理されます．
 
 旧版から移行する場合は，旧版を終了してバックアップを取り，初期化やGUI起動より先に次を実行してください（旧版の実際のパスに読み替えます）．
 
@@ -224,28 +225,52 @@ pipx uninstall fusionvrm
 
 ## 開発者向け
 
-一般利用者向けのpipx導入とは異なり，開発にはNode.jsとnpmが必要です（Node.js 22推奨）．
+開発にはPython 3.11以上（3.12推奨），Node.js 22（npm），GNU Make，pipxおよび上記のOS依存ライブラリが必要です．一般利用者にはMakeやNode.jsは不要です．
 
 ```bash
+sudo apt install make
 git clone https://github.com/takago/FusionVRM.git
 cd FusionVRM
-./setup.sh
-source .venv/bin/activate
-python main.py
+make
+make run
 ```
 
-`setup.sh` はPython依存関係，VoxLock標準モデル，npm依存関係，レンダラー，ローカルVADモデルを準備します．VAD取得を省く場合は `./setup.sh --no-vad` を利用できます．
+`make` は従来の `setup.sh` を実行します．仮想環境の手動activateは不要です．
 
-ソースを変更し，動作確認が済んだら次を実行します．
+| コマンド | 内容 |
+|---|---|
+| `make` / `make setup` | 開発環境の構築・更新，レンダラー生成 |
+| `make run` | 開発版の起動 |
+| `make build` | レンダラーと配布用Wheelの生成・検査 |
+| `make install` | ビルド後，生成したWheelをpipxへ導入 |
+| `make test` | JavaScript・Pythonテスト |
+| `make stage` | レンダラーの検査，Git登録，差分表示 |
+| `make release` | ビルド → pipx導入 → Git登録・差分表示 |
+| `make help` | コマンド一覧 |
+
+初回のPythonテスト前に `.venv/bin/python -m pip install pytest` を実行してください．CPU限定・VAD取得省略は `make setup SETUP_ARGS="--cpu --no-vad"`，起動引数は `make run RUN_ARGS="--no-monitor"` のように指定できます．
+
+### 公開手順
+
+開発版を終了した後，次を実行します．
 
 ```bash
-./build.sh && pipx install --force .
-git add -A
-git add -f package-lock.json src/fusionvrm/resources/dist/
-git status
+make test
+make release
+fusionvrm
 ```
 
-`build.sh` はレンダラーとPython wheelを生成します．npmのオプション依存関係に関する不整合を避けるため `npm install --include=optional` を使用しています．GitHubからpipxで導入できるよう，`package-lock.json` とビルド済みレンダラーを必ずコミットしてください．ソースZIPにはこれらを含まない場合があります．詳しくは [開発環境の構築](docs/development/setup.md) と [テスト・配布](docs/development/release.md) を参照してください．
+pipx版の動作確認後に終了し，登録内容を確認してからコミット・pushします．
+
+```bash
+git diff --cached --stat
+git commit -m "Release v0.18.8"
+git push origin main
+```
+
+`make release` はコミットやpushを実行しません．既存のpipx版を上書きし，Gitの変更（未追跡ファイルを含む）をステージします．APIキーや個人用設定・素材が含まれていないことを必ず確認してください．VoxLockやデスクトップメニューの設定は必要時のみ実行します．
+
+`setup.sh` と `build.sh` は従来どおり直接利用できます．ビルド済みレンダラーと `package-lock.json` はGitHubからのpipx導入に必要です．`make stage` で強制登録します．ソースZIPにはこれらを含まない場合があります．詳細は [開発環境の構築](docs/development/setup.md) と [テスト・配布](docs/development/release.md) を参照してください．
 
 ## ドキュメント
 
@@ -339,11 +364,11 @@ X11のデスクトップステージ（標準起動）で，トレイまたは�
 
 両モードでVRMA終了時の水平移動を保持します．自動歩行帰還は行いません．ワールド座標に反映するのは水平移動のみです．モーション終了時の骨格姿勢は保持します．移動モードをOFFにすると現在の歩行を停止し，グリッドを消して通常表示へ戻ります．自動帰還は行いません．「グリッドの原点へ歩いて戻る」も利用できます．起動時は従来どおりデスクトップモードです．コンパクトウィンドウではグリッド移動モードを利用できません．
 
-歩行エンジンはVRM-Walk-Test v0.2.0と同じ three-procedural-locomotion v0.11.1 を利用します．アップデート後は `npm install --include=optional` と `npm run build` を実行してください．GitHubからの依存取得が必要です．
+歩行エンジンはVRM-Walk-Test v0.2.0と同じ three-procedural-locomotion v0.11.1 を利用します．開発用ソースの更新後は `make setup` または `make build` を実行してください．一般利用者のpipx版では不要です．GitHubからの依存取得が必要です．
 
 ### v0.18.2 歩行制御の修正
 
-独自の旋回角・速度制御を使用せず，VRM-Walk-Testと同じ moveTo() を使用します．歩行開始時の位置・向きを固定座標系として扱い，目的地と歩行結果を相互変換します．歩行中は待機姿勢・視線の上書きを停止します．実VRMによる動作確認は未実施です．
+独自の旋回角・速度制御を使用せず，VRM-Walk-Testと同じ moveTo() を使用します．歩行開始時の位置・向きを固定座標系として扱い，目的地と歩行結果を相互変換します．歩行中は待機姿勢・視線の上書きを停止します．
 
 ### v0.18.3 位置操作メニューの整理
 
@@ -357,10 +382,6 @@ VRMA・歩行終了時の骨格姿勢を保持し，待機モーションによ�
 
 デスクトップモードでも移動モードでもVRMA終了時の位置と姿勢を保持します．モード切替による自動帰還も廃止しました．明示的な原点への歩行・位置リセットは従来どおりです．
 
-### v0.18.7 キャラクター中心のカメラ旋回
-
-デスクトップモードの自動ヨー揺らぎは，キャラクターの現在位置を中心とする微小Orbitに変更しました．画面上の基準位置を追従・再センタリングせず，従来の最大±6度の揺らぎを維持します．歩行・VRMA再生・姿勢補間中は揺らぎを減衰させ，移動モードでは自動旋回を無効にします．手動カメラ操作は従来どおりです．
-
 ### v0.18.6 AIモーションの切替改善
 
 - 次のユーザ指示モーションの生成・読み込み中は現在の動作を維持する．
@@ -368,3 +389,7 @@ VRMA・歩行終了時の骨格姿勢を保持し，待機モーションによ�
 - AIモーションの姿勢補間を0.6秒に延長し，補間前の評価済み骨格を保持する．
 - 再生開始・終了通知をコマンドIDで識別し，古い終了通知を無視する．開始・終了・中断理由をAIモーションログに記録する．
 - 停止時は現在の姿勢を維持し，明示的な姿勢リセット時のみAポーズに戻る．歩行エンジンは変更しない．
+
+### v0.18.7 キャラクター中心のカメラ旋回
+
+デスクトップモードの自動ヨー揺らぎは，キャラクターの現在位置を中心とする微小Orbitに変更しました．画面上の基準位置を追従・再センタリングせず，従来の最大±6度の揺らぎを維持します．歩行・VRMA再生・姿勢補間中は揺らぎを減衰させ，移動モードでは自動旋回を無効にします．手動カメラ操作は従来どおりです．

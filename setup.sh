@@ -36,7 +36,6 @@ if ! .venv/bin/voxlock download; then
     echo "VoxLockモデルの取得に失敗しました．後で .venv/bin/voxlock download を実行してください．" >&2
 fi
 .venv/bin/python main.py --setup-voxlock "$VOX_DEVICE"
-npm install --include=optional
-npm run build
+bash tools/build_renderer.sh
 if [[ "$NO_VAD" == 0 ]]; then .venv/bin/python setup_vad.py; fi
 printf '\nセットアップ完了．以下で起動してください．\nsource .venv/bin/activate\npython main.py\n'

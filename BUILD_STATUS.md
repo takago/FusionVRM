@@ -149,3 +149,7 @@ Reverted custom steering; use the native moveTo API, fixed local session frame, 
 - Both modes retain final VRMA displacement and body pose. Switching out of grid mode stops active walking without starting a return. Manual walking home and resets remain available; locomotion engine unchanged.
 - Verified upstream v0.11.1 MIT license and added README acknowledgment and third-party notice. Existing postbuild collects installed dependency licenses.
 - Node tests: 28 passed; Python metadata tests: 2 passed; avatar.js syntax passed. Actual VRM/Qt runtime and renderer build not verified.
+
+## v0.18.8 — 開発・配布手順の整理
+
+GNU Makeによる開発・配布操作を追加．setup.sh/build.shのレンダラービルド処理を共通化し，Wheel作成時とGit登録前のレンダラー検証を同じ関数に統合．アプリケーションの描画・歩行・AIモーション処理は変更しない．
