@@ -45,7 +45,7 @@ class CameraController(QObject):
         self.next_probe=0.;self.probe_future=None;self.capture_future=None
         self.capture_request=None;self.pending=None
         self.capture_sound=None;self.capture_pcm=capture_pcm()
-        self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(67)
+        self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.setInterval(67)
 
     def shutdown(self):
         self.timer.stop();self.stop_camera()
@@ -63,6 +63,7 @@ class CameraController(QObject):
             self.settings.setValue('camera_id',device_id);self.settings.sync()
             self.camera=CameraProcess(device_id);self.camera_id=device_id
             self.camera_health=CameraHealth(time.monotonic());self.next_probe=0.
+            self.timer.start()
             self.owner.camera_permission_changed()
         except Exception as e:self.camera_failed('カメラを利用できません（'+str(e)+'）')
 
@@ -81,6 +82,7 @@ class CameraController(QObject):
         probe,self.probe_future=self.probe_future,None
         if probe:probe.cancel()
         if camera:camera.close()
+        if not self.pending:self.timer.stop()
 
     def fail_capture(self,message):
         request,self.capture_request=self.capture_request,None
@@ -134,6 +136,7 @@ class CameraController(QObject):
         _,request,_=self.pending
         if event.get('type')=='local.camera_attachment' and event.get('event_id')==request['event_id']:
             self.pending=None
+            if not self.camera:self.timer.stop()
 
     def tick(self):
         now=time.monotonic()
@@ -161,3 +164,5 @@ class CameraController(QObject):
         if self.pending:
             session=self.owner.active_realtime()
             if now-self.pending[2]>30 or session is None or session.transport is not self.pending[0]:self.pending=None
+
+        if not self.camera and not self.pending:self.timer.stop()

@@ -25,6 +25,7 @@ from fusionvrm.ui.realtime_dialog import RealtimeDialog
 from fusionvrm.core.config_store import ROOT, CONFIG, read_gui_config, write_config, read_config
 from fusionvrm.core.paths import DATA_DIR
 from fusionvrm.character.view_preferences import initial_view, normalize_view
+from fusionvrm.character.performance import renderer_performance
 from fusionvrm.character.input_shape import InputShape, scaled_rects
 from fusionvrm.motion.autonomous import Autonomous
 from fusionvrm.board.board import BrowserTest
@@ -526,7 +527,7 @@ class Window(QWebEngineView):
         if hasattr(self,'save_timer') and not self.quitting:
             self.shape_key=None;self._mask_resume_at=time.monotonic()+.25;self.save_timer.start(400)
     def send_view(self):
-        self.ctl.submit('view',framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
+        self.ctl.submit('view',performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
     def set_walk_mode(self,enabled):
         self.walk_mode=bool(enabled and self.desktop_stage)
         self.shape_key=None
@@ -573,22 +574,39 @@ class Window(QWebEngineView):
         self.view_cfg.update(yaw=yaw%360,pitch=max(-65.,min(65.,pitch)));self.save_view()
     @Slot(str)
     def apply_mask(self,raw):
+        # Retain the decoded mask for body hit tests, and avoid scaling identical
+        # geometry again. Native window replacement / shape reset must retry.
         try:
-            body=json.loads(raw)
-            self.body_mask=(body['width'],body['height'],body['body_rects']) if 'body_rects' in body else None
-        except (ValueError,TypeError,KeyError):self.body_mask=None
+            if raw == getattr(self, '_mask_raw', None):
+                d = self._mask_data
+            else:
+                d = json.loads(raw)
+                if not isinstance(d, dict):
+                    raise ValueError('invalid input mask')
+                self.body_mask = (d['width'], d['height'], d['body_rects']) if 'body_rects' in d else None
+                self._mask_raw, self._mask_data = raw, d
+        except (ValueError,TypeError,KeyError):
+            self.body_mask = None
+            self._mask_raw = None
+            return
         if not self.shape or not self.view_cfg['input_shape'] or self.quitting or not self.isVisible() or self._width_adjusting or time.monotonic()<self._mask_resume_at:return
         try:
-            d=json.loads(raw);wid=int(self.winId());ratio=self.devicePixelRatioF()
+            wid = int(self.winId()); ratio = self.devicePixelRatioF()
             if d.get('full'):
                 if self.desktop_stage:return
-                key=(wid,'full')
-                if key!=self.shape_key and self.shape.reset(wid):self.shape_key=key
+                key = (wid,'full')
+                if key != self.shape_key and self.shape.reset(wid):self.shape_key=key
                 return
-            rects=scaled_rects(d['rects'],d['width'],d['height'],round(self.width()*ratio),round(self.height()*ratio))
-            if not rects and not self.desktop_stage:return # retain last valid shape during loading
-            key=(wid,tuple(rects))
-            if key!=self.shape_key and self.shape.apply(wid,rects):self.shape_key=key
+            width, height = round(self.width()*ratio), round(self.height()*ratio)
+            stamp = (raw, wid, width, height)
+            if self.shape_key is not None and getattr(self, '_applied_mask_stamp', None) == stamp and self.shape_key == getattr(self, '_applied_mask_key', None):
+                return
+            rects = scaled_rects(d['rects'],d['width'],d['height'],width,height)
+            if not rects and not self.desktop_stage:return
+            key = (wid,tuple(rects))
+            if key != self.shape_key and self.shape.apply(wid,rects):self.shape_key=key
+            if key == self.shape_key:
+                self._applied_mask_stamp, self._applied_mask_key = stamp, key
         except (ValueError,TypeError,KeyError,OverflowError) as e:print('input mask:',e,flush=True)
     def _finish_drag(self):
         self._drag_offset=None

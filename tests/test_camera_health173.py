@@ -34,7 +34,7 @@ def window():
     clock=[10.];ns={'CameraProcess':lambda _:camera,'CameraHealth':CameraHealth,'time':SimpleNamespace(monotonic=lambda:clock[0]),'decode_capture':None,'camera_devices':lambda:[('device','A'),('device2','B')],'preferred_camera':lambda settings:'device'}
     exec(compile(ast.Module(body=methods,type_ignores=[]),str(source),'exec'),ns)
     owner=MagicMock();owner.active_realtime.return_value=SimpleNamespace(ready=True,transport=object())
-    w=SimpleNamespace(camera=None,camera_id=None,camera_health=None,next_probe=0.,settings=MagicMock(),owner=owner,capture_request=None,capture_future=None,probe_future=None,pending=None,play_capture_sound=MagicMock())
+    w=SimpleNamespace(camera=None,camera_id=None,camera_health=None,next_probe=0.,settings=MagicMock(),owner=owner,capture_request=None,capture_future=None,probe_future=None,pending=None,play_capture_sound=MagicMock(),timer=MagicMock())
     states=[];owner.camera_permission_changed.side_effect=lambda:states.append(w.camera_ready())
     w.states=states
     for name in names:setattr(w,name,MethodType(ns[name],w))
@@ -117,3 +117,14 @@ def test_no_vision_window():
     main=(root/'ui/main.py').read_text()
     assert 'toggle_vision' not in main and 'カメラ・画像入力を表示' not in main
     assert 'カメラデバイス' in main and 'self.media.import_files(paths)' in main
+
+
+def test_camera_timer_stops_when_idle_and_restarts_when_selected(window):
+    w,camera,clock,_=window
+    ready_camera(w,camera,clock)
+    w.timer.start.assert_called_once_with()
+    w.stop_camera();w.timer.stop.assert_called()
+    w.start_camera('device');assert w.timer.start.call_count==2
+    w.pending=(object(),{'event_id':'photo'},clock[0]);w.timer.stop.reset_mock()
+    w.stop_camera();w.timer.stop.assert_not_called()
+    clock[0]+=31;w.tick();assert w.pending is None;w.timer.stop.assert_called()

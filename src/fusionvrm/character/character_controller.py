@@ -91,7 +91,9 @@ class Controller(QObject):
     def snapshot(self):
         with self.lock: return dict(self.state)
     def ready(self):
-        with self.lock: self.state['ready']=True
+        with self.lock:
+            self.state['ready']=True
+            self._last_mouth_value=None
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
@@ -158,10 +160,19 @@ class Controller(QObject):
         if c.get('op')=='motion':
             with self.lock:self.state['motion_loading']=ident
             if a:a.log(f"[MOTION] {ident} loading {c.get('name','')}")
+        # Suppress redundant silence, but never suppress nonzero samples: the
+        # renderer has an audio timeout and needs repeated nonzero values.
+        if c.get('op')=='mouth' and not ident:
+            value=c.get('value')
+            if value==0 and getattr(self,'_last_mouth_value',None)==0:return
+            self._last_mouth_value=value
         self.bridge.command.emit(json.dumps(c))
     @Slot(str)
     def report(self,raw):
         d=json.loads(raw); event=d.get('event')
+        if event=='performance':
+            print('[PERF] '+json.dumps({k:v for k,v in d.items() if k!='event'},ensure_ascii=True),flush=True)
+            return
         with self.lock:
             if event=='loaded':
                 self.state['expressions']=d.get('expressions',[]); self.state['motion']=None;self.state['motion_id']=None;self.state['motion_loading']=None

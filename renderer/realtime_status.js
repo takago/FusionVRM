@@ -26,7 +26,9 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
     function paint(value){
         if(!value){hud.classList.remove('visible');position=null;return;}
         const extra=['listen','recognize','error','tool_failed'].includes(value.phase)?(notification||activity):'';
-        supplemental.hidden=!extra;supplemental.textContent=extra;supplemental.dataset.critical=extra.startsWith('⚠')?'yes':'no';
+        if(supplemental.hidden!==!extra)supplemental.hidden=!extra;
+        if(supplemental.textContent!==extra)supplemental.textContent=extra;
+        const critical=extra.startsWith('⚠')?'yes':'no';if(supplemental.dataset.critical!==critical)supplemental.dataset.critical=critical;
         if(label.textContent!==value.text)label.textContent=value.text;
         if(hud.dataset.phase!==value.phase)hud.dataset.phase=value.phase;
     }
