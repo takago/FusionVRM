@@ -13,17 +13,17 @@ from test_text_motion import glb
 def fake_controller():
     tm=SimpleNamespace(busy=threading.Lock(),priority_pending=Mock(return_value=False),settings=Mock(return_value={'engine':'ardy','planner':'codex'}),generate=Mock())
     state={'ready':True,'model':'test.vrm','motion':None,'motion_loading':None}
-    c=SimpleNamespace(snapshot=lambda:state,text_motion=tm,manual_until=0,autonomous=None, get_body_pose=Mock(return_value={'pose':{'test':True},'eligible':True,'idleReturnRevision':3}),submit=Mock())
+    c=SimpleNamespace(snapshot=lambda:state,text_motion=tm,manual_until=0,autonomous=None, get_body_pose=Mock(return_value={'pose':{'test':True},'eligible':True,'idleReturnRevision':3,'posture':{'standing':True}}),submit=Mock())
     cfg={'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True,'engine':'ardy'}}
     clock=[0.]
     idle=IdleReturn(c,cfg,clock=lambda:clock[0]);return c,state,clock,idle
 
 
 def test_timer_waits_then_consumes_one_shot():
-    c,state,clock,idle=fake_controller();idle.arm();assert idle.due==10
+    c,state,clock,idle=fake_controller();idle.arm();assert idle.due==7
     with patch('fusionvrm.motion.idle_return.threading.Thread') as thread:
-        clock[0]=9.99;idle.tick();thread.assert_not_called()
-        clock[0]=10;state['motion']='wave';idle.tick();thread.assert_not_called()
+        clock[0]=6.99;idle.tick();thread.assert_not_called()
+        clock[0]=7;state['motion']='wave';idle.tick();thread.assert_not_called()
         state['motion']=None;c.text_motion.priority_pending.return_value=True;idle.tick();thread.assert_not_called()
         c.text_motion.priority_pending.return_value=False;idle.tick();thread.assert_called_once();assert idle.due is None
         idle.running=False;idle.tick();thread.assert_called_once()
@@ -33,7 +33,7 @@ def test_config_disabled():
     c,state,clock,idle=fake_controller();idle.cfg['idle_return']=False;idle.arm();assert idle.due is None
     idle.cfg['idle_return']=True;idle.cfg['pose_conditioning']=False;idle.arm();assert idle.due is None
     idle.cfg['pose_conditioning']=True;idle.cfg['engine']='openai';idle.arm();assert idle.due is None
-    assert validate_config({})['text_to_vrma']['idle_return_delay']==10
+    assert validate_config({})['text_to_vrma']['idle_return_delay']==7
 
 
 def args_duration(mock):
@@ -52,8 +52,9 @@ def test_generation_passes_pose_and_discards_stale(tmp_path):
     idle.run(token)
     kw=c.text_motion.generate.call_args.kwargs
     assert kw['initial_pose']=={'test':True} and kw['override']['planner']=='none' and kw['idle_return']
-    assert kw['target_pose']['hipsOffset']==[0,0,0] and len(kw['target_pose']['rotations'])==20
-    assert args_duration(c.text_motion.generate)==6.0
+    assert 'target_pose' not in kw
+    assert c.text_motion.generate.call_args.args[0]=='A person is standing in a relaxed posture.'
+    assert args_duration(c.text_motion.generate)==3.0
     assert not Path(kw['preview_dir']).exists();c.submit.assert_called_once()
     c.submit.reset_mock();idle.arm();token=idle.seq
     def obsolete(*args,**kw):

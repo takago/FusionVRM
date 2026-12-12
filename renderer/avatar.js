@@ -12,7 +12,7 @@ import {advanceSway} from './camera_sway.js';
 import {orbitPoint,orbitOffset} from './camera_orbit.js';
 import {idlePose} from './idle.js';
 import {capturePose,restorePose,blendPose} from './pose_transition.js';
-import {fromNormalizedPose} from './pose_constraints.js';
+import {fromNormalizedPose,classifyStanding} from './pose_constraints.js';
 let idleReturnRevision=0;
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -203,7 +203,9 @@ function currentBodyPose(){
     const pose=fromNormalizedPose(h.getNormalizedPose(),h.normalizedRestPose.hips.position[1]);
     // Horizontal displacement is committed to avatarRoot on replacement. Do not replay it twice.
     pose.hipsOffset[0]=0;pose.hipsOffset[2]=0;
-    return {pose,idleReturnRevision,eligible:canIdleReturn()};
+    const world=name=>h.getNormalizedBoneNode(name)?.getWorldPosition(new THREE.Vector3()).toArray();
+    const posture=classifyStanding(pose,world('hips'),world('neck')??world('head'));
+    return {pose,posture,idleReturnRevision,eligible:canIdleReturn()};
 }
 async function motion(url,loop,fade,speed=1,id,autonomous=false,returnRevision=null){
     if(!vrm)throw Error('モデル未ロード');

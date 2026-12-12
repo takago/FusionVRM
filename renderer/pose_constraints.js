@@ -33,3 +33,15 @@ export function fromNormalizedPose(pose, restHipHeight) {
   const hipsOffset = Array.from(pose.hips?.position ?? [0,0,0], x => x * .9/restHipHeight);
   return validatePose({ rotations, hipsOffset });
 }
+
+// The canonical hip offset uses a 0.9 m rest height; the torso vector is
+// measured in world coordinates (independent of camera and character yaw).
+export function classifyStanding(pose, hips, neck) {
+  if (!vec(hips,3) || !vec(neck,3) || !vec(pose?.hipsOffset,3)) return null;
+  const delta=neck.map((x,i)=>x-hips[i]);
+  const length=Math.hypot(...delta);
+  if (!Number.isFinite(length) || length<1e-6) return null;
+  const torsoTiltDeg=Math.acos(Math.max(-1,Math.min(1,delta[1]/length)))*180/Math.PI;
+  const hipHeightRatio=1+pose.hipsOffset[1]/.9;
+  return {standing:hipHeightRatio>=.8-1e-9 && torsoTiltDeg<=30+1e-9,hipHeightRatio,torsoTiltDeg};
+}
