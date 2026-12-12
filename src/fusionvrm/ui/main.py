@@ -158,7 +158,7 @@ class Window(QWebEngineView):
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
-        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力テスト…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
+        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('画像・動画生成設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
         video_settings=board_settings()
         autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
@@ -320,13 +320,16 @@ class Window(QWebEngineView):
     def open_input_test(self):
         d=self.realtime_instance()
         if self.active_realtime() or d.enrolling:
-            QMessageBox.information(self,'音声入力テスト','リアルタイムチャットと音声登録を停止してください．');return
+            QMessageBox.information(self,'音声入力調整・診断','リアルタイムチャットと音声登録を停止してください．');return
         self.set_mode('idle')
         from fusionvrm.ui.input_test import AudioInputTest
-        test=AudioInputTest(self,d.devices['mic'].currentData(),d.devices['speaker'].currentData(),d.config())
-        test.exec()
-        test.deleteLater()
+        test=AudioInputTest(self,d.devices['mic'].currentData(),d.devices['speaker'].currentData(),d.config(),realtime=d)
+        d.enrolling=True;d.set_fields_enabled(False)
+        try:test.exec()
+        finally:
+            d.enrolling=False;d.set_fields_enabled(True);d.refresh_enrollment();test.deleteLater()
     def open_realtime_chat_test(self):
+        if self.realtime_dialog and self.realtime_dialog.enrolling:return
         show_dialog(cached_dialog(self, 'realtime_chat_test', lambda: RealtimeChatTest(self)))
     def open_tool_test(self):
         show_dialog(cached_dialog(self, 'tool_test', lambda: ToolTest(self)))
@@ -359,7 +362,7 @@ class Window(QWebEngineView):
         self.mode=mode;self.config['operation_mode']=mode
         self.tray.setToolTip('FusionVRM — '+{'audio':'音声連動','chat':'リアルタイムチャット','idle':'待機'}[mode]);self.save_view()
     def set_mode(self,mode):
-        if self.character_switching:return
+        if self.character_switching or (self.realtime_dialog and self.realtime_dialog.enrolling):return
         if mode==self.mode and mode=='chat' and self.realtime_dialog and self.realtime_dialog.transport:return
         try:
             if self.realtime_chat_test and self.realtime_chat_test.chat.transport:self.realtime_chat_test.chat.disconnect('動作モード変更により切断')

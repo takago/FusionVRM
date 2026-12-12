@@ -73,7 +73,7 @@ class BoardChat(QWidget):
             if self.voice.isChecked():
                 d=self.owner.realtime_instance()
                 if d.transport:raise ValueError('音声会話を停止してから音声応答を有効にしてください')
-                self.audio=AudioIO(speaker=d.devices['speaker'].currentData(),capture=False);self.audio.start()
+                self.audio=AudioIO(speaker=d.devices['speaker'].currentData(),capture=False,speaker_gain=d.config().get('speaker_gain',1.));self.audio.start()
             self.progress.begin(self.voice.isChecked())
             for e in text_turn(text,self.voice.isChecked()):self.transport.send(e)
             self.character.user(text,source='Text test',explicit_motion=not bool(self.transport.tools));self.log.append_user(text);self.input.clear();self.busy=True;self.deadline=time.monotonic()+120;self.status.setText('応答待ち');self.refresh()

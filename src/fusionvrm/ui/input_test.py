@@ -2,42 +2,44 @@
 import numpy as np
 from PySide6.QtCore import Qt, Signal, QRectF, QTimer
 from PySide6.QtGui import QPainter, QColor, QPen
-from PySide6.QtWidgets import (QDialog,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QCheckBox,QPushButton,QProgressBar,QSpinBox,QDoubleSpinBox,QPlainTextEdit,QFileDialog,QMessageBox)
+from PySide6.QtWidgets import (QDialog,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QCheckBox,QPushButton,QProgressBar,QSpinBox,QDoubleSpinBox,QPlainTextEdit,QFileDialog,QMessageBox,QTabWidget,QSlider)
 from fusionvrm.audio.input_test import InputTest,save_wav,MAX_SECONDS
 from fusionvrm.audio.realtime_audio import AudioIO,RATE
 
-LABELS={'mic':'マイク入力','aec':'AEC3処理後','vox':'VoxLock処理後','vad':'VAD抽出音声'}
+LABELS={'mic':'マイク入力','aec':'AEC3処理後','vox':'VoxLock処理後','vad':'VAD抽出音声','gateway':'Gateway送信音声'}
 
 class Waveforms(QWidget):
     def __init__(self,parent=None):
-        super().__init__(parent);self.result=None;self.setMinimumHeight(195)
+        super().__init__(parent);self.result=None;self.zoom=1;self.offset=0;self.setMinimumHeight(240)
     def paintEvent(self,event):
         p=QPainter(self);p.fillRect(self.rect(),self.palette().base());p.setPen(self.palette().text().color())
         if not self.result:p.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,'録音後に波形を表示');return
-        data=self.result['audio'];n=max(1,*[len(data[k])//2 for k in ('mic','aec','vox')]);w=max(1,self.width()-100);left=90;h=(self.height()-23)/4
-        for j,k in enumerate(('mic','aec','vox')):
+        data=self.result['audio'];keys=[k for k in ('mic','aec','vox','gateway') if k in data];total=max(1,*[len(data[k])//2 for k in keys]);n=max(1,total//self.zoom);offset=min(max(0,total-n),round(self.offset/1000*(total-n)));w=max(1,self.width()-115);left=105;h=(self.height()-23)/(len(keys)+1)
+        for j,k in enumerate(keys):
             y=(j+.5)*h;p.setPen(self.palette().text().color());p.drawText(3,int(y),LABELS[k]);p.setPen(QColor('#85919c'));p.drawLine(left,int(y),left+w,int(y))
             x=np.frombuffer(data[k],dtype='<i2').astype(np.float32)/32768
-            p.setPen(QPen(QColor(['#64748b','#3b82f6','#0d9488'][j]),1))
+            p.setPen(QPen(QColor(['#64748b','#3b82f6','#0d9488','#8b5cf6'][j]),1))
             for i in range(w):
-                a=i*n//w;b=min(len(x),max(a+1,(i+1)*n//w))
+                a=offset+i*n//w;b=min(len(x),max(a+1,offset+(i+1)*n//w))
                 if a>=b:break
                 z=x[a:b];p.drawLine(left+i,int(y-z.max()*h*.43),left+i,int(y-z.min()*h*.43))
-        y=3*h;p.setPen(self.palette().text().color());p.drawText(3,int(y+h*.5),'VAD区間')
-        for a,b in self.result['ranges']:p.fillRect(QRectF(left+a/n*w,y+4,(b-a)/n*w,h-8),QColor('#16a34a'))
+        y=len(keys)*h;p.setPen(self.palette().text().color());p.drawText(3,int(y+h*.5),'VAD区間')
+        for a,b in self.result['ranges']:
+            a=max(a,offset);b=min(b,offset+n)
+            if b>a:p.fillRect(QRectF(left+(a-offset)/n*w,y+4,(b-a)/n*w,h-8),QColor('#16a34a'))
         for i in range(5):
-            p.setPen(self.palette().text().color());p.drawText(int(left+i*w/4)-8,self.height()-3,f'{n/RATE*i/4:.1f}s')
+            p.setPen(self.palette().text().color());p.drawText(int(left+i*w/4)-8,self.height()-3,f'{(offset+n*i/4)/RATE:.2f}s')
 
 class AudioInputTest(QDialog):
     updated=Signal(object);completed=Signal(object)
-    def __init__(self,parent,mic,speaker,cfg):
+    def __init__(self,parent,mic,speaker,cfg,realtime=None):
         super().__init__(parent);self.mic=mic;self.speaker=speaker;self.cfg=dict(cfg);self.worker=None;self.result=None;self.original=None;self.player=None
-        self.setWindowTitle('音声入力テスト（ローカル）');self.resize(760,720)
-        layout=QVBoxLayout(self);layout.addWidget(QLabel('Gatewayには接続しません．VADはローカルSileroによる参考値です．'))
+        self.setWindowTitle('音声入力調整・診断');self.resize(940,800)
+        outer=QVBoxLayout(self);self.tabs=QTabWidget();outer.addWidget(self.tabs);manual=QWidget();self.tabs.addTab(manual,'手動テスト・波形');layout=QVBoxLayout(manual);layout.addWidget(QLabel('手動テストはローカルSilero．Gateway試験の波形もここに表示します．'))
         row=QHBoxLayout();layout.addLayout(row);self.aec=QCheckBox('AEC3');self.aec.setChecked(cfg['aec']);self.vox=QCheckBox('VoxLock');self.vox.setChecked(cfg['voxlock']);self.vad=QCheckBox('ローカルVAD');self.vad.setChecked(True)
         for x in (self.aec,self.vox,self.vad):row.addWidget(x)
         form=QFormLayout();layout.addLayout(form);self.fields={}
-        for k,label,lo,hi in [('threshold','VAD閾値',.01,.99),('speech_start_ms','発話開始 ms',32,1000),('prefix_padding_ms','発話前保持 ms',0,1000),('silence_duration_ms','発話終了 ms',100,3000)]:
+        for k,label,lo,hi in [('threshold','VAD閾値',.01,.99),('speech_start_ms','発話開始 ms',32,1000),('prefix_padding_ms','発話前保持 ms',0,1200),('silence_duration_ms','発話終了 ms',100,3000)]:
             x=QDoubleSpinBox() if k=='threshold' else QSpinBox();x.setRange(lo,hi);x.setValue(cfg[k]);self.fields[k]=x;form.addRow(label,x)
         self.meters={}
         for k in ('mic','aec','vox'):
@@ -47,20 +49,29 @@ class AudioInputTest(QDialog):
         for x in (self.record,self.stop_button,self.replay,self.stop_play):row.addWidget(x)
         self.record.clicked.connect(lambda:self.start(False));self.replay.clicked.connect(lambda:self.start(True));self.stop_button.clicked.connect(self.stop);self.stop_play.clicked.connect(self.close_player)
         self.wave=Waveforms();layout.addWidget(self.wave)
+        row=QHBoxLayout();layout.addLayout(row);row.addWidget(QLabel('拡大倍率'));zoom=QSpinBox();zoom.setRange(1,20);row.addWidget(zoom);row.addWidget(QLabel('表示位置'));offset=QSlider(Qt.Orientation.Horizontal);offset.setRange(0,1000);row.addWidget(offset,1)
+        def view():self.wave.zoom=zoom.value();self.wave.offset=offset.value();self.wave.update()
+        zoom.valueChanged.connect(view);offset.valueChanged.connect(view)
         self.actions=[]
         for k in LABELS:
             row=QHBoxLayout();layout.addLayout(row);row.addWidget(QLabel(LABELS[k]),1)
             play=QPushButton('試聴');save=QPushButton('WAV保存');row.addWidget(play);row.addWidget(save);self.actions.append((k,play,save));play.clicked.connect(lambda checked=False,k=k:self.play(k));save.clicked.connect(lambda checked=False,k=k:self.save(k))
         self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumBlockCount(150);self.log.setMaximumHeight(125);layout.addWidget(self.log)
-        self.updated.connect(self.on_update);self.completed.connect(self.on_done);self.play_timer=QTimer(self);self.play_timer.setInterval(50);self.play_timer.timeout.connect(self.play_tick);self.refresh()
+        self.updated.connect(self.on_update);self.completed.connect(self.on_done);self.play_timer=QTimer(self);self.play_timer.setInterval(50);self.play_timer.timeout.connect(self.play_tick);self.calibration=None;self.refresh()
+        if realtime is not None:
+            from fusionvrm.ui.calibration import Calibration
+            self.calibration=Calibration(self,self.tabs,realtime);self.tabs.setCurrentIndex(1);self.finished.connect(lambda _:self.calibration.clear_pending_enrollment())
     def refresh(self):
         busy=self.worker is not None;playing=self.player is not None
+        if self.calibration is not None:
+            if not self.calibration.wizard_active and not self.calibration.worker:
+                for i in range(1,self.tabs.count()):self.tabs.setTabEnabled(i,not busy and not playing)
         for x in (self.record,self.aec,self.vox,self.vad,*self.fields.values()):x.setEnabled(not busy and not playing)
         self.stop_button.setEnabled(busy);self.replay.setEnabled(not busy and not playing and bool(self.original));self.stop_play.setEnabled(playing)
         for k,p,s in self.actions:
-            available=not busy and not playing and bool(self.result and self.result['audio'][k]);p.setEnabled(available);s.setEnabled(available)
+            available=not busy and not playing and bool(self.result and self.result['audio'].get(k));p.setEnabled(available);s.setEnabled(available)
     def start(self,replay):
-        if self.worker or self.player:return
+        if self.worker or self.player or (replay and not self.original):return
         cfg={**self.cfg,**{k:w.value() for k,w in self.fields.items()},'aec':self.aec.isChecked(),'voxlock':self.vox.isChecked(),'local_vad':self.vad.isChecked()}
         if replay and cfg['aec'] and not self.original['aec']:
             QMessageBox.information(self,'音声入力テスト','AEC3をONにした状態で録音してください．再テストでは記録済みAEC3音声を使用します．');return
@@ -88,7 +99,7 @@ class AudioInputTest(QDialog):
     def play(self,k):
         if self.worker or self.player:return
         try:
-            self.player=AudioIO(speaker=self.speaker,capture=False);self.player.write(self.result['audio'][k]);self.player.start();self.play_timer.start();self.refresh()
+            self.player=AudioIO(speaker=self.speaker,capture=False,speaker_gain=self.cfg.get('speaker_gain',1.));self.player.write(self.result['audio'][k]);self.player.start();self.play_timer.start();self.refresh()
         except Exception as e:self.close_player();QMessageBox.warning(self,'試聴',str(e))
     def play_tick(self):
         try:
@@ -105,8 +116,10 @@ class AudioInputTest(QDialog):
             try:save_wav(path,self.result['audio'][k])
             except Exception as e:QMessageBox.warning(self,'WAV保存',str(e))
     def reject(self):
+        if self.calibration and (self.calibration.worker or self.calibration.wizard_active):self.calibration.cancel();return
         if self.worker:self.stop();return
         self.close_player();super().reject()
     def closeEvent(self,event):
+        if self.calibration and (self.calibration.worker or self.calibration.wizard_active):self.calibration.cancel();event.ignore();return
         if self.worker:self.stop();event.ignore();return
         self.close_player();super().closeEvent(event)

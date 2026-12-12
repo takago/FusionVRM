@@ -65,14 +65,14 @@ class LocalVad:
 
 class InputTest:
     """Worker-owned audio and filter; callback used only to deliver diagnostics."""
-    def __init__(self,mic,speaker,cfg,update,finished,replay=None):
+    def __init__(self,mic,speaker,cfg,update,finished,replay=None,reference=None,seconds=MAX_SECONDS):
         self.mic=mic;self.speaker=speaker;self.cfg=dict(cfg);self.update=update;self.finished=finished;self.replay=replay
-        self.stop_event=threading.Event();self.thread=threading.Thread(target=self.run,daemon=True,name='input-test')
+        self.reference=reference;self.seconds=min(MAX_SECONDS,max(1,seconds));self.stop_event=threading.Event();self.thread=threading.Thread(target=self.run,daemon=True,name='input-test')
     def start(self):self.thread.start()
     def stop(self):self.stop_event.set()
     def run(self):
         audio=None;vox=None;vad=None;error='';notes=[];data={k:bytearray() for k in STAGES};metrics={};start=time.monotonic();cpu=time.process_time();last=0.;levels={k:0. for k in STAGES}
-        cap=MAX_SECONDS*RATE*2
+        cap=MAX_SECONDS*RATE*2;reference_sent=False;reference_end=None
         def store(k,raw):
             raw=raw[:max(0,cap-len(data[k]))];data[k].extend(raw)
             if raw:levels[k]=peak(raw)
@@ -80,18 +80,24 @@ class InputTest:
             store('vox',raw)
             if vad and raw:vad.feed(raw)
         def progress():
-            self.update(dict(levels=levels.copy(),seconds=len(data['aec'])/(RATE*2),prob=vad.prob if vad else None,active=vad.active if vad else False,queue=vox.inq.qsize() if vox else 0))
+            self.update(dict(levels=levels.copy(),seconds=len(data['aec'])/(RATE*2),prob=vad.prob if vad else None,active=vad.active if vad else False,queue=vox.inq.qsize() if vox else 0,preview=bytes(data['mic'][-RATE*2:]),reference_started=reference_sent,reference_done=reference_end is not None and time.monotonic()>=reference_end))
         try:
             if self.cfg['voxlock']:
                 options=dict(device=self.cfg.get('voxlock_device','auto'),gpu_index=self.cfg.get('voxlock_gpu_index',0))
+                if self.cfg.get('enrollment_path'):options['path']=self.cfg['enrollment_path']
                 vox=VoiceIsolation(max_age=None,**options) if self.replay is not None else VoiceIsolation(**options)
             if self.cfg['local_vad']:vad=LocalVad(self.cfg['threshold'],self.cfg['speech_start_ms'],self.cfg['silence_duration_ms'],self.cfg['prefix_padding_ms'])
             if self.stop_event.is_set():return
             start=time.monotonic();cpu=time.process_time()
             if self.replay is None:
-                audio=AudioIO(self.mic,self.speaker,capture=True,playback=self.cfg['aec'],aec=self.cfg['aec'],aec_delay=self.cfg['aec_delay'],aec_monitor=self.cfg['aec_monitor'],aec_monitor_source=self.cfg['aec_monitor_source'].strip() or 'default')
-                audio.capture_tap=lambda raw:store('mic',raw);audio.start()
-                while not self.stop_event.is_set() and len(data['aec'])<cap and time.monotonic()-start<MAX_SECONDS:
+                audio=AudioIO(self.mic,self.speaker,capture=True,playback=self.cfg['aec'] or bool(self.reference),aec=self.cfg['aec'],aec_delay=self.cfg['aec_delay'],aec_monitor=self.cfg['aec_monitor'],aec_monitor_source=self.cfg['aec_monitor_source'].strip() or 'default',mic_gain=self.cfg.get('mic_gain',1.0),speaker_gain=self.cfg.get('speaker_gain',1.0))
+                audio.capture_tap=lambda raw:store('mic',raw);audio.start();start=time.monotonic();progress()
+                if self.reference:notes.append('試験参照音声：録音開始約1秒後に再生')
+                while not self.stop_event.is_set() and len(data['aec'])<cap and time.monotonic()-start<self.seconds:
+                    if self.reference and not reference_sent and time.monotonic()-start>=1:
+                        audio.write(self.reference);reference_sent=True
+                    if reference_sent and reference_end is None and not audio.state()[0]:
+                        reference_end=time.monotonic()+max(0.,audio.output_latency())
                     audio.check();raw=audio.read();store('aec',raw)
                     filtered(vox.process(raw) if vox else raw)
                     while True:
@@ -131,4 +137,4 @@ class InputTest:
             if audio:audio.close()
             if vox:vox.close()
             elapsed=max(.001,time.monotonic()-start);metrics.update(cpu_percent=100*(time.process_time()-cpu)/elapsed,elapsed=elapsed)
-            self.finished(dict(audio={k:bytes(v) for k,v in data.items()},ranges=vad.intervals() if vad else [],probabilities=vad.probabilities if vad else [],metrics=metrics,notes=notes,error=error,aec=self.cfg['aec'],vox=self.cfg['voxlock'],local_vad=self.cfg['local_vad'],replay=self.replay is not None))
+            self.finished(dict(audio={k:bytes(v) for k,v in data.items()},ranges=vad.intervals() if vad else [],probabilities=vad.probabilities if vad else [],metrics=metrics,notes=notes,error=error,mic_gain=self.cfg.get('mic_gain',1.0),aec=self.cfg['aec'],vox=self.cfg['voxlock'],local_vad=self.cfg['local_vad'],replay=self.replay is not None))

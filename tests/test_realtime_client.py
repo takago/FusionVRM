@@ -7,7 +7,7 @@ class TestRealtime(unittest.TestCase):
             with self.assertRaises(ValueError):endpoint(url,'test')
     def test_session(self):
         s=session_update({**DEFAULTS,'voice':'voice1','instructions':'日本語','interrupt':False})['session']
-        self.assertEqual(s['instructions'],'日本語');self.assertEqual(s['audio']['output']['voice'],'voice1');self.assertEqual(s['audio']['input']['turn_detection']['speech_start_ms'],160);self.assertFalse(s['audio']['input']['turn_detection']['interrupt_response'])
+        self.assertEqual(s['instructions'],'日本語');self.assertEqual(s['audio']['output']['voice'],'voice1');self.assertEqual(s['audio']['input']['turn_detection']['speech_start_ms'],64);self.assertFalse(s['audio']['input']['turn_detection']['interrupt_response'])
         self.assertNotIn('output',session_update(DEFAULTS)['session']['audio'])
     def test_transport(self):
         from websockets.asyncio.server import serve

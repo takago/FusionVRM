@@ -58,6 +58,10 @@ class Resampler:
 
 def pcm(x):return np.clip(np.rint(x),-32768,32767).astype('<i2').tobytes()
 
+def apply_gain(raw, gain):
+    if gain == 1.0 or not raw:return raw
+    return pcm(np.frombuffer(raw,dtype='<i2').astype(np.float32)*gain)
+
 class PlaybackFIFO:
     """Unbounded PCM chunks; caller holds the AudioIO lock.
 
@@ -90,7 +94,11 @@ class PlaybackFIFO:
         self.size=0
 
 class AudioIO:
-    def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0,aec_monitor=False,aec_monitor_source='default'):
+    def __init__(self,mic=None,speaker=None,*,capture=True,playback=True,mode='auto',aec=False,aec_delay=0,aec_monitor=False,aec_monitor_source='default',mic_gain=1.0,speaker_gain=1.0):
+        self.speaker_gain=float(speaker_gain)
+        if not np.isfinite(self.speaker_gain) or not 0<=self.speaker_gain<=1:raise ValueError('invalid speaker gain')
+        self.mic_gain=float(mic_gain)
+        if not np.isfinite(self.mic_gain) or not .1<=self.mic_gain<=8:raise ValueError("invalid microphone gain")
         self.aec=None
         self.duplex=None
         self.aec_delay=aec_delay
@@ -215,7 +223,7 @@ class AudioIO:
         tap=getattr(self,'capture_tap',None)
         if tap is None:return
         if self.raw_down is None:self.raw_down=Resampler(self.in_fmt[0],RATE)
-        tap(pcm(self.raw_down.process(samples)))
+        tap(apply_gain(pcm(self.raw_down.process(samples)),getattr(self,"mic_gain",1.0)))
     def read(self):
         chunks=[]
         while True:
@@ -256,10 +264,10 @@ class AudioIO:
                 self.aec.stream_delay_ms=delay
                 clean.append(self.aec.process(n,f))
             if raw_frames:self._tap_raw(np.concatenate(raw_frames))
-            return pcm(self.down.process(np.concatenate(clean)))
+            return apply_gain(pcm(self.down.process(np.concatenate(clean))),getattr(self,"mic_gain",1.0))
         x=np.frombuffer(b''.join(chunks),dtype='<i2').reshape(-1,self.in_fmt[1]).astype(np.float32).mean(axis=1)
         self._tap_raw(x)
-        return pcm(self.down.process(x))
+        return apply_gain(pcm(self.down.process(x)),getattr(self,"mic_gain",1.0))
     def write(self,raw,*,response_id=None,item_id=None,content_index=0):
         key=(response_id,item_id,content_index) if response_id and item_id else None
         with self.lock:
@@ -267,7 +275,7 @@ class AudioIO:
                 self.up.reset()
                 self.audio_key=key
             x=self.up.process(np.frombuffer(raw,dtype='<i2'))
-            data=pcm(np.repeat(x,self.out_fmt[1]))
+            data=pcm(np.repeat(x,self.out_fmt[1])*getattr(self,"speaker_gain",1.0))
             frame_bytes=self.out_fmt[1]*2
             # Never evict unplayed output to make room for newly received TTS.
             self.pending.extend(data)
