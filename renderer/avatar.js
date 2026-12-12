@@ -9,7 +9,7 @@ import {createRealtimeStatus} from './realtime_status.js';
 import {frameFor,frameAspect,interpolateFrame} from './framing.js';
 import {stageProjection} from './desktop_stage.js';
 import {advanceSway} from './camera_sway.js';
-import {orbitPoint} from './camera_orbit.js';
+import {orbitPoint,orbitOffset} from './camera_orbit.js';
 import {idlePose} from './idle.js';
 import {capturePose,restorePose,blendPose} from './pose_transition.js';
 import {fromNormalizedPose} from './pose_constraints.js';
@@ -54,7 +54,7 @@ function resetWorldPosition(resetPose=false){
     endWalk();
     releaseAction(action);action=null;poseTransition=null;motionExpressions.clear();
     idleAction?.stop();motionHipRest=null;
-    if(!resetPose)avatarRoot.position.set(0,0,0);destination.visible=false;
+    if(!resetPose){avatarRoot.position.set(0,0,0);cameraOrbitOffset.set(0,0,0);fit();}destination.visible=false;
     if(resetPose){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];resetBodyPose();holdBodyPose();}else holdBodyPose(finalPose);vrm.update(0);avatarRoot.updateMatrixWorld(true);lastMask=-100;
     if(notify)finishMotion('reset');
     sampledPose=null;
@@ -130,7 +130,30 @@ function configurePerformance(p={}){
 }
 function resize(){const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);renderer.setSize(w,h);fit();framePacer.invalidate();lastMask=-100;}
 let frameTransition=null, currentFrame=null;
-const hudReference=new THREE.Vector3();
+const hudReference=new THREE.Vector3(),cameraOrbitOffset=new THREE.Vector3();
+function frameTarget(frame){const target=center.clone();target.y=frame.y;return target;}
+function avatarPivot(target){
+    const pivot=avatarRoot.localToWorld(target.clone());
+    // During VRMA playback the horizontal hips translation has not yet been
+    // committed to avatarRoot. Include it without tracking the idle pose bob.
+    const hip=motionHipRest&&vrm?.humanoid.getNormalizedBoneNode('hips');
+    if(hip){
+        const delta=hip.position.clone().sub(motionHipRest);delta.y=0;
+        if(hip.parent){const origin=hip.parent.localToWorld(new THREE.Vector3());delta.copy(hip.parent.localToWorld(delta)).sub(origin);}
+        delta.y=0;pivot.add(delta);
+    }
+    return pivot;
+}
+const radians=THREE.MathUtils.degToRad;
+function effectivePitch(pitch){return walkMode?Math.max(18,pitch):pitch;}
+function setOrbitAngles(yaw,pitch){
+    if(currentFrame&&vrm){
+        const target=frameTarget(currentFrame);
+        const next=orbitOffset(target,cameraOrbitOffset,avatarPivot(target),radians(cameraYaw),radians(effectivePitch(cameraPitch)),radians(yaw),radians(effectivePitch(pitch)));
+        cameraOrbitOffset.set(next.x,next.y,next.z);
+    }
+    cameraYaw=yaw;cameraPitch=pitch;
+}
 function desiredFrame(){return bounds?frameFor(walkMode?"full":framing,bounds.min.y,bounds.max.y,framingBottom.hips,framingBottom.chest):{y:center.y,height:frameHeight};}
 function fit(){
     const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
@@ -145,16 +168,16 @@ function fit(){
     const goal=desiredFrame();
     if(frameTransition){const t=(time-frameTransition.start)/.45;currentFrame=interpolateFrame(frameTransition.from,goal,t);if(t>=1)frameTransition=null;}
     else currentFrame=goal;
-    const target=center.clone();target.y=currentFrame.y;
+    const frameCenter=frameTarget(currentFrame),target=frameCenter.clone().add(cameraOrbitOffset);
     const d=currentFrame.height/(2*Math.tan(THREE.MathUtils.degToRad(15)))*1.12/(scale*cameraZoom);
-    const yaw=THREE.MathUtils.degToRad(cameraYaw),pitch=THREE.MathUtils.degToRad(walkMode?Math.max(18,cameraPitch):cameraPitch);
+    const yaw=radians(cameraYaw),pitch=radians(effectivePitch(cameraPitch));
     camera.position.set(target.x+d*Math.cos(pitch)*Math.sin(yaw),target.y+d*Math.sin(pitch),target.z+d*Math.cos(pitch)*Math.cos(yaw));
     // Keep the manual camera and desktop anchor unchanged. Rotate its entire
     // coordinate frame around the avatar's current horizontal world position.
-    const pivot=target.clone().add(avatarRoot.position);
+    const pivot=avatarPivot(frameCenter);
     const sway=THREE.MathUtils.degToRad(walkMode?0:cameraSway);
     const eye=orbitPoint(camera.position,pivot,sway),look=orbitPoint(target,pivot,sway);
-    const reference=orbitPoint({x:0,y:0,z:0},pivot,sway);
+    const reference=orbitPoint(cameraOrbitOffset,pivot,sway);
     hudReference.set(reference.x,reference.y,reference.z);
     camera.position.set(eye.x,eye.y,eye.z);camera.lookAt(look.x,look.y,look.z);camera.updateMatrixWorld(true);
 }
@@ -172,7 +195,7 @@ function modelAspects(){
 resize();addEventListener('resize',resize);
 function report(data){bridge?.report(JSON.stringify(data));}
 function expr(name,v){const e=vrm?.expressionManager;if(e?.getExpression(name))e.setValue(name,v);}
-async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}++motionGeneration;if(vrm){touchPhysics.reset();endWalk();mixer?.stopAllAction();avatarRoot.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}finishMotion('model_changed');vrm=next;VRMUtils.rotateVRM0(vrm);avatarRoot.position.set(0,0,0);avatarRoot.quaternion.identity();motionHipRest=null;avatarRoot.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;heldPose=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;resetBodyPose();vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);const head=vrm.humanoid.getRawBoneNode('head');headTopOffset=head?Math.max(.04,box.max.y-head.getWorldPosition(headPoint).y):frameHeight*.1;framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
+async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}++motionGeneration;if(vrm){touchPhysics.reset();endWalk();mixer?.stopAllAction();avatarRoot.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}finishMotion('model_changed');vrm=next;VRMUtils.rotateVRM0(vrm);cameraOrbitOffset.set(0,0,0);avatarRoot.position.set(0,0,0);avatarRoot.quaternion.identity();motionHipRest=null;avatarRoot.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;heldPose=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;resetBodyPose();vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);const head=vrm.humanoid.getRawBoneNode('head');headTopOffset=head?Math.max(.04,box.max.y-head.getWorldPosition(headPoint).y):frameHeight*.1;framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
 function canIdleReturn(){return !!vrm&&!walker&&!action&&!poseTransition&&dragPointer===null&&!touchPhysics.active&&!msg.textContent;}
 function currentBodyPose(){
     if(!vrm)throw Error('モデル未ロード');
@@ -237,7 +260,7 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'receive_progress':touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'invalidate_idle_return':++idleReturnRevision;break;case 'motion':return await motion(c.url,c.loop,c.fade,c.speed,c.id,!!c.autonomous,c.return_revision??null);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':touchPhysics.cancel();if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;endWalk();if(vrm&&(action||poseTransition)){commitMotionPosition();const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();poseTransition=null;holdBodyPose(from);finishMotion('stopped');}break;case 'reset_world_position':return resetWorldPosition();case 'reset_body_pose':return resetWorldPosition(true);case 'walk_home':if(action||poseTransition||!vrm)return false;if(avatarRoot.position.length()>0.025)return startWalk(new THREE.Vector3());break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':configurePerformance(c.performance);lastMask=-100;if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;desktopStage=!!c.stage;setWalkMode(!!c.walk_mode&&desktopStage);anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
+async function command(c){switch(c.op){case 'receive_progress':touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'invalidate_idle_return':++idleReturnRevision;break;case 'motion':return await motion(c.url,c.loop,c.fade,c.speed,c.id,!!c.autonomous,c.return_revision??null);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':touchPhysics.cancel();if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;endWalk();if(vrm&&(action||poseTransition)){commitMotionPosition();const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();poseTransition=null;holdBodyPose(from);finishMotion('stopped');}break;case 'reset_world_position':return resetWorldPosition();case 'reset_body_pose':return resetWorldPosition(true);case 'walk_home':if(action||poseTransition||!vrm)return false;if(avatarRoot.position.length()>0.025)return startWalk(new THREE.Vector3());break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':configurePerformance(c.performance);lastMask=-100;if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;setOrbitAngles(c.yaw??0,c.pitch??0);maskEnabled=c.mask;desktopStage=!!c.stage;setWalkMode(!!c.walk_mode&&desktopStage);anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
 function tick(now=performance.now()){requestAnimationFrame(tick);if(metrics.enabled)metrics.ticks++;const dt=Math.min(clock.getDelta(),.05);time+=dt;if(vrm){if(idleAction){if(!action&&!walker&&!heldPose&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!walker&&!action&&heldPose){restorePose(heldPose);}else if(!walker&&!action&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'?1:0;
 idleBlend+=(idleTarget-idleBlend)*Math.min(1,dt*3);
 const p=idlePose(time,idleStrength*idleBlend,idlePhase);
@@ -381,7 +404,7 @@ canvas.style.touchAction='none';
 let floorClick=false;let dragPointer=null,dragButton=null,lastX=0,lastY=0,lastMiddleClick=0,middleTravel=0,leftTravel=0,leftBody=false;
 canvas.tabIndex=0;
 function saveOrbit(){bridge?.orbit(cameraYaw,cameraPitch);}
-function resetOrbit(){cameraYaw=0;cameraPitch=0;fit();saveOrbit();}
+function resetOrbit(){setOrbitAngles(0,0);fit();saveOrbit();}
 function dragMessage(phase,e){bridge?.drag(phase,Math.round(e.screenX),Math.round(e.screenY));}
 canvas.addEventListener('pointermove',e=>{hoverPoint={x:e.clientX,y:e.clientY};});canvas.addEventListener('pointerleave',()=>{hoverPoint=null;touchDwell.reset();canvas.style.cursor='default';});window.addEventListener('blur',()=>{hoverPoint=null;touchDwell.reset();canvas.style.cursor='default';});
 receiveHUD.addEventListener('pointermove',()=>{controlsUntil=performance.now()+1000;});
@@ -400,7 +423,7 @@ canvas.addEventListener('pointermove',e=>{
     if(e.pointerId!==dragPointer)return;
     if(!(e.buttons&(dragButton===1?4:1))){finishDrag(e);return;}
     if(dragButton===0){leftTravel+=Math.hypot(e.screenX-lastX,e.screenY-lastY);lastX=e.screenX;lastY=e.screenY;if(!floorClick)dragMessage('move',e);}
-    else{middleTravel+=Math.hypot(e.screenX-lastX,e.screenY-lastY);cameraYaw=((cameraYaw-(e.screenX-lastX)*.4)%360+360)%360;cameraPitch=THREE.MathUtils.clamp(cameraPitch+(e.screenY-lastY)*.4,-65,65);lastX=e.screenX;lastY=e.screenY;fit();}
+    else{middleTravel+=Math.hypot(e.screenX-lastX,e.screenY-lastY);setOrbitAngles(((cameraYaw-(e.screenX-lastX)*.4)%360+360)%360,THREE.MathUtils.clamp(cameraPitch+(e.screenY-lastY)*.4,-65,65));lastX=e.screenX;lastY=e.screenY;fit();}
 });
 function finishDrag(e){
     if(e.pointerId!==dragPointer)return;
