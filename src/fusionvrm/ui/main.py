@@ -108,7 +108,7 @@ class Window(QWebEngineView):
         self.body_mask=None;self._media_dialog=None;self._quit_confirming=False
         from fusionvrm.media.notices import CompletionOutbox
         self._media_notices=CompletionOutbox()
-        from fusionvrm.media.tasks import TaskManager
+        from fusionvrm.job_bridge import TaskManager
         from fusionvrm.media.tools import MediaTools
         self.media=TaskManager(DATA_DIR,config.get('media'),auto_cfg['llm'])
         self.media.register_motion(ctl.text_motion);ctl.async_jobs=self.media

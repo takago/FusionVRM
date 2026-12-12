@@ -27,7 +27,7 @@ MAX_PIXELS = 40_000_000
 LOG = logging.getLogger(__name__)
 MAX_REDIRECTS = 5
 
-from fusionvrm.async_jobs import Cancelled, JobError
+from asyncjob import Cancelled, JobError
 class MediaError(JobError): pass
 
 DEFAULTS = dict(enabled=False, base_url='', api_key='', image_model='', edit_model='', video_model='', image_size='1024x1024', video_size='', video_seconds='', timeout=900, parallel=1, output_dir='', notify=True, auto_show=True, gpu=True, multiple_edits=False, result_origins='', prompt_presets={}, image_guide='', edit_guide='', video_guide='', i2v_guide='', music_enabled=False, music_mcp_url='http://127.0.0.1:8087/mcp', music_api_key='', music_timeout=1200, music_demucs_python='', music_auto_play=True)
@@ -68,7 +68,7 @@ def validate(cfg):
         except ValueError:raise MediaError('結果URLの許可先が不正です') from None
         if port==0 or p.scheme not in ('http','https') or not p.hostname or p.username or p.password or p.query or p.fragment or p.path not in ('','/'):
             raise MediaError('結果URLの許可先は http(s)://host:port の形式で指定してください')
-    from fusionvrm.async_jobs.music import validate_config
+    from fusionvrm.job_adapters.music import validate_config
     try:validate_config(cfg)
     except JobError as e:raise MediaError(str(e)) from None
     return cfg

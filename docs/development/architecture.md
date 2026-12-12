@@ -1,6 +1,6 @@
 # 内部構成
 
-実装は `src/fusionvrm/` 以下に配置します．
+FusionVRM固有の実装は `src/fusionvrm/` 以下に配置します．v0.24.0から汎用ジョブ基盤は `src/asyncjob/` に独立しています．
 
 | パッケージ | 責務 |
 |---|---|
@@ -12,6 +12,8 @@
 | `board/` | ボード，ブラウザサブプロセス，読み取り，プロキシ |
 | `network/` | HTTP・システムプロキシ |
 | `mcp/` | MCP・Function Callingの共通ツール実行と診断 |
+| `job_bridge.py` | ジョブ連携，設定，参照素材，履歴保存方針（エンジンの継承なし） |
+| `job_adapters/` | 画像・動画・音楽・明示的なモーションの登録と実行 |
 | `ui/` | メインウィンドウ・設定・テスト画面 |
 | `resources/` | 読み取り専用のアイコン，プロンプト，設定ひな形，レンダラー |
 
@@ -20,5 +22,18 @@
 `renderer/` はThree.js・Viteのソースで，配布時にビルド済みファイルを同梱します．頭上の文字は頭部の画面投影サイズに応じて平方根で拡縮します（11～28 CSS px）．正確な頭部輪郭ではなく頭部ボーンと頭頂オフセットの距離を利用します．
 
 設定・ユーザデータ・キャッシュはパッケージ外に保存し，通常の機能は従来のAPI仕様を維持します．
+
+## 非同期処理の依存関係
+
+```text
+FusionVRM UI / Function Calling / MCP
+              │ JobRequest / JobEvent
+              ▼
+      job_bridge.TaskManager ──── asyncjob.AsyncJobManager
+              │                         │
+              └── register ────────── job_adapters (prepare / execute / cleanup)
+```
+
+`asyncjob` はPython標準ライブラリ以外をimportせず，FusionVRM固有の結果やメディアの種別を認識しません．履歴保存は注入された `JsonHistory`，アダプタは `Prepared` と `Execution` の公開インターフェースで処理します．Qtのスレッドへの通知はFusionVRM側が担当します．[単体仕様](../../src/asyncjob/README.md)を参照してください．
 
 [開発者向け目次](README.md)

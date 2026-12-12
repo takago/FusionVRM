@@ -60,8 +60,8 @@ def create_mcp(c, *, realtime=False):
     async def generate_motion(prompt:str,play:bool=True,duration:float|None=None,save:bool=False)->dict:
         """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play on completion. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only."""
         jobs=getattr(c,'async_jobs',None)
-        if jobs is not None and 'motion' in jobs.executors:
-            from fusionvrm.async_jobs import JobError
+        if jobs is not None and 'motion' in jobs.executor_names():
+            from asyncjob import JobError
             try:
                 c.invalidate_idle_return()
                 if realtime and c.autonomous:c.autonomous.realtime_boundary()

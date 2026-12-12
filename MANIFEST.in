@@ -5,3 +5,4 @@ recursive-include renderer *.js
 recursive-include tools *.py
 include VERSION Makefile setup.sh build.sh
 recursive-include tools *.sh
+recursive-include src/asyncjob README.md LICENSE pyproject.toml

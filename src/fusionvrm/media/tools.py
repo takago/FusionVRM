@@ -1,6 +1,6 @@
 """Client-side function definitions. Only managed media IDs, never model-supplied paths."""
 from .client import MediaError
-from fusionvrm.async_jobs import JobError
+from asyncjob import JobError
 from .guides import guide,CONTEXT
 
 ID={'type':'string','maxLength':128}
@@ -15,7 +15,7 @@ class MediaTools:
     def definitions(self):
         cfg=self.manager.cfg
         common=[]
-        if cfg.get('enabled') or cfg.get('music_enabled') or 'motion' in getattr(self.manager,'executors',{}):
+        if cfg.get('enabled') or cfg.get('music_enabled') or 'motion' in self.manager.executor_names():
             common.extend([definition('get_task_status','Check a particular asynchronous job by ID, only when asked. Do not poll automatically.',{'task_id':ID},['task_id']),
                 definition('list_tasks','List recent jobs and their states. Do not invent progress.',{}),
                 definition('cancel_task','Stop a requested local job. Remote generation may continue.',{'task_id':ID},['task_id'])])

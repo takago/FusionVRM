@@ -1,4 +1,4 @@
-# 非同期処理・音楽生成（v0.23.0 開発版）
+# 非同期処理・音楽生成（v0.24.0 開発版）
 
 静止画生成・編集，動画生成，楽曲生成，明示的なモーション生成を，共通のジョブ実行基盤で扱います．従来の話者登録・音声入力診断は維持しています．
 
@@ -26,14 +26,14 @@ python3 -m venv "$HOME/.local/share/fusionvrm/demucs-venv"
 
 ## 開発者向け：共通インターフェース
 
-`fusionvrm.async_jobs.manager.AsyncJobManager` は標準ライブラリだけに依存します．GUI，OpenAI API，MCP，モデルの種類を認識しません．従来の `media.tasks.TaskManager` は参照画像の安全な取り扱い，履歴保存，生成物変換を担当する互換層として利用します．
+`asyncjob.AsyncJobManager` はFusionVRMパッケージの外にあり，標準ライブラリだけに依存します．GUI，OpenAI API，MCP，モデルや生成物の種類を認識しません．`fusionvrm.job_bridge.TaskManager` は継承せず，独立したエンジンを保持して公開APIで操作します．`job_adapters/` の画像・動画・音楽・モーション実行器が個別API，準備・変換・後処理を担当します．保存形式と参照素材管理はFusionVRM側で決定します．詳細は [asyncjob単体の仕様](../../src/asyncjob/README.md) を参照してください．従来のimportパスは互換エイリアスです．
 
 ```python
-from fusionvrm.async_jobs import AsyncJobManager
+from asyncjob import AsyncJobManager
 
 jobs = AsyncJobManager()
 jobs.add_lane('default', workers=1)
-jobs.register_executor('example', lambda job: {'value': job['arguments']['value']})
+jobs.register_executor('example', lambda job: {'value': job.arguments['value']})
 unsubscribe = jobs.subscribe(lambda event: print(event))
 accepted = jobs.submit_job({
     'executor': 'example',
@@ -66,13 +66,21 @@ accepted = jobs.submit_job({
 }
 ```
 
-`subscribe` は解除関数を返します．イベント処理は短くし，Qt側ではqueued signalでGUIスレッドへ移送します．`context` は内部の信頼できる呼び出し側が決め，UIは許可した操作だけを行います．アダプタ側では `AsyncJobManager.check(job)` を適宜実行し，中止・期限を確認してください．タイムアウトは失敗イベントとなります．バックエンドの実行停止ができるとは限りません．特にサーバがジョブを受理した後でID応答を失った場合は中止できません．
+`subscribe` は解除関数を返します．イベント処理は短くし，Qt側ではqueued signalでGUIスレッドへ移送します．`context` は内部の信頼できる呼び出し側が決め，UIは許可した操作だけを行います．アダプタ側では `job.check()` を適宜実行し，中止・期限を確認してください．タイムアウトは失敗イベントとなります．バックエンドの実行停止ができるとは限りません．特にサーバがジョブを受理した後でID応答を失った場合は中止できません．
 
 ## 今回の範囲・制約
 
 - 画像・動画の既存の参照素材処理と変換，ボード表示，能動通知を維持します．音楽と明示的なモーションを共通基盤に追加しました．
 - 音楽とモーションは各1ワーカー，画像・動画は既存の並列設定（1〜4）です．GPU全体を横断するリソース予約は行いません．
 - 明示的なMCP/Realtimeのモーション生成は非同期化しました．自動モーション・姿勢復帰・設定画面の試験生成は今回の移行対象外です．旧モーションの遅延結果を抑止しますが，任意の姿勢の接続品質は保証しません．
-- 処理部は同一プロセス内の独立モジュールです．現在のジョブ履歴を保存しますが，再起動後に実行中ジョブを再接続・再開する仕組み，別プロセス化，独自HTTP通知API，公式MCP Tasksは今回未実装です．
+- 処理部は独立してインストール可能なPythonパッケージで，同一プロセス内で利用しています．現在のジョブ履歴を保存しますが，再起動後に実行中ジョブを再接続・再開する仕組み，別プロセス化，独自HTTP通知API，公式MCP Tasksは今回未実装です．
 - YuE2・Demucsの重みは同梱しません．各モデルと生成物の利用条件を別途確認してください．[YuE2サーバ](https://github.com/hangry-labs/yue2)．
 - モックによる機能試験は実施しましたが，実際のYuE2・Demucs・Qt・VRM・GPU環境での総合動作は未検証です．
+
+## 独立性の確認（開発者向け）
+
+```bash
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_asyncjob240.py tests/test_async_jobs230.py
+```
+
+`src/asyncjob/` だけを空のディレクトリにコピーし，Pythonの `-I -S` でsite-packagesを読み込まない状態でも，登録・完了・中止・履歴保存ができることを検証します．独立導入する場合は `src/asyncjob/` を別ディレクトリへコピーして `python -m pip install .` を実行します．FusionVRMの通常ビルドでは同じソースが同梱されるので個別導入は不要です．

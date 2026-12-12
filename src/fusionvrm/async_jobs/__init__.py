@@ -1,2 +1,2 @@
-"""Framework-independent asynchronous job engine."""
-from .manager import AsyncJobManager, JobError, Cancelled, ACTIVE
+"""Compatibility imports; all new code uses asyncjob / fusionvrm.job_adapters."""
+from asyncjob import AsyncJobManager, JobError, Cancelled, ACTIVE
