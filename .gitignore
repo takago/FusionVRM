@@ -24,3 +24,6 @@ thinking-cache/
 *.egg-info/
 /build/
 *.whl
+
+# User-provided get-up regression fixtures only
+!/src/fusionvrm/resources/getup_tests/*.vrma

@@ -17,6 +17,9 @@ class TextMotion:
         if connection is None and self.path.exists(): self.config.update(json.loads(self.path.read_text(encoding='utf-8')))
         self.connection = dict(connection) if connection is not None else None
         self.api_key = api_key
+        self.pose_provider = None
+        self.priority_callback = None
+        self.return_inflight = False
         if self.connection is not None:
             self.config = {**DEFAULTS, **self.connection}
         self.config.pop('mode',None)
@@ -38,23 +41,39 @@ class TextMotion:
             self.path.parent.mkdir(parents=True,exist_ok=True); tmp=self.path.with_suffix('.tmp'); tmp.write_text(json.dumps({} if self.connection is not None else c,ensure_ascii=False,indent=2),encoding='utf-8'); tmp.replace(self.path); self.config=c
     def begin_priority(self):
         with self.lock:self.priority_count+=1
+        if self.priority_callback:self.priority_callback()
     def end_priority(self):
         with self.lock:self.priority_count=max(0,self.priority_count-1)
     def priority_pending(self):
         with self.lock:return self.priority_count>0
-    def generate(self,prompt,duration=None,*,override=None,api_key=None,save=True,preview_dir=None,autonomous=False):
+    def generate(self,prompt,duration=None,*,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False):
         c=self.settings() if override is None else dict(override)
         self.validate(c)
         prompt=prompt.strip()
         if not 1<=len(prompt)<=4000: raise ValueError('Prompt must contain 1–4000 characters')
-        with self.lock:
-            if autonomous and self.priority_count:raise RuntimeError('Explicit motion pending')
-            if not self.busy.acquire(blocking=False): raise RuntimeError('Motion generation already in progress')
+        # An explicit request may wait for an in-flight idle HTTP request to finish.
+        # Do not queue ordinary autonomous requests or change existing busy semantics otherwise.
+        deadline=time.monotonic()+float(c['timeout'])
+        while True:
+            with self.lock:
+                if autonomous and self.priority_count:raise RuntimeError('Explicit motion pending')
+                if self.busy.acquire(blocking=False):
+                    self.return_inflight=idle_return
+                    break
+                if autonomous or not self.return_inflight or time.monotonic()>=deadline:
+                    raise RuntimeError('Motion generation already in progress')
+            time.sleep(.05)
         try:
             started=time.monotonic()
             payload=dict(prompt=prompt,engine=c['engine'],format='vrma',use_jev=bool(c.get('use_jev',False)))
             if c['engine'] in ('openai','claude'): payload['refine']=bool(c['refine'])
             if c['engine']=='ardy':
+                if initial_pose is None and c.get('pose_conditioning',True) and self.pose_provider is not None:
+                    initial_pose=self.pose_provider()['pose']
+                if initial_pose is not None and initial_pose is not False:
+                    payload['initialPose']=initial_pose
+                if target_pose is not None:
+                    payload['targetPose']=target_pose
                 payload['planner']=c.get('planner','none')
                 if duration is None: duration=float(c.get('duration',3))
             if c['engine']!='ardy' and c['model'].strip(): payload['model']=c['model'].strip()
@@ -73,7 +92,7 @@ class TextMotion:
             ext=doc['extensions']['VRMC_vrm_animation']
             expressions=ext.get('expressions',{})
             names=sorted(set(expressions.get('preset',{})) | set(expressions.get('custom',{})))
-            result=dict(elapsed=elapsed,expressions=names,duration=duration,prompt=prompt)
+            result=dict(elapsed=elapsed,expressions=names,duration=duration,prompt=prompt,pose_conditioned=('initialPose' in payload))
             if not save:
                 if preview_dir is None: raise ValueError('Preview directory is required')
                 dest=Path(preview_dir);dest.mkdir(parents=True,exist_ok=True)
@@ -88,7 +107,10 @@ class TextMotion:
             except Exception:
                 temp.unlink(missing_ok=True); meta.unlink(missing_ok=True); raise
             return dict(result,name=p.relative_to(self.root).with_suffix('').as_posix(),description=prompt,path=str(p),saved=True)
-        finally: self.busy.release()
+        finally:
+            with self.lock:
+                self.return_inflight=False
+                self.busy.release()
 
     def save_preview(self,result,filename,description):
         name=filename.strip()

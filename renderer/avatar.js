@@ -12,6 +12,8 @@ import {advanceSway} from './camera_sway.js';
 import {orbitPoint} from './camera_orbit.js';
 import {idlePose} from './idle.js';
 import {capturePose,restorePose,blendPose} from './pose_transition.js';
+import {fromNormalizedPose} from './pose_constraints.js';
+let idleReturnRevision=0;
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
@@ -31,6 +33,7 @@ const floorRay=new THREE.Raycaster(),floorNdc=new THREE.Vector2(),floorPlane=new
 function floorHit(x,y){floorNdc.set(x/innerWidth*2-1,1-y/innerHeight*2);floorRay.setFromCamera(floorNdc,camera);const p=floorRay.ray.intersectPlane(floorPlane,floorPoint);return p&&inFloor(p.x,p.z)?p:null;}
 function endWalk(){if(!walker)return;const finalPose=capturePose(vrm.humanoid);walker.dispose();walker=null;holdBodyPose(finalPose);destination.visible=false;}
 function startWalk(point){
+    ++idleReturnRevision;
     if(!vrm||action||poseTransition)return false;
     touchPhysics.cancel();
     if(Math.hypot(point.x-avatarRoot.position.x,point.z-avatarRoot.position.z)<0.025){endWalk();return false;}
@@ -71,7 +74,7 @@ function finishMotion(reason='finished'){
     motionNotify=false;motionId=null;sampledPose=null;
 }
 function setWalkMode(on){
-    if(walkMode===on)return;walkMode=on;walkGrid.visible=on;lastMask=-100;
+    if(walkMode===on)return;++idleReturnRevision;walkMode=on;walkGrid.visible=on;lastMask=-100;
     if(on)cameraSway=0;
     if(!on){endWalk();destination.visible=false;}
     fit();
@@ -170,18 +173,30 @@ resize();addEventListener('resize',resize);
 function report(data){bridge?.report(JSON.stringify(data));}
 function expr(name,v){const e=vrm?.expressionManager;if(e?.getExpression(name))e.setValue(name,v);}
 async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}++motionGeneration;if(vrm){touchPhysics.reset();endWalk();mixer?.stopAllAction();avatarRoot.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}finishMotion('model_changed');vrm=next;VRMUtils.rotateVRM0(vrm);avatarRoot.position.set(0,0,0);avatarRoot.quaternion.identity();motionHipRest=null;avatarRoot.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;heldPose=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;resetBodyPose();vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);const head=vrm.humanoid.getRawBoneNode('head');headTopOffset=head?Math.max(.04,box.max.y-head.getWorldPosition(headPoint).y):frameHeight*.1;framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
-async function motion(url,loop,fade,speed=1,id,autonomous=false){
+function canIdleReturn(){return !!vrm&&!walker&&!action&&!poseTransition&&dragPointer===null&&!touchPhysics.active&&!msg.textContent;}
+function currentBodyPose(){
     if(!vrm)throw Error('モデル未ロード');
+    const h=vrm.humanoid;
+    const pose=fromNormalizedPose(h.getNormalizedPose(),h.normalizedRestPose.hips.position[1]);
+    // Horizontal displacement is committed to avatarRoot on replacement. Do not replay it twice.
+    pose.hipsOffset[0]=0;pose.hipsOffset[2]=0;
+    return {pose,idleReturnRevision,eligible:canIdleReturn()};
+}
+async function motion(url,loop,fade,speed=1,id,autonomous=false,returnRevision=null){
+    if(!vrm)throw Error('モデル未ロード');
+    if(returnRevision!==null&&(returnRevision!==idleReturnRevision||!canIdleReturn()))return false;
     if(autonomous&&(action||walker||poseTransition))return false;
     const gen=++motionGeneration,model=vrm;
     const l=new GLTFLoader();l.register(p=>new VRMAnimationLoaderPlugin(p));
     const g=await l.loadAsync(url);
     if(gen!==motionGeneration||model!==vrm)return false;
+    if(returnRevision!==null&&(returnRevision!==idleReturnRevision||!canIdleReturn()))return false;
     if(autonomous&&(action||walker||poseTransition))return false;
     const a=g.userData.vrmAnimations?.[0];if(!a)throw Error('VRMA animation not found');
     // Build the replacement before touching the current animation.
     const clip=createVRMAnimationClip(a,vrm);
     endWalk();if(action)commitMotionPosition();const from=capturePose(vrm.humanoid);
+    if(returnRevision!==null){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}
     idleAction?.stop();releaseAction(action);action=null;finishMotion('replaced');heldPose=null;
     resetBodyPose();motionNotify=true;motionId=id;
     motionHipRest=vrm.humanoid.getNormalizedBoneNode('hips')?.position.clone()??null;
@@ -222,7 +237,7 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'receive_progress':touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'motion':return await motion(c.url,c.loop,c.fade,c.speed,c.id,!!c.autonomous);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':touchPhysics.cancel();if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;endWalk();if(vrm&&(action||poseTransition)){commitMotionPosition();const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();poseTransition=null;holdBodyPose(from);finishMotion('stopped');}break;case 'reset_world_position':return resetWorldPosition();case 'reset_body_pose':return resetWorldPosition(true);case 'walk_home':if(action||poseTransition||!vrm)return false;if(avatarRoot.position.length()>0.025)return startWalk(new THREE.Vector3());break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':configurePerformance(c.performance);lastMask=-100;if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;desktopStage=!!c.stage;setWalkMode(!!c.walk_mode&&desktopStage);anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
+async function command(c){switch(c.op){case 'receive_progress':touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'invalidate_idle_return':++idleReturnRevision;break;case 'motion':return await motion(c.url,c.loop,c.fade,c.speed,c.id,!!c.autonomous,c.return_revision??null);case 'speed':action?.setEffectiveTimeScale(c.value);break;case 'stop':touchPhysics.cancel();if(c.user_motion_token!==undefined){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];}++motionGeneration;endWalk();if(vrm&&(action||poseTransition)){commitMotionPosition();const from=capturePose(vrm.humanoid);releaseAction(action);action=null;motionExpressions.clear();poseTransition=null;holdBodyPose(from);finishMotion('stopped');}break;case 'reset_world_position':return resetWorldPosition();case 'reset_body_pose':return resetWorldPosition(true);case 'walk_home':if(action||poseTransition||!vrm)return false;if(avatarRoot.position.length()>0.025)return startWalk(new THREE.Vector3());break;case 'expression':expression[c.name]=c.value;break;case 'emotion':emotionChange(c.name,c.value,c.duration,c.fade_in,c.fade_out);break;case 'emotion_clear':emotionChange('neutral',0,0,.25,0);break;case 'reset_expression':expression={};emotional={};emotionTransition=null;for(const n of Object.keys(vrm?.expressionManager?.expressionMap||{}))expr(n,0);break;case 'gaze':gaze=[c.yaw,c.pitch];gazeHeld=c.hold!==false;break;case 'scale':scale=c.value;fit();break;case 'view':configurePerformance(c.performance);lastMask=-100;if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;cameraZoom=c.zoom;cameraYaw=c.yaw??0;cameraPitch=c.pitch??0;maskEnabled=c.mask;desktopStage=!!c.stage;setWalkMode(!!c.walk_mode&&desktopStage);anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;fit();break;case 'idle':idleMode=c.mode;idleURL=c.url;idleStrength=c.strength??1;prepareIdle();break;case 'idle_strength':idleStrength=c.value;break;case 'auto':auto=c.value;if(!auto)expr('blink',expression.blink||0);break;case 'mouth':mouthTarget=c.value;lastAudio=time;break;default:throw Error('unknown command');}return true;}
 function tick(now=performance.now()){requestAnimationFrame(tick);if(metrics.enabled)metrics.ticks++;const dt=Math.min(clock.getDelta(),.05);time+=dt;if(vrm){if(idleAction){if(!action&&!walker&&!heldPose&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!walker&&!action&&heldPose){restorePose(heldPose);}else if(!walker&&!action&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'?1:0;
 idleBlend+=(idleTarget-idleBlend)*Math.min(1,dt*3);
 const p=idlePose(time,idleStrength*idleBlend,idlePhase);
@@ -356,7 +371,7 @@ async function prepareIdle(){
         idleAction=mixer.clipAction(createVRMAnimationClip(a,vrm));idleAction.setLoop(THREE.LoopRepeat,Infinity);
     }catch(e){console.warn('idle VRMA:',e);idleMode='natural';report({event:'idle_error',error:String(e)});}
 }
-const channelScript=document.createElement('script');channelScript.src='qrc:///qtwebchannel/qwebchannel.js';channelScript.onerror=()=>{msg.textContent='QWebChannel load failed';};channelScript.onload=()=>new QWebChannel(qt.webChannelTransport,ch=>{bridge=ch.objects.bridge;bridge.command.connect(async raw=>{const c=JSON.parse(raw);try{const ok=await command(c);if(c.id)report({event:'result',id:c.id,ok:ok!==false});}catch(e){if(c.op==='load')msg.textContent=String(e);report({event:'result',id:c.id,ok:false,error:String(e)});}});bridge.ready();});
+const channelScript=document.createElement('script');channelScript.src='qrc:///qtwebchannel/qwebchannel.js';channelScript.onerror=()=>{msg.textContent='QWebChannel load failed';};channelScript.onload=()=>new QWebChannel(qt.webChannelTransport,ch=>{bridge=ch.objects.bridge;bridge.command.connect(async raw=>{const c=JSON.parse(raw);try{const ok=await command(c);if(c.id)report({event:'result',id:c.id,ok:ok!==false,...(ok&&typeof ok==='object'?ok:{})});}catch(e){if(c.op==='load')msg.textContent=String(e);report({event:'result',id:c.id,ok:false,error:String(e)});}});bridge.ready();});
 
 document.head.appendChild(channelScript);
 

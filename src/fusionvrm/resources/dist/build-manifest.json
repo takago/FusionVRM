@@ -2,9 +2,9 @@
   "inputs": {
     "tools/renderer_manifest.py": "4faf0401d70809e9c47d227ca53661755c8e1d0af6443a80404ee74824874fad",
     "index.html": "ff03c36cc0cba5638b22aa847cf642619eb17b673da84ea03bf474d9703c46fc",
-    "package.json": "7f1c20d64cdc6deb57e920357a777a8f99f5086029435b60aff931fd8407ef70",
-    "package-lock.json": "a9783220ced05b4274d1cde9e73aa4ca5815ed0ea8cb500086b4c3a09f592bc9",
-    "renderer/avatar.js": "2b0b13eddc069c53364458900730f80833318cbaf4dbd1abeddf46f49c11809b",
+    "package.json": "d334c13db607f7274148623885797cefe44c765e42083e5ce503c0e8aa5395cd",
+    "package-lock.json": "e2c4e00011d21bc8e402b2cace3a250a5c90c26318c8e5507052fc023732826c",
+    "renderer/avatar.js": "cb41c876359e84ed3aff4029fa28468e93c5c6dc5d9033102cb822676fc99315",
     "renderer/camera_orbit.js": "1e0a15eecb65b7728ee57811efa8f7ef2498c2de42dbe0dce9cc2e80d9952fcf",
     "renderer/camera_sway.js": "19435472c653e09f2a0394c027a5f5b5637dccbd5765070458b87b4199b17a3d",
     "renderer/desktop_stage.js": "71a5b4087877ea352b800b02a4b7f79c673469992eb9cb5ac87817334f9bb63f",
@@ -14,6 +14,7 @@
     "renderer/performance.js": "aa1a6b9f773b2bc1121b0397e59d154b496f6522c48c6374d131637a40096299",
     "renderer/physics-forces.js": "1392c1760eea86f138c779fb31beef8cc3129c2139b19a5b1a287504f896cae7",
     "renderer/physics-pulse.js": "a2649a576c5e466f0a3c4932978140f6e9a113d7def544ac2a2d2f1705073c76",
+    "renderer/pose_constraints.js": "ac7f6a03dc78ff888744f5b4736855070fae7139446f494281c7e296908bccd5",
     "renderer/pose_transition.js": "5c83cd61c2c5f93deeb034bc01cf86e40c416558ca6a26751179074d9961d23f",
     "renderer/realtime_status.js": "87982d7dd995c1b7fead7f6fe14500723fd95cbe20884165e9410a705af5594d",
     "renderer/receive_controls.js": "1376407316d6fbc1fff4055476bfdcecc3910b78c9821810bb67d4e6c98acbab",
@@ -27,8 +28,8 @@
     "renderer/walk-state.js": "58e0e10c2237f8e73ff8cc981f2cf9bea66a4351c0d4a1dc25dad2a858fc94e9"
   },
   "outputs": {
-    "assets/index-BlaoYrgS.js": "9837a29f27edef17f85ca36b34f9bfa0c288462256c1699114919add5906f337",
-    "index.html": "98757684f4ec89612261efe35eb51ce4e5c0b67d4193a80e50f4d3fe19ca8823",
+    "assets/index-Dzgsb-ji.js": "be1bed430de136f0f5c5abefb627e49b8d0858ee99a55344559d65004665d8ed",
+    "index.html": "726bd034b9ee2c662d2234da8569f49ae57c2f867489cbcaf6b44a1c0ad3c764",
     "licenses/@hono__node-server-2.1.11/LICENSE": "6895190430d809c4c57a7582ecc2f99acbc2ea39a5dfad20262a41d5b3e91733",
     "licenses/@modelcontextprotocol__sdk-1.32.2/LICENSE": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
     "licenses/@pixiv__three-vrm-3.5.4/LICENSE": "279ec82987aec7e72ecb9850bb704a87e352d577bc7581454c30f3551a88ea92",

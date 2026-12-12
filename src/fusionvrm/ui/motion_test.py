@@ -1,5 +1,5 @@
 """Local motion preview panel; all renderer operations go through Controller."""
-from fusionvrm.core.paths import temporary_motion_dir
+from fusionvrm.core.paths import temporary_motion_dir, RESOURCES
 import threading
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
@@ -18,6 +18,10 @@ class MotionTest(QDialog):
         row=QHBoxLayout();
         for label,fn in [('停止',self.stop),('VRMAファイル再生',self.play_file)]:
             b=QPushButton(label);b.clicked.connect(fn);row.addWidget(b)
+        layout.addLayout(row)
+        row=QHBoxLayout();row.addWidget(QLabel('起き上がり試験'))
+        for case,label in [('A','A: 仰向け・目標なし'),('B','B: 仰向け・立位'),('C','C: うつ伏せ・立位')]:
+            b=QPushButton(label);b.clicked.connect(lambda checked=False,k=case:self.play_getup_fixture(k));row.addWidget(b)
         layout.addLayout(row);row=QHBoxLayout();self.expression=QComboBox();self.strength=QDoubleSpinBox();self.strength.setRange(0,1);self.strength.setSingleStep(.1);self.strength.setValue(.8);b=QPushButton('表情適用');b.clicked.connect(self.test_expression);row.addWidget(self.expression);row.addWidget(self.strength);row.addWidget(b);b=QPushButton("表情リセット");b.clicked.connect(self.reset_expression);row.addWidget(b);layout.addLayout(row)
         self.status=QLabel('');self.status.setWordWrap(True);layout.addWidget(self.status)
         self.auto.toggled.connect(lambda v:self.ctl.submit('auto',value=v));self.speed.valueChanged.connect(lambda v:self.ctl.submit('speed',value=v));self.timer=QTimer(self);self.timer.setInterval(100);self.timer.timeout.connect(self.poll);self.refresh();self.timer.start()
@@ -40,6 +44,7 @@ class MotionTest(QDialog):
         if not prompt or self.gen_busy:return
         duration=self.duration.value() if self.ctl.text_motion.settings()['engine']=='ardy' else None
         save=False;directory=self.preview_dir.name
+        self.ctl.text_motion.begin_priority()
         self.gen_busy=True;self.preview_allowed=True;self.update_generation();self.gen_status.setText('生成中…')
         def work():
             try:self.generation_done.emit(self.ctl.text_motion.generate(prompt,duration,save=save,preview_dir=directory),'')
@@ -48,15 +53,18 @@ class MotionTest(QDialog):
     @Slot(object,str)
     def generated(self,result,error):
         self.gen_busy=False
-        if error:self.gen_status.setText('生成失敗: '+error);self.update_generation();return
+        if error:self.ctl.text_motion.end_priority();self.gen_status.setText('生成失敗: '+error);self.update_generation();return
         previous=self.last_result;self.last_result=result
         if previous and not previous['saved']:
             Path(previous['path']).unlink(missing_ok=True)
         if result['saved']:self.refresh()
         duration=result.get('duration');length=f'{duration:g} 秒（要求値）' if duration is not None else 'サーバ既定'
         self.gen_status.setText(f"生成時間: {result['elapsed']:.2f} 秒 / 動作時間: {length} / {'保存済み' if result['saved'] else '一時プレビュー'}\n表情: {', '.join(result['expressions']) or 'なし'}")
+        if result.get('pose_conditioned'):self.gen_status.setText(self.gen_status.text()+'\n開始姿勢: 現在のボーン姿勢をAPIに送信')
         self.update_generation()
-        if self.isVisible() and self.preview_allowed:self.replay()
+        try:
+            if self.isVisible() and self.preview_allowed:self.replay()
+        finally:self.ctl.text_motion.end_priority()
     def replay(self):
         if not self.last_result or self.gen_busy:return
         self.waiting=False
@@ -83,6 +91,9 @@ class MotionTest(QDialog):
         names=self.ctl.snapshot()['expressions'];old=self.expression.currentText()
         if names!=[self.expression.itemText(i) for i in range(self.expression.count())]:
             self.expression.clear();self.expression.addItems(names);self.expression.setCurrentIndex(max(0,self.expression.findText(old)))
+    def play_getup_fixture(self,case):
+        if case not in ('A','B','C'):return
+        self.start({'name':'getup-test/'+case,'path':RESOURCES/'getup_tests'/(case+'.vrma')},False)
     def play_file(self):
         name,_=QFileDialog.getOpenFileName(self,'VRMAファイルを選択','','VRMA (*.vrma)')
         if name:self.start({'name':Path(name).name,'path':name},self.loop.isChecked())

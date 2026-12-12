@@ -44,6 +44,8 @@ class UserMotion:
             self.classifying=False
             if action=='none':return
             self.seq+=1;token=self.seq;self.phase='generate';self.active=None
+        invalidate=getattr(self.ctl,"invalidate_idle_return",None)
+        if invalidate:invalidate()
         # Keep the current motion playing until its replacement is ready.
         self.auto.realtime_boundary()
         f=self.ctl.submit('reset_body_pose',user_motion_token=token) if action=='reset' else None

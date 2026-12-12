@@ -41,7 +41,10 @@
     "planner": "none",
     "duration": 3.0,
     "use_jev": false,
-    "timeout": 120.0
+    "timeout": 120.0,
+    "pose_conditioning": true,
+    "idle_return": true,
+    "idle_return_delay": 10.0
   },
   "expression": {
     "intensity": 0.7,

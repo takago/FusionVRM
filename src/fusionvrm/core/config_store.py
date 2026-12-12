@@ -35,7 +35,7 @@ DEFAULTS = {
     'autonomous': dict(enabled=False, emotion_enabled=False, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True),
     'stt': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', language='ja', timeout=30.),
     'llm': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', temperature=.2, reasoning_effort='auto', timeout=30.),
-    'text_to_vrma': dict(enabled=False, api_key='', url='http://127.0.0.1:8787/v1/motions', engine='openai', model='', refine=False, planner='none', duration=3., use_jev=False, timeout=120.),
+    'text_to_vrma': dict(enabled=False, api_key='', url='http://127.0.0.1:8787/v1/motions', engine='openai', model='', refine=False, planner='none', duration=3., use_jev=False, timeout=120., pose_conditioning=True, idle_return=True, idle_return_delay=10.),
     'expression': dict(intensity=.7, fade_in=.4, fade_out=.8, duration=4.),
     'mcp': dict(enabled=False, host='127.0.0.1', port=17869),
     'websocket': dict(enabled=False),
@@ -104,11 +104,14 @@ def validate_config(raw):
         if not 0<=float(e[key])<=hi: raise ValueError('expression.'+key)
     m=cfg['mcp']
     if m['host']!='127.0.0.1' or not 1<=int(m['port'])<=65535: raise ValueError('Only localhost MCP is supported')
+    for key in ('pose_conditioning','idle_return'):
+        if not isinstance(cfg['text_to_vrma'][key],bool):raise ValueError('text_to_vrma.'+key+' must be boolean')
+    if not 1<=float(cfg['text_to_vrma']['idle_return_delay'])<=300:raise ValueError('text_to_vrma.idle_return_delay must be 1–300 seconds')
     TextMotion.validate(motion_config(cfg))
     return cfg
 
 def motion_config(cfg):
-    m=cfg['text_to_vrma'];return dict(endpoint=m['url'],engine=m['engine'],model=m['model'],refine=m['refine'],planner=m['planner'],duration=m['duration'],use_jev=m['use_jev'],timeout=m['timeout'])
+    m=cfg['text_to_vrma'];return dict(endpoint=m['url'],engine=m['engine'],model=m['model'],refine=m['refine'],planner=m['planner'],duration=m['duration'],use_jev=m['use_jev'],timeout=m['timeout'],pose_conditioning=m.get('pose_conditioning',True))
 
 def check_url(url):
     u=urlsplit(url)

@@ -9,6 +9,7 @@ from concurrent.futures import Future
 from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer
 from fusionvrm.core.config_store import motion_config
 from fusionvrm.motion.text_motion import TextMotion
+from fusionvrm.motion.idle_return import IdleReturn
 
 class Bridge(QObject):
     command = Signal(str)
@@ -63,6 +64,20 @@ class Controller(QObject):
         self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
         self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
+        self.idle_return=IdleReturn(self,auto_cfg)
+        self.text_motion.pose_provider=self.get_body_pose
+        self.text_motion.priority_callback=self.invalidate_idle_return
+        self.idle_timer=QTimer(self);self.idle_timer.setInterval(250);self.idle_timer.timeout.connect(self.idle_return.tick);self.idle_timer.start()
+    def get_body_pose(self):
+        # Worker thread only: the QWebChannel result arrives on the GUI thread.
+        f=self.submit('get_body_pose')
+        try:result=f.result(timeout=8)
+        except TimeoutError:f.cancel();raise RuntimeError('姿勢取得タイムアウト')
+        if not result.get('ok') or not isinstance(result.get('pose'),dict):raise RuntimeError(result.get('error','現在の姿勢を取得できません'))
+        return result
+    def invalidate_idle_return(self):
+        self.idle_return.invalidate()
+        self.dispatch.emit({'op':'invalidate_idle_return'})
     def expire_pending(self):
         now=time.monotonic()
         with self.lock:
@@ -97,7 +112,9 @@ class Controller(QObject):
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
-        if op in ('load','motion','stop','reset_world_position','reset_body_pose','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs:
+        if op in ('load','motion','stop','reset_world_position','reset_body_pose','gaze','walk_home') and 'idle_return_token' not in kwargs:
+            self.invalidate_idle_return()
+        if op in ('load','motion','stop','reset_world_position','reset_body_pose','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs and 'idle_return_token' not in kwargs:
             if self.autonomous:self.autonomous.user_motion.cancel()
             self.manual_until=time.monotonic()+self.manual_seconds
             self.dispatch.emit({'op':'emotion_clear'})
@@ -112,6 +129,8 @@ class Controller(QObject):
                 item=self.pending.get(ident)
                 if item is None or item[0].cancelled():return
         a=self.autonomous
+        if "idle_return_token" in c and not self.idle_return.valid(c["idle_return_token"]):
+            self.report(json.dumps(dict(event="result",id=c["id"],ok=False,error="idle return superseded")));return
         if ("user_motion_token" in c and (not a or not a.user_motion.valid(c["user_motion_token"]))) or (c.get("autonomous") and c.get("op")=="motion" and a and a.motion_blocked()):
             if c.get("id"):self.report(json.dumps(dict(event="result",id=c["id"],ok=False,error="user motion priority")))
             return
@@ -175,17 +194,19 @@ class Controller(QObject):
             return
         with self.lock:
             if event=='loaded':
+                if getattr(self,'idle_return',None):self.idle_return.invalidate()
                 self.state['expressions']=d.get('expressions',[]); self.state['motion']=None;self.state['motion_id']=None;self.state['motion_loading']=None
                 if self.view_window:self.view_window.model_framing(d.get('frame_aspects',{}))
             elif event=='motion_started':
                 ident=d.get('motion_id');item=self.pending.get(ident)
                 if item and item[1]=='motion':
-                    self.state['motion']=item[2]['name'];self.state['motion_id']=ident;self.motion_user_token=item[2].get('user_motion_token')
+                    self.state['motion']=item[2]['name'];self.state['motion_id']=ident;self.motion_user_token=item[2].get('user_motion_token');self.motion_is_idle_return='idle_return_token' in item[2]
                     if self.autonomous:self.autonomous.log(f"[MOTION] {ident} started {item[2]['name']}")
             elif event=='motion_done':
                 ident=d.get('motion_id')
                 if ident and ident==self.state.get('motion_id'):
                     name=self.state['motion'];self.state['motion']=None;self.state['motion_id']=None
+                    if getattr(self,'idle_return',None) and d.get('reason','finished')=='finished' and not getattr(self,'motion_is_idle_return',False):self.idle_return.arm()
                     if self.autonomous:
                         self.autonomous.log(f"[MOTION] {ident} {d.get('reason','finished')} {name}")
                         token=getattr(self,'motion_user_token',None)

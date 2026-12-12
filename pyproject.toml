@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fusionvrm"
-version = "0.22.4"
+version = "0.22.6"
 description = "VRM desktop character with realtime AI conversation"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -31,4 +31,4 @@ namespaces = false
 dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.package-data]
-fusionvrm = ["resources/VERSION", "resources/config.example.json", "resources/assets/*", "resources/prompts/*", "resources/dist/*", "resources/dist/assets/*", "resources/dist/**/*", "resources/dist/licenses/*/*", "resources/licenses/*"]
+fusionvrm = ["resources/VERSION", "resources/config.example.json", "resources/assets/*", "resources/prompts/*", "resources/dist/*", "resources/dist/assets/*", "resources/dist/**/*", "resources/dist/licenses/*/*", "resources/licenses/*", "resources/getup_tests/*"]

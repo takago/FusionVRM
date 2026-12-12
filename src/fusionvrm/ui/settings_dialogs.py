@@ -21,7 +21,7 @@ class BackendSettings(QDialog):
         layout=QVBoxLayout(self);scroll=QScrollArea();scroll.setWidgetResizable(True);layout.addWidget(scroll);panel=QWidget();scroll.setWidget(panel);form=QFormLayout(panel)
         self.sections=('llm','stt','autonomous','expression','mcp','websocket','debug') if kind=='llm' else ('text_to_vrma',)
         labels={'llm':'LLM','stt':'STT','autonomous':'AIモーション','expression':'表情','mcp':'ローカルMCP','websocket':'WebSocket','debug':'診断ログ','text_to_vrma':'Text-to-VRMA'}
-        names={'enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','engine':'エンジン','duration':'生成時間（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート'}
+        names={'enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','engine':'エンジン','duration':'生成時間（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート','pose_conditioning':'現在の姿勢から生成（ARDY）','idle_return':'自然な立ち姿への自動復帰（ARDY）','idle_return_delay':'自動復帰の待機時間（秒）'}
         for section in self.sections:
             form.addRow(QLabel('<b>'+labels[section]+'</b>'))
             values={**DEFAULTS[section],**owner.config.get(section,{})}
@@ -33,7 +33,7 @@ class BackendSettings(QDialog):
                 elif key in ('engine','reasoning_effort','motion_frequency'):
                     options={'engine':['openai','claude','codex','ardy'],'reasoning_effort':['none','low','medium','high','auto'],'motion_frequency':['low','normal','high']}[key];w=QComboBox();w.addItems(options);w.setCurrentText(str(value))
                 elif isinstance(default,int):w=QSpinBox();w.setRange(1,65535);w.setValue(int(value))
-                elif isinstance(default,float):w=QDoubleSpinBox();w.setDecimals(3);w.setRange(0,1800);w.setValue(float(value))
+                elif isinstance(default,float):w=QDoubleSpinBox();w.setDecimals(3);w.setRange(1,300) if key=='idle_return_delay' else w.setRange(0,1800);w.setValue(float(value))
                 else:
                     w=QLineEdit(str(value))
                     if key=='api_key':w.setEchoMode(QLineEdit.EchoMode.Password)
@@ -41,7 +41,9 @@ class BackendSettings(QDialog):
                 self.fields[section,key]=w;form.addRow(names.get(key,key),w)
             if section in ('llm','stt'):
                 b=QPushButton('モデル一覧取得・接続確認');b.clicked.connect(lambda _,s=section:self.fetch_models(s));form.addRow(b)
-        if kind=='motion':form.addRow(QLabel('接続・生成の確認は保存と再起動後に「テスト」→「モーションテスト…」から行います．'))
+        if kind=='motion':
+            help=QLabel('姿勢指定には対応版のtext-to-vrma・ARDYが必要です．旧版では姿勢指定と自動復帰をOFFにしてください．自動復帰はモーション終了後に一度だけ実行します．歩行モード中は実行しません．');help.setWordWrap(True);form.addRow(help)
+            form.addRow(QLabel('接続・生成の確認は保存と再起動後に「テスト」→「モーションテスト…」から行います．'))
         self.status=QLabel('保存後，FusionVRMを再起動してください．');self.status.setWordWrap(True);layout.addWidget(self.status)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);layout.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject);self.models_ready.connect(self.show_models)
     def value(self,s,k):

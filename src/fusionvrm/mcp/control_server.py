@@ -60,15 +60,15 @@ def create_mcp(c, *, realtime=False):
     async def generate_motion(prompt:str,play:bool=True,duration:float|None=None,save:bool=False)->dict:
         """Generate a new VRMA for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play it. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only."""
         # Reserve the explicit lane for the entire operation, including cancellation.
-        if realtime:c.text_motion.begin_priority()
+        c.text_motion.begin_priority()
         try:
             if realtime and c.autonomous:c.autonomous.realtime_boundary()
             return await generate_motion_impl(prompt,play,duration,save)
         finally:
-            if realtime:c.text_motion.end_priority()
+            c.text_motion.end_priority()
     async def generate_motion_impl(prompt,play,duration,save):
         if save or not play:
-            result=await asyncio.to_thread(c.text_motion.generate,prompt,duration,save=True)
+            result=await asyncio.to_thread(c.text_motion.generate,prompt,duration,save=True,initial_pose=None if play else False)
             path=Path(result.pop('path'))
             if play:result['playback']=await c.call('motion',url=path.as_uri(),name=result['name'],loop=False,fade=.6,speed=1.0)
             return result
