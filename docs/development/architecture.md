@@ -12,7 +12,9 @@ FusionVRM固有の実装は `src/fusionvrm/` 以下に配置します．v0.24.0�
 | `board/` | ボード，ブラウザサブプロセス，読み取り，プロキシ |
 | `network/` | HTTP・システムプロキシ |
 | `mcp/` | MCP・Function Callingの共通ツール実行と診断 |
-| `job_bridge.py` | ジョブ連携，設定，参照素材，履歴保存方針（エンジンの継承なし） |
+| `job_bridge.py` | ジョブの公開API，設定，連携（エンジンの継承なし） |
+| `media/catalog.py`・`history.py`・`workspace.py` | 参照素材，履歴の保存・復元方針，一時領域の管理 |
+| `ui/job_events.py` | 完了イベントの登録制振り分け，表示・再生・通知の方針 |
 | `job_adapters/` | 画像・動画・音楽・明示的なモーションの登録と実行 |
 | `ui/` | メインウィンドウ・設定・テスト画面 |
 | `resources/` | 読み取り専用のアイコン，プロンプト，設定ひな形，レンダラー |
@@ -34,6 +36,6 @@ FusionVRM UI / Function Calling / MCP
               └── register ────────── job_adapters (prepare / execute / cleanup)
 ```
 
-`asyncjob` はPython標準ライブラリ以外をimportせず，FusionVRM固有の結果やメディアの種別を認識しません．履歴保存は注入された `JsonHistory`，アダプタは `Prepared` と `Execution` の公開インターフェースで処理します．Qtのスレッドへの通知はFusionVRM側が担当します．[単体仕様](../../src/asyncjob/README.md)を参照してください．
+`asyncjob` はPython標準ライブラリ以外をimportせず，FusionVRM固有の結果やメディアの種別を認識しません．履歴保存は注入された `JsonHistory`，アダプタは `Prepared` と `Execution` の公開インターフェースで処理します．Qtのスレッドへの通知はFusionVRM側が担当します．`ui/main.py` のキュー接続を経由し，`ui/job_events.py` が完成・失敗・中止時の動作を選択します．[アダプタ追加手順](asyncjob-extension.md)も参照してください．[単体仕様](../../src/asyncjob/README.md)を参照してください．
 
 [開発者向け目次](README.md)

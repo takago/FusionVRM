@@ -106,14 +106,14 @@ class Window(QWebEngineView):
         self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
         self.receive_progress_enabled=bool(config.get('receive_progress_enabled',True));self._receive_label=None;self._can_cancel=False;self._controls=None;self._tray_key=None;self._tray_icons={}
         self.body_mask=None;self._media_dialog=None;self._quit_confirming=False
-        from fusionvrm.media.notices import CompletionOutbox
-        self._media_notices=CompletionOutbox()
+        from fusionvrm.ui.job_events import JobEventDispatcher
         from fusionvrm.job_bridge import TaskManager
         from fusionvrm.media.tools import MediaTools
         self.media=TaskManager(DATA_DIR,config.get('media'),auto_cfg['llm'])
         self.media.register_motion(ctl.text_motion);ctl.async_jobs=self.media
         from fusionvrm.ui.music_player import MusicPlayer
         self.music_player=MusicPlayer(self)
+        self.job_events=JobEventDispatcher(self)
         self.media_tools=MediaTools(self.media,self.media_show_requested.emit,self.music_requested.emit)
         self.media_changed.connect(self.on_job_event,Qt.ConnectionType.QueuedConnection);self.media_show_requested.connect(self.show_media,Qt.ConnectionType.QueuedConnection)
         self.music_requested.connect(self.on_music_request,Qt.ConnectionType.QueuedConnection)
@@ -206,62 +206,11 @@ class Window(QWebEngineView):
         else:self.show_media(row.get('media_id') or row['id'])
     @Slot(object)
     def on_job_event(self,event):
-        if self.quitting or event['status'] not in ('completed','failed','cancelled'):return
-        row=self.media.get_status(event['job_id']);ctx=event.get('context',{});kind=row['kind']
-        if kind=='motion':
-            if row['state']=='completed' and ctx.get('action')=='play_motion':
-                result=event['result'];p=Path(result['artifacts'][0]['path'])
-                temporary=not result.get('saved',False)
-                def discard():
-                    if temporary:
-                        import shutil
-                        shutil.rmtree(self.media.temp/row['id'],ignore_errors=True)
-                if not self.media.is_current(row['id'],'body_motion') or ctx.get('model')!=self.ctl.snapshot().get('model'):
-                    discard();return
-                try:
-                    f=self.ctl.submit('motion',async_motion_job=row['id'],url=p.as_uri(),name=result['name'],loop=False,fade=.6,speed=1.)
-                    f.add_done_callback(lambda _:discard())
-                except Exception:discard()
-            elif row['state']=='failed' and self.media.is_current(row['id'],'body_motion'):
-                self.ctl.dispatch.emit(dict(op='show_message',text='モーション生成に失敗しました',duration=3.,style='normal'))
-            self.refresh_feedback();return
-        if kind=='music':
-            if row['state']=='completed' and ctx.get('action')=='play_music':self.on_music_request({'action':'play','id':row['id']})
-            if row['state']!='cancelled':
-                text='楽曲生成が完了しました' if row['state']=='completed' else '楽曲生成に失敗しました'
-                self.ctl.dispatch.emit(dict(op='show_message',text=text,duration=3.,style='normal'))
-                if ctx.get('announce',True):self._media_notices.add(dict(source='music-task',message=text,priority='normal',dedup_key=row['id'],expires_in=3600))
-            self.refresh_feedback();return
-        self.on_media_changed(row)
-    @Slot(object)
-    def on_media_changed(self,row):
-        if self.quitting:return
-        state=row['state'];kind=row['kind'];imported=kind.startswith('import_')
-        if state not in ('completed','failed','cancelled'):return
-        if row.get('remote_token') and (not self.board or row['remote_token']!=self.board.remote_token):
-            self.refresh_feedback();return
-        if state=='completed':
-            if row.get('remote_token'):
-                if self.board:self.board.remote_completed(row,row['remote_token'])
-            elif not (self.board and self.board.remote_token) and (imported or (self.media.cfg['auto_show'] and not self._tray_hidden and (not self.board or not self.board.desired_visible or self.board.source_kind=='empty' or (self.board.source_kind=='media' and self.board.media_type=='image')))):self.show_media(row['media_id'])
-            text='素材を受け取りました' if imported else row['title']+'が完了しました'
-        elif state=='failed':
-            if row.get('remote_token') and self.board:self.board.remote_completed(row,row['remote_token'])
-            text=row['title']+'に失敗しました'
-        else:
-            if row.get('remote_token') and self.board:self.board.remote_completed(row,row['remote_token'])
-            text=row['title']+'を中止しました'
-        session=self.active_realtime()
-        if not session or (session.progress.phase not in BUSY_PHASES and not getattr(session,'listening',False) and session.progress.phase not in ('listen','recognize','error')):
-            self.ctl.dispatch.emit(dict(op='show_message',text=text,duration=3.,style='normal'))
-        if not imported and state!='cancelled' and row.get('job_context',{}).get('announce',self.media.cfg['notify']):
-            self._media_notices.add(dict(source='media-task',message=text+('．生成物フォルダで確認できます．' if state=='completed' else '．タスク履歴で確認してください．'),priority='normal',dedup_key=row['id'],expires_in=3600))
-        self.refresh_feedback()
+        self.job_events.dispatch(event)
+
     def flush_media_notices(self):
-        # Keep not-yet-enqueued events across Realtime disconnection. Never start HTTP ingress for internal jobs.
-        d=self.realtime_dialog
-        queue=d.transport.notifications if d and d.ready and d.transport and d.transport.notifications else None
-        self._media_notices.flush(queue)
+        self.job_events.flush_notices()
+
     def vision_capture(self,future):
         if future.cancelled():return
         try:

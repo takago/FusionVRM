@@ -14,7 +14,7 @@ import httpx
 import pytest
 from PIL import Image
 from fusionvrm.board import remote_media as rm
-from fusionvrm.media.tasks import TaskManager
+from fusionvrm.job_bridge import TaskManager
 from fusionvrm.media.client import MediaError, Cancelled
 from fusionvrm.mcp.tool_diagnostics import ToolLog
 from test_media160 import cfg, png, wait

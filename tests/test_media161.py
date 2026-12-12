@@ -4,7 +4,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 from fusionvrm.media import client
-from fusionvrm.media.tasks import TaskManager
+from fusionvrm.job_bridge import TaskManager
 from test_media160 import cfg, png
 
 @pytest.mark.parametrize('kind',['image','edit','video'])

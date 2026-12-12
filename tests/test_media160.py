@@ -14,7 +14,7 @@ import httpx
 import pytest
 from PIL import Image
 from fusionvrm.media import client
-from fusionvrm.media.tasks import TaskManager
+from fusionvrm.job_bridge import TaskManager
 from fusionvrm.media.tools import MediaTools
 from fusionvrm.media.notices import CompletionOutbox
 from fusionvrm.proactive.events import EventQueue

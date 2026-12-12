@@ -4,9 +4,9 @@ import time
 from pathlib import Path
 import httpx
 import pytest
-from fusionvrm.async_jobs import AsyncJobManager, JobError
-from fusionvrm.async_jobs import music
-from fusionvrm.media.tasks import TaskManager
+from asyncjob import AsyncJobManager, JobError
+from fusionvrm.job_adapters import music
+from fusionvrm.job_bridge import TaskManager
 from fusionvrm.media.tools import MediaTools
 
 

@@ -5,7 +5,7 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
-from .protocol import JobError, Cancelled, json_copy, request_copy
+from .protocol import JobError, Cancelled, json_copy, request_copy, make_event
 from .executor import Execution, Prepared
 
 ACTIVE = frozenset({'queued', 'running', 'converting', 'cancelling'})
@@ -71,13 +71,7 @@ class AsyncJobManager:
             j['public'].update(state=state, stage=stage, **extra)
             if state not in ACTIVE or state=='queued' or checkpoint: self._persist()
             row = copy.deepcopy(j['public'])
-            event = {'version':'1.0','event_id':uuid.uuid4().hex,'job_id':row['id'],
-                     'type':'job.'+('started' if state=='running' and previous=='queued' else {'running':'progress','converting':'progress'}.get(state,state)),
-                     'executor':j['executor'],'status':state,'timestamp':time.time(),
-                     'stage':stage,'progress':row.get('progress'),
-                     'result':copy.deepcopy(row.get('job_result')) if state=='completed' else None,
-                     'error':stage if state=='failed' else None,
-                     'context':copy.deepcopy(row['job_context'])}
+            event = make_event(row, j['executor'], previous)
             # Preserve event order. Callbacks must be nonblocking (e.g. queued signals).
             callbacks = [(s,event) for s in tuple(self._subscribers)]
             if self._callback: callbacks.insert(0,(self._callback,row))

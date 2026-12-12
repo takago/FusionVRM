@@ -40,6 +40,6 @@ def test_time_and_repeat():
     p=SimpleNamespace(player=Mock(),settings=Mock());ns['repeat_changed'](p,True);p.player.setLoops.assert_called_once_with(-1);p.settings.setValue.assert_called_once_with('video/repeat',True)
 
 def test_board_bridge_and_mask_wiring():
-    js=(ROOT/'renderer/avatar.js').read_text();assert 'bridge?.toggleBoard()' in js;assert 'earButton,cameraButton,boardButton,cancelButton,folderButton,taskButton].filter' in js
+    js=(ROOT/'renderer/avatar.js').read_text();assert 'bridge?.toggleBoard()' in js;assert 'earButton,chatButton,cameraButton,boardButton,cancelButton,folderButton,taskButton].filter' in js
     assert 'board_requested.connect(self.toggle_board)' in (ROOT/'src/fusionvrm/ui/main.py').read_text()
     assert 'self.hide_button.clicked.connect(self.hide_board)' in (ROOT/'src/fusionvrm/board/board.py').read_text()

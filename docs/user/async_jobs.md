@@ -1,4 +1,4 @@
-# 非同期処理・音楽生成（v0.24.0 開発版）
+# 非同期処理・音楽生成（v0.24.1 開発版）
 
 静止画生成・編集，動画生成，楽曲生成，明示的なモーション生成を，共通のジョブ実行基盤で扱います．従来の話者登録・音声入力診断は維持しています．
 
@@ -26,7 +26,7 @@ python3 -m venv "$HOME/.local/share/fusionvrm/demucs-venv"
 
 ## 開発者向け：共通インターフェース
 
-`asyncjob.AsyncJobManager` はFusionVRMパッケージの外にあり，標準ライブラリだけに依存します．GUI，OpenAI API，MCP，モデルや生成物の種類を認識しません．`fusionvrm.job_bridge.TaskManager` は継承せず，独立したエンジンを保持して公開APIで操作します．`job_adapters/` の画像・動画・音楽・モーション実行器が個別API，準備・変換・後処理を担当します．保存形式と参照素材管理はFusionVRM側で決定します．詳細は [asyncjob単体の仕様](../../src/asyncjob/README.md) を参照してください．従来のimportパスは互換エイリアスです．
+`asyncjob.AsyncJobManager` はFusionVRMパッケージの外にあり，標準ライブラリだけに依存します．GUI，OpenAI API，MCP，モデルや生成物の種類を認識しません．`fusionvrm.job_bridge.TaskManager` は継承せず，独立したエンジンを保持して公開APIで操作します．`job_adapters/` の画像・動画・音楽・モーション実行器が個別API，準備・変換・後処理を担当します．保存形式と参照素材管理はFusionVRM側で決定します．詳細は [asyncjob単体の仕様](../../src/asyncjob/README.md) を参照してください．従来のimportパスは互換エイリアスです．v0.24.1以降の新規コードは正規のimportパスを使用してください．[拡張手順](../development/asyncjob-extension.md)に各層の責務を記載しています．
 
 ```python
 from asyncjob import AsyncJobManager

@@ -10,9 +10,19 @@ from asyncjob import Prepared, Cancelled
 from fusionvrm.media.client import (validate, image_convert, video_convert, reference_png,
                                      MediaError, MAX_IMAGE)
 from fusionvrm.media.guides import guide
+from .io import watch, copy_chunks
 
 class MediaAdapter:
-    def __init__(self, bridge): self.bridge=bridge
+    executors = ()
+
+    def __init__(self, bridge):
+        self.bridge = bridge
+
+    def register(self, jobs):
+        for name, title in self.executors:
+            jobs.register_executor(name, self.execute, lane='media', title=title,
+                                   prepare=self.prepare, cleanup=self.cleanup)
+        return tuple(name for name, _ in self.executors)
 
     def prepare(self,request,private):
         b=self.bridge;kind=request['executor'];args=request['arguments']
@@ -21,9 +31,8 @@ class MediaAdapter:
         if kind.startswith('import_'):
             if private is None or set(args)-{'remote_token'}:raise MediaError('取り込み引数が不正です')
             source=private['source'];size=source[3]
-            if b.import_bytes+size>2*1024**3 or sum(r['kind'].startswith('import_') and r['state'] not in ('failed','cancelled') for r in b.snapshot())>=64:
-                raise MediaError('参照素材のセッション上限（2 GiB / 64件）に達しました')
-            b.import_bytes+=size
+            active_imports = sum(r['kind'].startswith('import_') and r['state'] not in ('failed','cancelled') for r in b.snapshot())
+            b.catalog.reserve_import(size, active_imports)
             return Prepared(dict(cfg=cfg,source=source,refs=(),root=root),dict(prompt='',**args))
         if private is not None:raise MediaError('生成引数が不正です')
         prompt=args.get('prompt','');reference_ids=args.get('reference_ids',[])
@@ -51,20 +60,22 @@ class MediaAdapter:
         source=j.private.get('source')
         if source:
             source[1].close()
-            if j.state!='completed':self.bridge.import_bytes-=source[3]
+            if j.state!='completed':self.bridge.catalog.release_import(source[3])
         for f in j.private.get('refs',()):f.close()
 
-    async def _fetch(self,j,kind,refs,work,deadline):
-        task=asyncio.create_task(self.bridge.generator(j.private['cfg'],kind,j.arguments.get('prompt','').strip(),refs,work,lambda state,stage,**kw:j.progress(state,stage,checkpoint=bool(kw.get('remote_id')),**kw) if not j.cancel_event.is_set() else None))
-        try:
-            while not task.done():
-                if j.cancel_event.is_set():raise Cancelled()
-                if time.monotonic()>=deadline:raise MediaError('生成タイムアウト（サーバ側は継続する場合があります）')
-                await asyncio.wait({task},timeout=.15)
-            return task.result()
-        finally:
-            if not task.done():
-                task.cancel();await asyncio.gather(task,return_exceptions=True)
+    async def _fetch(self, j, kind, refs, work, deadline):
+        def check():
+            if j.cancel_event.is_set():
+                raise Cancelled()
+            if time.monotonic() >= deadline:
+                raise MediaError('生成タイムアウト（サーバ側は継続する場合があります）')
+
+        def update(state, stage, **metadata):
+            if not j.cancel_event.is_set():
+                j.progress(state, stage, checkpoint=bool(metadata.get('remote_id')), **metadata)
+
+        return await watch(self.bridge.generator(j.private['cfg'], kind,
+                            j.arguments.get('prompt', '').strip(), refs, work, update), check)
 
     def execute(self,j):
         kind=j.executor;ident=j.id;cfg=j.private['cfg'];cancel=j.cancel_event;deadline=j.deadline
@@ -76,21 +87,17 @@ class MediaAdapter:
         try:
             check()
             if imported:
-                name,f,limit,reserved=j.private['source'];raw=work/'input.bin';n=0
+                name,f,limit,reserved=j.private['source'];raw=work/'input.bin'
                 with raw.open('wb') as out:
-                    while chunk:=f.read(1024**2):
-                        check();n+=len(chunk)
-                        if n>limit or n>reserved:raise MediaError('ファイルサイズが取り込み中に変化しました')
-                        out.write(chunk)
+                    copy_chunks(f, out, check, limit=min(limit,reserved),
+                                error=lambda: MediaError('ファイルサイズが取り込み中に変化しました'))
             else:
                 refs=[];total=0
                 for i,f in enumerate(j.private['refs']):
-                    private=work/f'ref{i}.bin';n=0
+                    private=work/f'ref{i}.bin'
                     with private.open('wb') as out:
-                        while chunk:=f.read(1024**2):
-                            check();n+=len(chunk)
-                            if n>MAX_IMAGE:raise MediaError('参照画像サイズ上限超過')
-                            out.write(chunk)
+                        copy_chunks(f, out, check, limit=MAX_IMAGE,
+                                    error=lambda: MediaError('参照画像サイズ上限超過'))
                     ref=work/f'ref{i}.png';reference_png(private,ref);private.unlink();refs.append(ref);total+=ref.stat().st_size;check()
                 if total>180*1024**2:raise MediaError('参照画像の合計サイズ上限超過')
                 raw=asyncio.run(self._fetch(j,kind,refs,work,deadline));check()
@@ -108,11 +115,12 @@ class MediaAdapter:
                 # Copy outside the shared lock: large videos must not block GUI status queries.
                 fd,stage=tempfile.mkstemp(dir=folder,prefix='.media-')
                 with os.fdopen(fd,'wb') as out,target.open('rb') as inp:
-                    while chunk:=inp.read(1024**2):check();out.write(chunk)
+                    copy_chunks(inp, out, check)
             def commit():
                 if stage:os.link(stage,published)
-                self.bridge.refs[ident]=dict(path=published,name=name,kind='image' if image else 'video',imported=imported)
-                if image:self.bridge.refs[ident]['reference_path']=raw if imported else target
+                self.bridge.catalog.publish(ident, path=published, name=name,
+                                            kind='image' if image else 'video', imported=imported,
+                                            reference_path=(raw if imported else target) if image else None)
             j.complete({'artifacts':[{'path':str(published),'role':'image' if image else 'video','mime_type':'image/webp' if image else 'video/webm'}]},summary=str(published) if not imported else None,media_id=ident,commit=commit)
         except Cancelled:raise
         except Exception:

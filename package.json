@@ -16,6 +16,6 @@
     "vite": "^6.0.0"
   },
   "name": "fusionvrm",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "license": "MIT"
 }

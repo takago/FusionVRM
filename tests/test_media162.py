@@ -1,7 +1,7 @@
 import pytest
 from PIL import Image
 from test_media160 import cfg,png,wait
-from fusionvrm.media.tasks import TaskManager
+from fusionvrm.job_bridge import TaskManager
 from fusionvrm.media.tools import MediaTools
 from fusionvrm.media.client import settings,MediaError
 from fusionvrm.media.guides import guide

@@ -13,7 +13,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from asyncjob import Prepared, JobError, Cancelled
+from fusionvrm import __version__
 from fusionvrm.media.client import client_for, request, origin
+from .io import watch
 
 
 def validate_config(cfg):
@@ -54,7 +56,7 @@ class YuE2:
             return response['result']
         except (ValueError,KeyError,TypeError,AttributeError):raise JobError('YuE2 MCP応答が不正です') from None
     async def initialize(self):
-        r=await self.rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'FusionVRM','version':'0.23.0'}})
+        r=await self.rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'FusionVRM','version':__version__}})
         if r.get('protocolVersion') not in ('2025-06-18','2025-11-25'):raise JobError('YuE2 MCPプロトコルが未対応です')
         self.headers['MCP-Protocol-Version']=r['protocolVersion']
         await self.rpc('notifications/initialized',notify=True)
@@ -69,15 +71,8 @@ class YuE2:
         return data
 
 
-async def _watch(awaitable,j):
-    task=asyncio.ensure_future(awaitable)
-    try:
-        while not task.done():
-            j.check()
-            await asyncio.wait({task},timeout=.15)
-        return task.result()
-    finally:
-        if not task.done():task.cancel();await asyncio.gather(task,return_exceptions=True)
+async def _watch(awaitable, j):
+    return await watch(awaitable, j.check)
 
 
 async def fetch_song(cfg,args,j,stage,update):
