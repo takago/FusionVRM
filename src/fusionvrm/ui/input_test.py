@@ -60,7 +60,7 @@ class AudioInputTest(QDialog):
         self.updated.connect(self.on_update);self.completed.connect(self.on_done);self.play_timer=QTimer(self);self.play_timer.setInterval(50);self.play_timer.timeout.connect(self.play_tick);self.calibration=None;self.refresh()
         if realtime is not None:
             from fusionvrm.ui.calibration import Calibration
-            self.calibration=Calibration(self,self.tabs,realtime);self.tabs.setCurrentIndex(1);self.finished.connect(lambda _:self.calibration.clear_pending_enrollment())
+            self.calibration=Calibration(self,self.tabs,realtime);self.tabs.setCurrentIndex(1)
     def refresh(self):
         busy=self.worker is not None;playing=self.player is not None
         if self.calibration is not None:

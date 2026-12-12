@@ -2,17 +2,15 @@
 import json
 import math
 import threading
-import tempfile
 import time
-import os
 from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Signal, Qt, QTimer
 from PySide6.QtGui import QColor, QBrush
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QPushButton,QLineEdit,QListWidget,QTableWidget,QTableWidgetItem,QMessageBox,QFileDialog,QDoubleSpinBox,QComboBox,QCheckBox,QHeaderView,QProgressBar,QGroupBox,QSpinBox,QSlider,QPlainTextEdit)
-from fusionvrm.audio.calibration import PHRASES,PARAMS,levels,fixed_gain,generate_phrases,synthesize,evaluate,recommended,ranked_results,eligible,export_csv,api_settings,validate_api,list_models,realtime_base,wizard_steps,cue_ready,GUIDES,GAIN_PHRASE,play_guide
+from fusionvrm.audio.calibration import PHRASES,PARAMS,levels,fixed_gain,generate_phrases,synthesize,evaluate,recommended,ranked_results,eligible,export_csv,api_settings,validate_api,list_models,realtime_base,wizard_steps,cue_ready,GUIDES,play_guide
 from fusionvrm.audio.input_test import InputTest,save_wav
-from fusionvrm.audio.realtime_audio import RATE,Resampler,apply_gain,pcm
+from fusionvrm.audio.realtime_audio import RATE,Resampler,pcm
 from fusionvrm.audio.voice_isolation import SAMPLE,save_sample
 from fusionvrm.network.system_proxy import resolve_proxy
 from fusionvrm.realtime.realtime_client import endpoint
@@ -26,7 +24,7 @@ class Calibration(QWidget):
     finished=Signal(str,object,str);progress=Signal(str);meter=Signal(object);trial_progress=Signal(int,int,str);partial_rows=Signal(object)
     def __init__(self,dialog,tabs,realtime):
         super().__init__();self.dialog=dialog;self.rt=realtime;self.cfg=dict(dialog.cfg);self.initial=dict(self.cfg);self.quiet=None;self.speech=None;self.samples=[];self.rows=[];self.reference=None;self.enrollment=None;self.worker=None;self.stop_event=threading.Event();self.buttons=[];self.phrases=list(PHRASES);self.tabs=tabs
-        self.wizard=QWidget();tabs.addTab(self.wizard,'自動調整');tabs.addTab(self,'詳細操作');layout=QVBoxLayout(self);layout.addWidget(QLabel('① 無音・発話を録音 → ゲイン決定　② 話者登録（必要時）　③ 評価用録音　④ Gateway評価'))
+        self.wizard=QWidget();tabs.addTab(self.wizard,'自動調整');self.enrollment_tab=QWidget();tabs.addTab(self.enrollment_tab,'話者登録');tabs.addTab(self,'詳細操作');layout=QVBoxLayout(self);layout.addWidget(QLabel('① 無音・発話を録音 → ゲイン決定　② 評価用録音　③ Gateway評価'))
         form=QFormLayout();layout.addLayout(form);self.gain=QDoubleSpinBox();self.gain.setRange(.1,8);self.gain.setDecimals(3);self.gain.setValue(self.cfg.get('mic_gain',1.));form.addRow('固定ゲイン',self.gain)
         self.gain.valueChanged.connect(self.gain_changed)
         row=QHBoxLayout();layout.addLayout(row)
@@ -34,7 +32,11 @@ class Calibration(QWidget):
         self.level=QLabel('ゲイン測定では1倍の原音を使用します．');layout.addWidget(self.level);self.live=QProgressBar();self.live.setRange(0,100);self.live.setFormat('入力ピーク %p%');layout.addWidget(self.live)
         from fusionvrm.ui.input_test import Waveforms
         self.live_wave=Waveforms();self.live_wave.setMinimumHeight(100);self.live_wave.setMaximumHeight(130);layout.addWidget(self.live_wave)
-        row=QHBoxLayout();layout.addLayout(row);self.enroll_status=QLabel();row.addWidget(self.enroll_status);self.button(row,'5秒録音',lambda:self.record('enroll',5));self.button(row,'登録音声を保存',self.save_enrollment);self.button(row,'登録削除',self.delete_enrollment)
+        el=QVBoxLayout(self.enrollment_tab)
+        note=QLabel('静かな場所で普段の声量で5秒間話してください．登録音声だけを更新し，評価や自動調整は行いません．');note.setWordWrap(True);el.addWidget(note)
+        self.enroll_status=QLabel();el.addWidget(self.enroll_status)
+        row=QHBoxLayout();el.addLayout(row);self.button(row,'5秒録音',lambda:self.record('enroll',5));self.enroll_preview=self.button(row,'録音を試聴',self.preview_enrollment);self.enroll_save=self.button(row,'登録音声を更新',self.save_enrollment);self.enroll_delete=self.button(row,'登録音声を削除',self.delete_enrollment)
+        self.enroll_draft=QLabel('未録音');el.addWidget(self.enroll_draft);el.addStretch(1)
         self.refresh_enrollment()
         self.prompt=QComboBox();self.prompt.setEditable(True);self.prompt.addItems(self.phrases);form.addRow('評価文（読み上げる文章）',self.prompt)
         row=QHBoxLayout();layout.addLayout(row);self.button(row,'LLMで試験文生成',self.llm);self.button(row,'評価文を録音',lambda:self.record('positive',7));self.button(row,'無発話を録音',lambda:self.record('negative',5))
@@ -66,7 +68,8 @@ class Calibration(QWidget):
         for w in (self.gain,self.prompt,self.ref,self.tts_text,self.api_tab):w.setEnabled(not busy or w is self.api_tab and self.tabs.currentWidget() is self.api_tab)
         for w in self.api_controls:w.setEnabled(not busy)
         self.stop.setEnabled(busy);self.wizard_start.setEnabled(not busy)
-        self.wizard_apply.setEnabled(not busy and recommended(self.rows,self.cfg) is not None);self.reenroll.setEnabled(not busy)
+        self.wizard_apply.setEnabled(not busy and recommended(self.rows,self.cfg) is not None)
+        self.enroll_preview.setEnabled(not busy and bool(self.enrollment));self.enroll_save.setEnabled(not busy and bool(self.enrollment));self.enroll_delete.setEnabled(not busy and SAMPLE.is_file())
         self.wizard_retry.setEnabled(not busy and self.retry_step is not None)
         self.wizard_retry.setVisible(self.retry_step is not None)
         self.volume_box.setEnabled(not busy);self.guide_enabled.setEnabled(not busy);self.mode.setEnabled(not busy);self.setup_options.setVisible(not self.wizard_active);self.wizard_start.setVisible(not self.wizard_active);self.wizard_apply.setVisible(not self.wizard_active and recommended(self.rows,self.cfg) is not None)
@@ -136,7 +139,7 @@ class Calibration(QWidget):
         self.tts(preview=True)
 
     def build_wizard(self):
-        self.wizard_active=False;self.evaluating=False;self.steps=[];self.step_index=0;self.retry_step=None;self.capture_seconds=0;self.capture_message='';self.started_at=0;self.trial_counts=None;self.pending_enroll=None;self.temp_enrollment=None;self.countdown=None;self.wizard_api={};self.guide_cache={};self.guide_key=None;self.guide_failed=False;self.want_enroll=False;self.guide_reason=""
+        self.wizard_active=False;self.evaluating=False;self.steps=[];self.step_index=0;self.retry_step=None;self.capture_seconds=0;self.capture_message='';self.started_at=0;self.trial_counts=None;self.countdown=None;self.wizard_api={};self.guide_cache={};self.guide_key=None;self.guide_failed=False;self.guide_reason=""
         layout=QVBoxLayout(self.wizard)
         self.volume_box=QGroupBox('最初にマイクとスピーカーを確認してください');vl=QVBoxLayout(self.volume_box);layout.addWidget(self.volume_box)
         note=QLabel('普段の会話で使用する音量に合わせます．スピーカー音量はFusionVRM内のみ変更し，推奨設定の適用時に保存します．マイクゲインは後で自動決定します．入力が歪む場合はOSのマイク入力音量を下げてください．');note.setWordWrap(True);vl.addWidget(note)
@@ -153,7 +156,7 @@ class Calibration(QWidget):
         self.wizard_meter=QProgressBar();self.wizard_meter.setRange(0,100);self.wizard_meter.setFormat('入力ピーク %p%');layout.addWidget(self.wizard_meter)
         from fusionvrm.ui.input_test import Waveforms
         self.wizard_wave=Waveforms();self.wizard_wave.setMinimumHeight(130);layout.addWidget(self.wizard_wave,1)
-        self.setup_options=QWidget();ol=QVBoxLayout(self.setup_options);ol.setContentsMargins(0,0,0,0);layout.addWidget(self.setup_options);row=QHBoxLayout();ol.addLayout(row);row.addWidget(QLabel('評価モード'));self.mode=QComboBox();self.mode.addItem('簡易評価（推奨）','quick');self.mode.addItem('詳細評価（従来方式）','full');saved_mode=self.rt.window.config.get('calibration_mode','quick');self.mode.setCurrentIndex(1 if saved_mode=='full' else 0);row.addWidget(self.mode,1);self.mode.setToolTip('簡易：少数の音声で候補を絞り，全録音で再確認．詳細：従来の全録音評価．');self.reenroll=QCheckBox('VoxLockの登録音声を新しく収録する');self.reenroll.setChecked(not SAMPLE.is_file());ol.addWidget(self.reenroll)
+        self.setup_options=QWidget();ol=QVBoxLayout(self.setup_options);ol.setContentsMargins(0,0,0,0);layout.addWidget(self.setup_options);row=QHBoxLayout();ol.addLayout(row);row.addWidget(QLabel('評価モード'));self.mode=QComboBox();self.mode.addItem('簡易評価（推奨）','quick');self.mode.addItem('詳細評価（従来方式）','full');saved_mode=self.rt.window.config.get('calibration_mode','quick');self.mode.setCurrentIndex(1 if saved_mode=='full' else 0);row.addWidget(self.mode,1);self.mode.setToolTip('簡易：少数の音声で候補を絞り，全録音で再確認．詳細：従来の全録音評価．');ol.addWidget(QLabel('VoxLockは「話者登録」タブで登録した音声を使用します．'))
         self.wizard_hint=QLabel('LLM・TTSを使用する場合は「API設定」で接続先を設定してください．録音はRealtime APIに送信されます．推奨設定を適用するまでは現在の音声設定を維持します．');self.wizard_hint.setWordWrap(True);layout.addWidget(self.wizard_hint)
         row=QHBoxLayout();layout.addLayout(row);self.wizard_start=QPushButton('自動調整を開始');self.wizard_start.clicked.connect(self.start_wizard);row.addWidget(self.wizard_start);self.wizard_retry=QPushButton('この段階を再試行');self.wizard_retry.clicked.connect(self.retry_wizard);row.addWidget(self.wizard_retry);self.wizard_apply=QPushButton('推奨設定を適用');self.wizard_apply.clicked.connect(self.apply);row.addWidget(self.wizard_apply)
         self.count_timer=QTimer(self);self.count_timer.setInterval(100);self.count_timer.timeout.connect(self.count_tick);self.wizard_meter.hide();self.wizard_wave.hide()
@@ -164,7 +167,7 @@ class Calibration(QWidget):
 
     def volume_changed(self,value):
         if self.rows or self.samples:
-            self.clear_samples();self.clear_pending_enrollment();self.retry_step=None;self.status.setText('スピーカー音量変更：自動調整を再実行してください．');self.refresh()
+            self.clear_samples();self.retry_step=None;self.status.setText('スピーカー音量変更：自動調整を再実行してください．');self.refresh()
         self.cfg['speaker_gain']=value/100
 
     def volume_preview(self):
@@ -206,14 +209,16 @@ class Calibration(QWidget):
     def start_wizard(self):
         if self.worker or self.wizard_active:return
         if self.volume.value()==0 and self.api_values()['tts']['enabled']:return self.warn('TTS試験にはスピーカー音量を0より大きくしてください．')
+        if self.cfg['voxlock'] and not SAMPLE.is_file():
+            self.tabs.setCurrentWidget(self.enrollment_tab);return self.warn('先に「話者登録」タブでVoxLockの音声を登録してください．')
         if not self.cfg['api_key']:return self.warn('Realtime APIキーを設定してください．')
         try:url=endpoint(self.cfg['url'],self.cfg['model'])
         except Exception as e:return self.warn(e)
         if not self.save_api(quiet=True):return
         if QMessageBox.question(self,'自動調整',('暗号化なしのRealtime接続です．\n' if url.startswith('ws://') else '')+'マイクを録音し，設定済みRealtime APIへ音声を送信します．LLM・TTSを有効にした場合は指定した接続先を使用します．開始しますか？')!=QMessageBox.StandardButton.Yes:return
-        self.clear_samples();self.quiet=None;self.speech=None;self.reference=None;self.enrollment=None;self.clear_pending_enrollment();self.retry_step=None;self.phrases=list(PHRASES);self.wizard_api=self.api_values();self.wizard_active=True;self.step_index=0;self.wizard_hint.clear();self.capture_view(False)
-        self.want_enroll=self.reenroll.isChecked() or self.cfg['voxlock'] and not SAMPLE.is_file();self.cfg['speaker_gain']=self.volume.value()/100;self.guide_failed=False;self.guide_reason='';self.volume_box.hide();self.wizard_wave.result=None;self.wizard_wave.update();self.wizard_meter.setValue(0)
-        self.steps=wizard_steps(self.want_enroll,self.wizard_api['llm']['enabled'],self.wizard_api['tts']['enabled'])
+        self.clear_samples();self.quiet=None;self.speech=None;self.reference=None;self.retry_step=None;self.phrases=list(PHRASES);self.wizard_api=self.api_values();self.wizard_active=True;self.step_index=0;self.wizard_hint.clear();self.capture_view(False)
+        self.cfg['speaker_gain']=self.volume.value()/100;self.guide_failed=False;self.guide_reason='';self.volume_box.hide();self.wizard_wave.result=None;self.wizard_wave.update();self.wizard_meter.setValue(0)
+        self.steps=wizard_steps(False,self.wizard_api['llm']['enabled'],self.wizard_api['tts']['enabled'])
         self.use_guide=self.guide_enabled.isChecked() and self.wizard_api['tts']['enabled'];self.refresh()
         if self.use_guide:self.prepare_guides()
         else:self.next_wizard()
@@ -221,7 +226,7 @@ class Calibration(QWidget):
     def next_wizard(self):
         if not self.wizard_active:return
         if self.step_index>=len(self.steps):return
-        kind,seconds,msg,phrase=self.steps[self.step_index];self.capture_view(False);self.retry_step=None;self.refresh();self.reenroll.setEnabled(False)
+        kind,seconds,msg,phrase=self.steps[self.step_index];self.capture_view(False);self.retry_step=None;self.refresh()
         self.step_label.setText(f'ステップ {self.step_index+1} / {len(self.steps)}');self.instruction.setText(msg);self.wizard_phrase.setText(self.phrases[phrase] if isinstance(phrase,int) else phrase);self.phrase_box.setVisible(bool(self.wizard_phrase.text()));self.wizard_phase.clear()
         if kind=='evaluation':self.instruction.setText('録音が終了しました．操作は不要です．')
         if kind in GUIDES and self.use_guide and not self.guide_failed:
@@ -254,7 +259,7 @@ class Calibration(QWidget):
         self.record('negative' if kind=='echo' else 'positive' if kind in ('overlap','after') else kind,seconds,automatic=True,text=text,ref=ref)
 
     def finish_wizard(self,msg,retry=False):
-        self.wizard_active=False;self.capture_view(False);self.count_timer.stop();self.countdown=None;self.countdown_box.hide();self.reenroll.setEnabled(True);self.retry_step=self.step_index if retry else None;self.instruction.setText(msg);self.wizard_phrase.clear();self.phrase_box.hide();self.wizard_phase.clear();self.volume_box.show();self.refresh()
+        self.wizard_active=False;self.capture_view(False);self.count_timer.stop();self.countdown=None;self.countdown_box.hide();self.retry_step=self.step_index if retry else None;self.instruction.setText(msg);self.wizard_phrase.clear();self.phrase_box.hide();self.wizard_phase.clear();self.volume_box.show();self.refresh()
 
     def retry_wizard(self):
         if self.retry_step is None or self.worker:return
@@ -266,11 +271,6 @@ class Calibration(QWidget):
             except Exception as e:return self.warn(e)
             self.wizard_api[kind]=cfg
         self.wizard_active=True;self.volume_box.hide();self.next_wizard()
-
-    def clear_pending_enrollment(self):
-        self.pending_enroll=None
-        if self.temp_enrollment:self.temp_enrollment.cleanup();self.temp_enrollment=None
-
 
     def tick_progress(self):
         elapsed=max(0,time.monotonic()-self.started_at)
@@ -291,8 +291,8 @@ class Calibration(QWidget):
     def warn(self,msg):QMessageBox.warning(self,'音声入力調整・診断',str(msg))
     def invalidate(self):self.rows=[];self.fill_results()
     def gain_changed(self,v):
-        if self.samples or self.enrollment:
-            self.samples=[];self.sample_list.clear();self.enrollment=None;self.clear_pending_enrollment();self.invalidate();self.status.setText('ゲイン変更：評価録音を取り直してください．既存の登録音声は維持します．')
+        if self.samples:
+            self.samples=[];self.sample_list.clear();self.invalidate();self.status.setText('ゲイン変更：評価録音を取り直してください．既存の登録音声は維持します．')
         self.cfg['mic_gain']=v
     def launch(self,kind,fn):
         if self.worker:return
@@ -317,7 +317,7 @@ class Calibration(QWidget):
         if ref and kind=='positive':message+='\nTTS再生中または再生終了直後に発声してください．'
         if not automatic and QMessageBox.information(self,'録音',message,QMessageBox.StandardButton.Ok|QMessageBox.StandardButton.Cancel)!=QMessageBox.StandardButton.Ok:return
         # Gain measurement and enrollment must not include echo or another speaker.
-        cfg={**self.cfg,'mic_gain':1. if kind in ('quiet','speech') else self.gain.value(),'aec':kind in ('positive','negative'),'voxlock':False,'local_vad':False}
+        cfg={**self.cfg,'mic_gain':1. if kind in ('quiet','speech') else self.rt.config().get('mic_gain',1.) if kind=='enroll' else self.gain.value(),'aec':kind in ('positive','negative'),'voxlock':False,'local_vad':False}
         self.capture_seconds=seconds;self.capture_message=message;self.status.setText('録音準備中…');self.dialog.close_player()
         if automatic:self.capture_view(True);self.wizard_phase.setText('マイク準備中です．まだ話さないでください．')
         def work():
@@ -349,15 +349,19 @@ class Calibration(QWidget):
     def apply_gain_only(self):
         try:self.apply_settings({**self.rt.config(),'mic_gain':self.gain.value()});self.status.setText('固定ゲインを保存しました')
         except Exception as e:self.warn(e)
+    def preview_enrollment(self):
+        if not self.enrollment:return
+        raw=self.enrollment;speaker=self.dialog.speaker;gain=self.rt.config().get('speaker_gain',1.)
+        self.dialog.close_player();self.launch('enrollment_preview',lambda:play_guide(raw,speaker,gain,self.stop_event))
     def save_enrollment(self):
         if not self.enrollment:return self.warn('先に話者登録用音声を録音してください')
         if QMessageBox.question(self,'話者登録','現在のVoxLock登録音声を置き換えますか？')!=QMessageBox.StandardButton.Yes:return
         try:
-            x=np.frombuffer(self.enrollment,dtype='<i2').astype(np.float32)/32768;save_sample(Resampler(RATE,16000).process(x));self.clear_pending_enrollment();self.invalidate();self.refresh_enrollment();self.rt.refresh_enrollment();self.status.setText('登録しました．評価用には別の録音を使用します．')
+            x=np.frombuffer(self.enrollment,dtype='<i2').astype(np.float32)/32768;save_sample(Resampler(RATE,16000).process(x));self.enrollment=None;self.enroll_draft.setText('未録音');self.invalidate();self.retry_step=None;self.refresh_enrollment();self.rt.refresh_enrollment();self.refresh();self.status.setText('登録しました．音声設定は変更していません．')
         except Exception as e:self.warn(e)
     def delete_enrollment(self):
         if QMessageBox.question(self,'話者登録','登録音声を削除しますか？')!=QMessageBox.StandardButton.Yes:return
-        try:SAMPLE.unlink(missing_ok=True);self.enrollment=None;self.clear_pending_enrollment();self.invalidate();self.refresh_enrollment();self.rt.refresh_enrollment()
+        try:SAMPLE.unlink(missing_ok=True);self.enrollment=None;self.enroll_draft.setText('未録音');self.invalidate();self.retry_step=None;self.refresh_enrollment();self.rt.refresh_enrollment();self.refresh()
         except OSError as e:self.warn(e)
     def llm(self):
         cfg=self.api_values()['llm']
@@ -383,7 +387,7 @@ class Calibration(QWidget):
             else:self.warn(msg)
         if not any(s['text'] for s in self.samples):return fail('正解文付きの評価録音が必要です')
         cfg={**self.cfg,'mic_gain':self.gain.value()};samples=list(self.samples)
-        if self.pending_enroll:cfg['enrollment_path']=str(self.pending_enroll)
+        if cfg['voxlock'] and not SAMPLE.is_file():return fail('先に「話者登録」タブでVoxLockの音声を登録してください．')
         if not cfg['api_key']:return fail('Realtime APIキーを設定してください')
         if len(set(s['text'] for s in samples if s['text']))<2:return fail('異なる正解文を2回以上録音してください')
         try:url=endpoint(cfg['url'],cfg['model']);proxy,_=resolve_proxy(url)
@@ -420,16 +424,18 @@ class Calibration(QWidget):
                 return self.next_wizard()
             if kind=='guide':return self.begin_step()
             if kind=='complete_guide':return self.show_completed()
-            if kind=='volume_preview':self.status.setText('試聴終了');return
+            if kind in ('volume_preview','enrollment_preview'):self.status.setText('試聴終了');return
             if kind=='mic_check':
                 raw=r['audio']['mic'];info=levels(raw);self.phrase_box.hide();self.wizard_phrase.clear();self.instruction.setText('マイクとスピーカーの確認');self.wizard_phase.setText(f'マイク確認完了：ピーク {info["peak_db"]:.1f} dBFS / RMS {info["rms_db"]:.1f} dBFS');self.status.setText('クリッピングあり：OS側の入力音量を下げてください．' if info['clip']>.001 else 'マイク確認完了');return
             if kind in ('quiet','speech','enroll','positive','negative'):
                 capture,text,ref=r;raw=capture['audio']['mic']
                 if kind=='quiet':self.quiet=raw
                 elif kind=='speech':self.speech=raw
-                elif kind=='enroll':self.enrollment=raw
+                elif kind=='enroll':
+                    self.enrollment=raw;self.enroll_draft.setText(f'録音済み {len(raw)/(RATE*2):.1f}秒 / RMS {levels(raw)["rms_db"]:.1f} dBFS（未保存）')
                 else:self.samples.append(dict(text=text,capture=capture,reference=ref,scenario=self.steps[self.step_index][0] if self.wizard_active else ('TTS併用' if ref else '手動')));self.sample_list.addItem(('TTS併用：' if ref else '')+(text or '無発話'));self.invalidate()
-                self.status.setText(f"録音完了 / RMS {levels(raw)['rms_db']:.1f} dBFS");self.dialog.result=capture;self.dialog.wave.result=capture;self.dialog.wave.update();self.dialog.refresh()
+                self.status.setText(f"録音完了 / RMS {levels(raw)['rms_db']:.1f} dBFS")
+                if kind!='enroll':self.dialog.result=capture;self.dialog.wave.result=capture;self.dialog.wave.update();self.dialog.refresh()
             elif kind=='llm_preview':
                 usage=r['usage'];tokens=usage.get('total_tokens');self.llm_result.setPlainText(f"生成成功 / {r['elapsed_ms']/1000:.2f}秒 / reasoning: {r['effort']}"+(f' / {tokens} tokens' if tokens is not None else '')+'\n'+'\n'.join(r['phrases']));self.status.setText('LLM生成テスト完了')
             elif kind=='llm':self.phrases=list(r);self.prompt.clear();self.prompt.addItems(r);self.status.setText('試験文を生成しました')
@@ -442,11 +448,6 @@ class Calibration(QWidget):
             if self.wizard_active:
                 if kind=='speech':
                     gain,info=fixed_gain(self.quiet,self.speech);self.gain.setValue(gain);self.level.setText(f'固定ゲイン {gain:.3f}倍');self.wizard_hint.setText(('音声ガイドなし：'+self.guide_reason+' / ' if self.guide_failed else '')+f'固定ゲイン {gain:.3f}倍 / SNR推定 {info["snr_db"]:.1f} dB'+(' / TTSなし：エコー・同時発話・発話直後は未評価' if not self.wizard_api['tts']['enabled'] else ''))
-                    if self.want_enroll:
-                        try:self.stage_enrollment(apply_gain(self.speech,gain))
-                        except ValueError:
-                            self.steps.insert(self.step_index+1,('enroll',15,'話者登録のため，枠内の文章を読んでください．',GAIN_PHRASE))
-                elif kind=='enroll':self.stage_enrollment(raw)
                 elif kind=='positive' and levels(raw)['rms']<.003:
                     self.samples.pop();self.sample_list.takeItem(self.sample_list.count()-1);raise ValueError('発話音量が不足しています．再録音してください．')
                 elif kind=='evaluation':
@@ -459,15 +460,6 @@ class Calibration(QWidget):
             if self.wizard_active:self.finish_wizard('エラー：'+str(e),retry=True);self.status.setText('エラー：'+str(e))
             else:self.warn(e)
         finally:self.refresh()
-    def stage_enrollment(self,raw):
-        # Require at least three seconds of audible speech, not just a long silent recording.
-        x=np.frombuffer(raw,dtype='<i2').astype(np.float32)/32768;frames=x[:len(x)//480*480].reshape(-1,480)
-        if np.count_nonzero(np.sqrt(np.mean(frames**2,axis=1))>.01)<150:raise ValueError('話者登録には3秒以上の発声が必要です．')
-        tmp=tempfile.TemporaryDirectory(prefix='fusionvrm-enrollment-');path=Path(tmp.name)/'enrollment.wav'
-        try:save_sample(Resampler(RATE,16000).process(x),path)
-        except Exception:tmp.cleanup();raise
-        self.clear_pending_enrollment();self.temp_enrollment=tmp;self.pending_enroll=path;self.enrollment=raw
-
     def show_completed(self):
         self.finish_wizard('評価完了．結果表を確認して，推奨設定を適用してください．' if recommended(self.rows,self.cfg) else '評価できませんでした．結果表のエラーを確認してください．');self.tabs.setCurrentWidget(self.results)
 
@@ -543,18 +535,8 @@ class Calibration(QWidget):
         r=recommended(self.rows,self.cfg)
         if not r:return self.warn('適用可能な推奨設定がありません')
         try:
-            previous=SAMPLE.read_bytes() if SAMPLE.is_file() else None
-            if self.pending_enroll:
-                SAMPLE.parent.mkdir(mode=0o700,parents=True,exist_ok=True);fd,tmp=tempfile.mkstemp(dir=SAMPLE.parent,suffix='.wav')
-                with os.fdopen(fd,'wb') as f:f.write(self.pending_enroll.read_bytes())
-                os.replace(tmp,SAMPLE)
-            try:self.apply_settings({**r['config'],'mic_gain':self.gain.value(),'speaker_gain':self.cfg.get('speaker_gain',1.)})
-            except Exception:
-                if self.pending_enroll:
-                    if previous is None:SAMPLE.unlink(missing_ok=True)
-                    else:SAMPLE.write_bytes(previous)
-                raise
-            self.clear_pending_enrollment();self.refresh_enrollment();self.rt.refresh_enrollment();self.status.setText('推奨設定を適用しました');self.instruction.setText('推奨設定を適用しました．')
+            self.apply_settings({**r['config'],'mic_gain':self.gain.value(),'speaker_gain':self.cfg.get('speaker_gain',1.)})
+            self.status.setText('推奨設定を適用しました');self.instruction.setText('推奨設定を適用しました．')
         except Exception as e:self.warn(e)
     def restore(self):
         try:self.apply_settings(self.initial);self.gain.setValue(self.initial.get('mic_gain',1.));self.volume.setValue(round(self.initial.get('speaker_gain',1.)*100));self.cfg['speaker_gain']=self.initial.get('speaker_gain',1.);self.status.setText('開始時の設定に復元しました（登録音声は変更しません）')
