@@ -42,7 +42,13 @@ class BackendSettings(QDialog):
             if section in ('llm','stt'):
                 b=QPushButton('モデル一覧取得・接続確認');b.clicked.connect(lambda _,s=section:self.fetch_models(s));form.addRow(b)
         if kind=='motion':
-            help=QLabel('姿勢指定には対応版のtext-to-vrma・ARDYが必要です．旧版では姿勢指定と自動復帰をOFFにしてください．自動復帰はモーション終了後に一度だけ実行します．歩行モード中は実行しません．');help.setWordWrap(True);form.addRow(help)
+            motion_help = QLabel('姿勢指定・自動復帰には対応版が必要です．'
+                '旧版では両機能をOFFにしてください．自動復帰はモーション終了後に一度だけ実行し，歩行や操作中は延期します．')
+            motion_help.setWordWrap(True)
+            form.addRow(motion_help)
+            server_link = QLabel('<a href="https://github.com/takago/text-to-vrma">推奨モーション生成サーバ（Docker Compose対応）</a>')
+            server_link.setOpenExternalLinks(True)
+            form.addRow(server_link)
             form.addRow(QLabel('接続・生成の確認は保存と再起動後に「テスト」→「モーションテスト…」から行います．'))
         self.status=QLabel('保存後，FusionVRMを再起動してください．');self.status.setWordWrap(True);layout.addWidget(self.status)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);layout.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject);self.models_ready.connect(self.show_models)

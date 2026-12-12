@@ -34,7 +34,13 @@ class AboutDialog(QDialog):
         links = QLabel('<b>GitHub</b><br><a href="https://github.com/takago/FusionVRM">'
                        'https://github.com/takago/FusionVRM</a><br><br>'
                        '<b>関連プロジェクト</b><br><a href="https://github.com/takago/OpenAI-Compat-Gateway">'
-                       'OpenAI-Compat-Gateway</a><br><br>'
+                       'OpenAI-Compat-Gateway</a><br>'
+                       '<a href="https://github.com/takago/chronoIris365">'
+                       'ChronoIris365</a><br>'
+                       '<a href="https://github.com/takago/text-to-vrma">'
+                       'Text-to-VRMA（姿勢制約対応Fork・推奨）</a><br>'
+                       '<a href="https://github.com/Kirakun0328/text-to-vrma">'
+                       'Text-to-VRMA（オリジナル）</a><br><br>'
                        '<a href="https://github.com/takago/FusionVRM/blob/main/LICENSE">ライセンス</a> / '
                        '<a href="https://github.com/takago/FusionVRM/blob/main/THIRD_PARTY_NOTICES.md">第三者ライセンス・謝辞</a>')
         links.setTextFormat(Qt.TextFormat.RichText)

@@ -1,5 +1,11 @@
 # 基本操作・実践例
 
+## 関連プロジェクト
+
+- [OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) — AI API統合ゲートウェイ．
+- [ChronoIris365](https://github.com/takago/chronoIris365) — 連続映像認識・時系列記録サーバ．OpenAI-Compat-GatewayのMCP機能を通じて利用できます．
+- [Text-to-VRMA（姿勢制約対応Fork）](https://github.com/takago/text-to-vrma) — AIモーション生成サーバ．
+
 ## 基本操作
 
 キャラクター上で右クリックするか，システムトレイのFusionVRMアイコンからメニューを開きます．
@@ -72,9 +78,9 @@ X11では透明部分のクリックを背後へ透過します．Waylandなど�
 fusionvrm --init
 ```
 
-「設定」の「LLM・STT設定…」「Text-to-VRMA設定…」を利用する機能に合わせて設定し，FusionVRMを再起動します．モーション生成には外部の [Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma) サーバを利用できます．
+「設定」の「LLM・STT設定…」「Text-to-VRMA設定…」を利用する機能に合わせて設定し，FusionVRMを再起動します．モーション生成には外部の [Text-to-VRMA（姿勢制約対応Fork）](https://github.com/takago/text-to-vrma) サーバを推奨します．Docker Composeで導入できます．
 
-AIによる身体動作は毎回新規生成します．生成失敗時は登録済みモーションへ切り替えません．手持ちのVRMAは `~/.local/share/fusionvrm/motions/` に配置できます．「モーションテスト…」では新規生成・再生後に任意で保存でき．
+AIによる身体動作は毎回新規生成します．生成失敗時は登録済みモーションへ切り替えません．手持ちのVRMAは `~/.local/share/fusionvrm/motions/` に配置できます．「モーションテスト…」では新規生成・再生後に任意で保存できます．
 
 動作の判断や生成状況は「ログ…」の「モーション」タブで確認できます．詳しい設定例は [AIモーションとText-to-VRMA](motion.md) を参照してください．
 

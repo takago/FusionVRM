@@ -22,7 +22,7 @@ FusionVRM自身のMITライセンスは第三者のコード・モデル・ラ�
 | Vite | MIT | https://github.com/vitejs/vite |
 | Silero VAD v6.2.1 | MIT | https://github.com/snakers4/silero-vad/blob/v6.2.1/LICENSE |
 
-Silero VADの取得時には上流LICENSEを `models/LICENSE.silero-vad.txt` に保存します．VRM・VRMA素材は同梱・自動取得しません．既存のローカル素材には元の利用条件が適用されます．外部APIの実装やモデルも別個の利用条件に従います．
+Silero VADの取得時には上流LICENSEを `models/LICENSE.silero-vad.txt` に保存します．VRM素材は同梱・自動取得しません．VRMAは起き上がり試験用の3本のみ同梱し，外部素材を自動取得しません．試験用VRMAには生成元モデルの利用条件が適用されます．既存のローカル素材には元の利用条件が適用されます．外部APIの実装やモデルも別個の利用条件に従います．
 
 ビルド済みJavaScriptやPython環境，バイナリを再配布する場合は，依存ライブラリの著作権表示・LICENSE・NOTICEを保持し，Qt等の適用条件も別途確認してください．本一覧はすべての間接依存関係を網羅するものではありません．
 
@@ -35,3 +35,8 @@ Silero VADの取得時には上流LICENSEを `models/LICENSE.silero-vad.txt` に
 - three-procedural-locomotion v0.11.1 — Copyright (c) 2026 Pablo Mesquida．MITライセンス．上流LICENSEは上記リンクを参照し，ビルド時にライセンス文を同梱します．
 
 - xpbd-body — Copyright (c) 2026 opaopa6969．MITライセンス．上流LICENSEはビルド時に収集・同梱します．参照用ライセンス文は `src/fusionvrm/resources/licenses/xpbd-body-MIT.txt` にも収録しています．
+
+## 外部モーション生成サーバ
+
+- 推奨：[Text-to-VRMA（姿勢制約対応Fork）](https://github.com/takago/text-to-vrma)．Docker Composeで導入できます．
+- 本家：[Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma)．本家およびNVIDIA ARDYの開発者の皆様に感謝します．外部サーバのコード・モデルはFusionVRMとは別のライセンスに従います．

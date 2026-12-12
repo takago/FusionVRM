@@ -20,7 +20,9 @@ AIモーションの自動生成は `[autonomous] enabled = true`，`[llm] enabl
 
 ### Text-to-VRMAの設定例（ARDY）
 
-外部の [Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma) サーバを起動し，以下のように設定します．
+[Text-to-VRMA（姿勢制約対応Fork）](https://github.com/takago/text-to-vrma) を推奨します．Docker Composeによる導入手順はリンク先のREADMEを参照してください．Text-to-VRMAとARDYが一緒に起動するため，ARDYを別途起動する必要はありません．
+
+サーバ起動後，以下のように設定します．
 
 ```json
 {
@@ -32,13 +34,16 @@ AIモーションの自動生成は `[autonomous] enabled = true`，`[llm] enabl
     "planner": "none",
     "duration": 3.0,
     "use_jev": false,
-    "timeout": 120
+    "timeout": 120,
+    "pose_conditioning": true,
+    "idle_return": true,
+    "idle_return_delay": 10
   }
 }
 ```
 既存の `config.json` の該当セクションを更新する例です．他の項目は維持してください．
 
-接続先とAPIキーは実環境に合わせてください．リモート接続ではHTTPSを推奨します．「テスト」→「モーションテスト…」から手動生成・再生・保存も可能です．生成は1件ずつ実行します．古い指示の結果は破棄しますが，送信済みHTTPリクエストの強制中断には対応していません．生成されたVRMAの終了後は0.8秒かけて滑らかに待機姿勢へ戻ります．
+接続先とAPIキーは実環境に合わせてください．リモート接続ではHTTPSを推奨します．「テスト」→「モーションテスト…」から手動生成・再生・保存も可能です．生成は1件ずつ実行します．古い指示の結果は破棄しますが，送信済みHTTPリクエストの強制中断には対応していません．ARDYの姿勢指定・自動復帰を有効にすると，終了姿勢を保持し，既定では10秒後に現在姿勢から立位への6秒のモーションを生成します．旧サーバでは姿勢指定と自動復帰をOFFにしてください．
 
 `motion_frequency` は `low`，`normal`，`high` から選べます．`[llm] reasoning_effort` は `none`，`low`，`medium`，`high`，`auto`（接続先の既定値）を指定できます．
 
@@ -54,4 +59,6 @@ AIによる身体動作は常に新規生成し，一時ファイルとして扱
 
 モーションテストでは生成・再生後に「保存…」から任意のVRMAファイルへ保存できます．登録一覧・Description管理は廃止しました．既存VRMAはファイル選択で再生でき，削除しません．
 
-[READMEへ戻る](README.md)
+[オリジナルのText-to-VRMA](https://github.com/Kirakun0328/text-to-vrma) とNVIDIA ARDYの開発者の皆様に感謝します．
+
+[READMEへ戻る](../../README.md)
