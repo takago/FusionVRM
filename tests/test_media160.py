@@ -16,8 +16,8 @@ from PIL import Image
 from fusionvrm.media import client
 from fusionvrm.job_bridge import TaskManager
 from fusionvrm.media.tools import MediaTools
-from fusionvrm.media.notices import CompletionOutbox
-from fusionvrm.proactive.events import EventQueue
+from fusionvrm.realtime.events import CompletionOutbox
+from fusionvrm.realtime.events import EventQueue
 from fusionvrm.mcp.realtime_tools import LocalTools
 from fusionvrm.realtime.realtime_client import Transport, DEFAULTS, session_update
 
@@ -153,7 +153,7 @@ def test_notice_reconnect_and_internal_only():
     out.flush(q1);assert len(q1.snapshot())==1;out.flush(q1);assert len(q1.snapshot())==1
     out.flush(None);assert not q1.snapshot();out.flush(q2);assert q2.peek().message=='done';q2.take(q2.peek());out.flush(None);assert not out.pending
     t=Transport(dict(DEFAULTS,model='test',media_notifications=True),'key',lambda *_:None,lambda *_:None)
-    assert t.notifications is not None and t.analysis_lane is None
+    assert t.notifications is not None and not hasattr(t,'analysis_lane')
     assert not session_update(dict(DEFAULTS,media_notifications=True))['session']['audio']['input']['turn_detection']['create_response']
 
 

@@ -3,7 +3,7 @@ import json
 import queue
 import unittest
 from websockets.asyncio.server import serve
-from fusionvrm.proactive.events import EventQueue
+from fusionvrm.realtime.events import EventQueue
 from fusionvrm.realtime.realtime_client import Outbox, Transport, DEFAULTS
 
 class ControlTests(unittest.TestCase):
@@ -35,6 +35,6 @@ class MuteWireTests(unittest.IsolatedAsyncioTestCase):
             if e['type']=='session.updated':
                 t.audio(b'queued');t.set_mic_muted(True);t.audio(b'private');t.notifications.submit({'message':'test notice','priority':'high'})
         async with serve(handler,'127.0.0.1',0) as server:
-            t=Transport({**DEFAULTS,'url':f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}','proactive':True,'model':'test'},'key',on_event,lambda *_:None);t.playback_state=lambda:(False,True)
+            t=Transport({**DEFAULTS,'url':f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}','media_notifications':True,'model':'test'},'key',on_event,lambda *_:None);t.playback_state=lambda:(False,True)
             await asyncio.wait_for(t.connect(),5)
-        self.assertTrue(any(e['type']=='local.proactive_received' for e in events));self.assertFalse(t.notice_active)
+        self.assertTrue(any(e['type']=='local.job_notice_received' for e in events));self.assertFalse(t.notice_active)

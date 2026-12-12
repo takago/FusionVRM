@@ -16,7 +16,7 @@ class UnifiedLog(QDialog):
         self.tool_seq=-1;self.tool_text=''
         rt=self.realtime
         extra=[
-            ('能動通知','notifications',lambda:'\n'.join(rt.notice_history),rt.notice_history.clear,500,'今回の起動中の直近100行．'),
+            ('作業通知','notifications',lambda:'\n'.join(rt.notice_history),rt.notice_history.clear,500,'今回の起動中の直近100行．'),
             ('Function Calling','tools',self.tools,LOG.clear,500,'直近200イベント．引数・結果に機密情報が含まれる場合があります．'),
             ('音声','audio',self.audio,None,1000,'現在の音声処理状況（1秒間隔）．累積値はセッション単位．'),
             ('モーション','motion',lambda:'\n'.join(owner.debug_lines),owner.debug_lines.clear,500,'STT・LLM判定・モーション生成／再生（直近100行）．' if owner.auto_cfg['debug']['enabled'] else 'ログ収集は無効です．debug.enabled を有効にして再起動してください．'),

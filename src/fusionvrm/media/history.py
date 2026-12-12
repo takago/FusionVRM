@@ -3,7 +3,7 @@ from asyncjob import ACTIVE, JsonHistory
 
 MAX_HISTORY_ROWS = 300
 HISTORY_KINDS = frozenset(('image', 'edit', 'video', 'music', 'motion'))
-STATUS_FIELDS = ('id', 'kind', 'title', 'state', 'stage', 'created', 'started', 'ended', 'progress', 'media_id')
+STATUS_FIELDS = ('id', 'kind', 'title', 'state', 'stage', 'created', 'started', 'ended', 'progress', 'media_id', 'song_title')
 
 
 def _modified(path):

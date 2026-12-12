@@ -65,7 +65,7 @@ from fusionvrm.realtime.realtime_preferences import DEFAULT_PROMPT
 from fusionvrm.network.system_proxy import resolve_proxy
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-DEFAULTS = dict(proactive=False, proactive_interrupt=False, proactive_host="127.0.0.1", proactive_port=28080, proactive_token="", voxlock=False, voxlock_device="auto", voxlock_gpu_index=0, function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', mic_gain=1.0, speaker_gain=1.0, threshold=.45, speech_start_ms=64, prefix_padding_ms=1000, silence_duration_ms=250)
+DEFAULTS = dict(voxlock=False, voxlock_device="auto", voxlock_gpu_index=0, function_calling=False, url='wss://localhost:18765/v1/realtime', model='', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', mic_gain=1.0, speaker_gain=1.0, threshold=.45, speech_start_ms=64, prefix_padding_ms=1000, silence_duration_ms=250)
 
 def endpoint(url, model):
     p=urlsplit(url.strip())
@@ -77,7 +77,7 @@ def endpoint(url, model):
 def session_update(cfg, tools=None, controlled_audio=None):
     td={k:cfg[k] for k in ('threshold','speech_start_ms','prefix_padding_ms','silence_duration_ms')}
     if controlled_audio is None:
-        controlled_audio=bool(cfg.get('proactive') or cfg.get('media_notifications') or any(t.get('name')=='camera_capture' for t in (tools or [])))
+        controlled_audio=bool(cfg.get('media_notifications') or any(t.get('name')=='camera_capture' for t in (tools or [])))
     td.update(type='server_vad',create_response=not controlled_audio,interrupt_response=cfg['interrupt'])
     session=dict(type='realtime',instructions=cfg['instructions'],audio={'input':{'turn_detection':td,'transcription':{'language':'ja'}}})
     if cfg.get('text_test'):
@@ -100,7 +100,7 @@ def session_update(cfg, tools=None, controlled_audio=None):
         if any(t.get('name') in ('generate_image','edit_image','generate_video') for t in tools):
             session['instructions'] += '\n画像・動画の生成はユーザから明確に依頼された場合のみ行い，受け付けたタスクは完了したと言わず，完了通知を待ってください．「この画像」など現在の画像を指す依頼では current_board を使用し，過去の画像IDを流用しません．過去の画像や複数画像をユーザが明示した場合のみ list_media で確認し reference_selection=explicit を使います．画像編集・動画化の対象を推測しないでください．生成プロンプトは関連する会話履歴と最新の訂正，選択中の生成ガイドを反映し，context に関連要点だけ，prompt に最終プロンプトだけを記述します．ガイド自体を生成APIに送らないでください．参照画像の実際の内容が見えていない場合は推測しません．結果の再表示は show_media を使用し，ファイル名やIDの推測をしないでください．'
         if any(t.get('name')=='generate_music' for t in tools):
-            session['instructions'] += '\n歌唱や作曲を依頼されたら generate_music を使用してください．歌詞のみの依頼では呼び出しません．特に指定がなければ日本語のオリジナル歌詞を自分で作り，歌詞と曲調を渡してください．受付後は簡潔に伝え，生成完了を待たず会話を続けます．完了チェックはFusionVRMが担当します．自動再送やポーリングは不要です．歌の停止は stop_music を使用します．'
+            session['instructions'] += '\n歌唱や作曲を依頼されたら generate_music を使用してください．歌詞のみの依頼では呼び出しません．特に指定がなければ日本語のオリジナル歌詞を自分で作り，歌詞と曲調を渡してください．受付後は簡潔に伝え，生成完了を待たず会話を続けます．完了チェックはFusionVRMが担当します．自動再送やポーリングは不要です．歌の停止は stop_music，一時停止は pause_music，途中からの再開は resume_music を使用してください．再生中でも会話できます．ユーザの停止・一時停止要求にはすぐ対応し，勝手に再生成しないでください．'
         session.update(tools=tools,tool_choice='auto')
         if {'board_get_state','board_get_text','board_get_html'} <= {tool.get('name') for tool in tools}:
             session['instructions'] += ('\n\n現在のボードについて尋ねられたら推測せず，board_get_state または board_get_text で確認してください．'
@@ -137,17 +137,14 @@ class Transport:
         self.stop_event=threading.Event()
         self.notifications=None
         self.playback_state=None
-        self.analysis_lane=None
+        self.music_playing=None  # optional thread-safe callback for unsolicited responses only
         self.mic_muted=threading.Event()
         self.text_audio_gate=threading.Event()
         self.mic_lock=threading.Lock()
         self.notice_active=False
-        if (cfg.get('proactive') or cfg.get('media_notifications')) and not cfg.get('text_test'):
-            from fusionvrm.proactive.events import EventQueue
-            self.notifications=EventQueue(on_received=lambda e:self.event(self,{'type':'local.proactive_received','event':e}))
-            if cfg.get('proactive'):
-                from fusionvrm.proactive.analysis import AnalysisLane
-                self.analysis_lane=AnalysisLane(cfg,key)
+        if (cfg.get('media_notifications')) and not cfg.get('text_test'):
+            from fusionvrm.realtime.events import EventQueue
+            self.notifications=EventQueue(on_received=lambda e:self.event(self,{'type':'local.job_notice_received','event':e}))
         self.proxy,self.proxy_diagnostic=resolve_proxy(self.url)
         self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self):
@@ -268,13 +265,13 @@ class Transport:
             idle_reported=False
             quiet_since=time.monotonic()
             last_notice=-1e9
-            interrupting=None
-            interrupt_ack=False
-            interrupt_deadline=0
-            notices_disabled=False
+
+
+
+
             notice_request=False
             notice_response=None
-            response_has_calls=False
+
             touch_pending=None
             touch_ids=RecentIds()
             touch_items=RecentIds()
@@ -326,7 +323,7 @@ class Transport:
             async def start_audio_turn():
                 nonlocal camera_for_next
                 # Wait for a previous turn to finish (non-interrupt mode), and for deletion ACK.
-                while response_state.current_response or (pending and not pending.done()) or response_state.continuation_requested or interrupting is not None:
+                while response_state.current_response or (pending and not pending.done()) or response_state.continuation_requested:
                     await asyncio.sleep(.01)
                 schedule_cleanup()
                 if not await wait_cleanup():return
@@ -398,7 +395,7 @@ class Transport:
                         await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user'})}}))
                 return True
             async def receive():
-                nonlocal pending,pending_calls,sent_calls,camera_for_next,turn_task,session_ready,user_busy,user_deadline,user_phase,quiet_since,interrupting,notice_request,notice_response,response_has_calls,touch_pending,idle_since,idle_reported,auto_response_seen,voice_id
+                nonlocal pending,pending_calls,sent_calls,camera_for_next,turn_task,session_ready,user_busy,user_deadline,user_phase,quiet_since,notice_request,notice_response,touch_pending,idle_since,idle_reported,auto_response_seen,voice_id
                 async for raw in ws:
                     e=json.loads(raw)
                     if e.get('type')=='session.created':
@@ -479,17 +476,6 @@ class Transport:
                             if not user_busy:self.event(self,{'type':'local.input_expired'})
                             continue
                     if kind=='conversation.item.deleted':e=dict(e,local_unrelated_delete=True)
-                    if kind=='response.done' and interrupting and e.get('response',{}).get('id')==interrupting:
-                        response_state.current_response=None
-                        response_state.response_deadline=None
-                        interrupting='ack'
-                        notice_response=None
-                        self.notice_active=False
-                        done_ids.add(e['response']['id'])
-                        for item in e['response'].get('output',[]):
-                            if item.get('type')=='function_call' and item.get('call_id'):
-                                await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':item['call_id'],'output':'{"ok":false,"error":"interrupted by notification"}'}}))
-                        continue
                     if kind.startswith('response.') and kind not in ('response.created','response.done') and e.get('response_id') in interrupted:continue
                     if image_waiters:
                         for request,future in list(image_waiters.values()):
@@ -513,7 +499,6 @@ class Transport:
                             response_state.current_response=None
                             response_state.response_deadline=None
                     if response_state.current_response and e.get('response_id')==response_state.current_response and kind.startswith('response.'):
-                        if kind=='response.function_call_arguments.done' or (kind=='response.output_item.added' and e.get('item',{}).get('type')=='function_call'):response_has_calls=True
                         response_state.response_deadline=time.monotonic()+idle_timeout
                     if turns and kind=='error':
                         LOG.add(source,'サーバエラー',code=(e.get('error') or {}).get('code'),error_type=(e.get('error') or {}).get('type'))
@@ -545,7 +530,7 @@ class Transport:
                         camera_for_next=False
                         response_state.request_id=None
                         response_state.response_deadline=time.monotonic()+idle_timeout
-                        response_has_calls=False
+
                         if notice_request:notice_response=rid;notice_request=False
                         if touch_pending is not None:
                             if rid:touch_ids.add(rid)
@@ -556,7 +541,6 @@ class Transport:
                         notice_request=False
                         self.notice_active=False
                         touch_pending=None
-                        if interrupting:notice_request=False
                         if turn_task and not turn_task.done():turn_task.cancel()
                         if response_state.current_response:interrupted.add(response_state.current_response)
                         await abort_pending()
@@ -605,13 +589,13 @@ class Transport:
                     if kind=='response.done' and notice_response and e.get('response',{}).get('id')==notice_response:
                         notice_response=None
                         self.notice_active=False
-                        self.event(self,{'type':'local.proactive_status','message':'通知応答終了: '+str(e.get('response',{}).get('status'))})
+                        self.event(self,{'type':'local.job_notice_status','message':'通知応答終了: '+str(e.get('response',{}).get('status'))})
                         # Never dispatch local tool calls from a notification.
                         if any(x.get('type')=='function_call' for x in e.get('response',{}).get('output',[])):
                             for x in e['response']['output']:
                                 if x.get('type')=='function_call' and x.get('call_id'):
                                     await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':x['call_id'],'output':'{"ok":false,"error":"notification tools disabled"}'}}))
-                            self.event(self,{'type':'local.proactive_status','message':'通知のツール呼び出しを拒否しました'})
+                            self.event(self,{'type':'local.job_notice_status','message':'通知のツール呼び出しを拒否しました'})
                         response_state.clear_request()
                         self.event(self,e)
                         continue
@@ -648,54 +632,28 @@ class Transport:
                         schedule_cleanup()
                     self.event(self,e)
             async def send():
-                nonlocal user_busy,user_deadline,user_phase,quiet_since,modality,pending,pending_calls,sent_calls,camera_for_next,turn_task,interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled,touch_pending,text_sending,voice_id,clearing_voice,auto_response_seen
+                nonlocal user_busy,user_deadline,user_phase,quiet_since,modality,pending,pending_calls,sent_calls,camera_for_next,turn_task,last_notice,notice_request,touch_pending,text_sending,voice_id,clearing_voice,auto_response_seen
                 async def dispatch_notice():
-                    nonlocal interrupting,interrupt_ack,interrupt_deadline,last_notice,notice_request,notices_disabled
+                    nonlocal last_notice,notice_request
                     if self.stop_event.is_set() or not self.notifications or not session_ready or self.playback_state is None:return
                     now=time.monotonic()
-                    if interrupting:
-                        if interrupting=='ack' and interrupt_ack:interrupting=None;interrupt_ack=False
-                        elif now>=interrupt_deadline:
-                            # Don't create another notification without confirmed cancellation.
-                            interrupting=None
-                            interrupt_ack=False
-                            notices_disabled=True
-                            self.event(self,{'type':'local.proactive_status','message':'中断確認タイムアウト: この接続の能動通知を停止しました'})
-                            return
-                        else:return
-                    if notices_disabled:return
                     event=self.notifications.peek()
                     if not event or user_busy or now-quiet_since<.7 or response_state.continuation_requested or (turn_task and not turn_task.done()) or (pending and not pending.done()) or camera_tasks or (cleanup_task and not cleanup_task.done()) or camera_history.item_id:return
                     playing,ui_ready=self.playback_state()
                     if not ui_ready:return
-                    critical=event.priority=='critical' and self.cfg.get('proactive_interrupt')
-                    if response_state.current_response or playing:
-                        if not critical or (response_state.current_response and response_has_calls):return
-                        # Wait for server completion and GUI truncation ACK before dispatch.
-                        interrupting=response_state.current_response or 'ack'
-                        interrupt_ack=False
-                        interrupt_deadline=now+15
-                        if response_state.current_response:
-                            response_state.response_deadline=now+15
-                            interrupted.add(response_state.current_response)
-                            await ws.send(json.dumps({'type':'response.cancel','response_id':response_state.current_response}))
-                        self.event(self,{'type':'local.proactive_interrupt','response_id':response_state.current_response})
-                        return
-                    gap={'low':60,'normal':15,'high':2,'critical':0}[event.priority]
-                    if now-last_notice<gap or (event.priority=='low' and now-quiet_since<10):return
+                    if response_state.current_response or playing or (self.music_playing and self.music_playing()) or now-last_notice<.7:return
                     if not self.notifications.take(event):return
-                    from fusionvrm.proactive.events import notification_request
+                    from fusionvrm.realtime.events import notification_request
                     if turns:turns.reset()
                     notice_request=True
                     last_notice=now
                     self.notice_active=True
-                    self.event(self,{'type':'local.proactive_status','message':'通知開始: '+event.source+' / '+event.priority,'stage':'start','priority':event.priority})
+                    self.event(self,{'type':'local.job_notice_status','message':'通知開始: '+event.source+' / '+event.priority,'stage':'start','priority':event.priority})
                     await request_response(notification_request(event,self.cfg['instructions']))
                 def text_block_reason():
                     if not session_ready:return 'session_not_ready'
                     if response_state.current_response:return 'response_active'
                     if response_state.continuation_requested:return 'response_requested'
-                    if interrupting:return 'interrupt_pending'
                     if pending and not pending.done():return 'tool_active'
                     if turn_task and not turn_task.done():return 'audio_turn_pending'
                     if camera_tasks:return 'camera_active'
@@ -711,7 +669,7 @@ class Transport:
                     if e.get('type')=='conversation.item.truncate' and e.get('item_id') in touch_items:continue
                     if e.get('type')=='local.touch_reaction':
                         # Optional low-priority reaction. Drop, never queue until later.
-                        if self.cfg.get('text_test') or not self.cfg.get('interrupt') or not session_ready or user_busy or time.monotonic()-quiet_since<.7 or response_state.current_response or response_state.continuation_requested or interrupting or (pending and not pending.done()) or (turn_task and not turn_task.done()) or camera_tasks or (cleanup_task and not cleanup_task.done()) or (self.notifications and self.notifications.peek()) or not self.playback_state or self.playback_state()[0] or not self.playback_state()[1] or self.out.diagnostics()['control'] or time.monotonic()>e.get('expires',0):continue
+                        if self.cfg.get('text_test') or not self.cfg.get('interrupt') or not session_ready or user_busy or time.monotonic()-quiet_since<.7 or response_state.current_response or response_state.continuation_requested or (pending and not pending.done()) or (turn_task and not turn_task.done()) or camera_tasks or (cleanup_task and not cleanup_task.done()) or (self.notifications and self.notifications.peek()) or (self.music_playing and self.music_playing()) or not self.playback_state or self.playback_state()[0] or not self.playback_state()[1] or self.out.diagnostics()['control'] or time.monotonic()>e.get('expires',0):continue
                         from fusionvrm.character.touch_reactions import reaction_request
                         request=reaction_request(e,self.cfg['instructions'])
                         if not request:continue
@@ -784,17 +742,10 @@ class Transport:
                         await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
                         continue
                     if self.out.is_audio(e) and self.mic_muted.is_set():continue
-                    if e.get('type')=='local.proactive_ack':
-                        interrupt_ack=True
-                        continue
                     if e.get('type')=='local.cancel_response':
                         notice_request=False
                         self.notice_active=False
                         touch_pending=None
-                        if interrupting:
-                            interrupting=None
-                            interrupt_ack=False
-                            notices_disabled=True
                         # Cancel a running local batch and close outstanding function
                         # calls with explicit error results, without requesting follow-up.
                         rid=response_state.current_response
@@ -843,7 +794,7 @@ class Transport:
                         continue
                     await ws.send(json.dumps(e))
             async def watchdog():
-                nonlocal interrupting,notice_request,notices_disabled,touch_pending,user_busy,user_deadline,user_phase,quiet_since,idle_since,idle_reported
+                nonlocal notice_request,touch_pending,user_busy,user_deadline,user_phase,quiet_since,idle_since,idle_reported
                 while True:
                     await asyncio.sleep(.1)
                     now=time.monotonic()
@@ -854,7 +805,7 @@ class Transport:
                         quiet_since=now
                         LOG.add(source,'音声入力待機タイムアウト')
                         self.event(self,{'type':'local.input_expired'})
-                    active=(text_sending or user_busy or response_state.current_response or response_state.continuation_requested or interrupting or (pending and not pending.done()) or (turn_task and not turn_task.done()) or camera_tasks or (cleanup_task and not cleanup_task.done()) or self.out.diagnostics()['control'])
+                    active=(text_sending or user_busy or response_state.current_response or response_state.continuation_requested or (pending and not pending.done()) or (turn_task and not turn_task.done()) or camera_tasks or (cleanup_task and not cleanup_task.done()) or self.out.diagnostics()['control'])
                     if active or not session_ready:
                         idle_since=None
                         idle_reported=False
@@ -866,10 +817,6 @@ class Transport:
                     if response_state.response_deadline is None or now<response_state.response_deadline:continue
                     rid=response_state.current_response
                     if rid:interrupted.add(rid)
-                    if interrupting:
-                        interrupting=None
-                        notices_disabled=True
-                        self.event(self,{'type':'local.proactive_status','message':'中断確認タイムアウト: この接続の能動通知を停止しました'})
                     notice_request=False
                     self.notice_active=False
                     touch_pending=None

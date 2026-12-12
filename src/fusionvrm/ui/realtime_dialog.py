@@ -25,7 +25,7 @@ class RealtimeDialog(QDialog):
     transport_finished=Signal(object,str)
     def __init__(self,window):
         super().__init__(window);self.window=window;self.ctl=window.ctl;self.setWindowTitle('リアルタイムチャット設定');self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);self.resize(650,780)
-        self.event_server=None;self.capture_worker=None;self.isolation=None;self.enrolling=False;self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.owns_audio=False
+        self.capture_worker=None;self.isolation=None;self.enrolling=False;self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.owns_audio=False
         self.mic_muted=False;self.notice_history=deque(maxlen=100);self.notice_playback=False;self.notice_received_at=0.;self.notice_priority=''
         self.character=RealtimeCharacter(window)
         self.preamble=PlaybackGate()
@@ -83,7 +83,7 @@ class RealtimeDialog(QDialog):
         speaker=self.devices['speaker'].currentData()
         AudioDeviceTest(self,mic,speaker).exec()
     def config(self):
-        return session_config(self.window.config,{**{k:v for k,v in preferences(DEFAULTS,self.window.config.get('realtime',{})).items() if k.startswith('proactive')},**{k:(w.isChecked() if isinstance(w,QCheckBox) else w.text() if isinstance(w,QLineEdit) else w.currentData() if isinstance(w,QComboBox) else w.value()) for k,w in self.fields.items()},'api_key':self.key.text().strip(),**{k+'_device':w.currentText() if w.currentIndex()>0 else '' for k,w in self.devices.items()}})
+        return session_config(self.window.config,{**{k:(w.isChecked() if isinstance(w,QCheckBox) else w.text() if isinstance(w,QLineEdit) else w.currentData() if isinstance(w,QComboBox) else w.value()) for k,w in self.fields.items()},'api_key':self.key.text().strip(),**{k+'_device':w.currentText() if w.currentIndex()>0 else '' for k,w in self.devices.items()}})
     def save_settings(self):
         self.window.config['realtime']={**self.window.config.get('realtime',{}),**common_config(self.config())};self.window.config['realtime_auto_start']=self.auto_start.isChecked()
         if self.window.save_view():self.status.setText('設定を保存しました')
@@ -98,7 +98,7 @@ class RealtimeDialog(QDialog):
             tools = session_audio.make_local_tools(self.window, cfg)
             cfg['local_preamble_gate']=True
             cfg['client_audio_turns']=True
-            cfg['media_notifications']=bool((self.window.media.cfg['enabled'] or self.window.media.cfg.get('music_enabled',False)) and self.window.media.cfg['notify'])
+            cfg['media_notifications']=True
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
             self.window.prepare_realtime()
             self.window.config['realtime']=common_config({k:v for k,v in cfg.items() if k not in ('media_notifications','client_audio_turns')});self.window.config['realtime_auto_start']=self.auto_start.isChecked()
@@ -116,18 +116,12 @@ class RealtimeDialog(QDialog):
             self.system_log.appendPlainText('AEC3: '+('ON' if cfg['aec'] else 'OFF'));self.system_log.appendPlainText(f'音声形式：マイク {self.audio.in_fmt} / スピーカー {self.audio.out_fmt}')
             self.transport=transport
             # Access only thread-safe audio state and plain snapshot, not Qt widgets.
-            # Shared by text turns, notifications and isolated touch reactions.
+            # Only conversational audio blocks text turns. Music is an independent
+            # output; the PC monitor reference already includes it when enabled.
             audio=self.audio
             transport.playback_state=lambda:(audio.state()[0],transport.ui_notice_ready)
+            transport.music_playing=self.window.music_player.playing.is_set
             transport.ui_notice_ready=False
-            if transport.notifications:
-                from fusionvrm.proactive.events import EventServer
-                try:
-                    if cfg.get('proactive'):
-                        self.event_server=EventServer(transport.notifications,cfg['proactive_port'],cfg['proactive_token'],host=cfg['proactive_host']);self.event_server.start()
-                        self.system_log.appendPlainText(f"通知API: {cfg['proactive_host']}:{cfg['proactive_port']}")
-                except (OSError,ValueError) as e:
-                    self.system_log.appendPlainText('通知API開始失敗: '+type(e).__name__+'（会話は継続）')
             self.capture_worker=ChatCapture(self.audio,self.isolation,transport,not cfg['aec'] and cfg['mute_playback']);self.mic_muted=mic_muted;self.notice_playback=False;self.notice_received_at=0.;self.notice_priority='';
             if mic_muted:self.capture_worker.set_muted(True)
             self.capture_worker.start();self.ready=False;self.response=None;self.item=None;self.response_done=False;self.blocked.clear();self.deadline=time.monotonic()+15
@@ -167,7 +161,6 @@ class RealtimeDialog(QDialog):
 
     def stop(self):
         self.preamble.clear()
-        if self.event_server:self.event_server.close();self.event_server=None
         if self.transport:self.transport.stop();self.transport=None;self.progress.clear()
         self.timer.stop();self.ready=False;self.listening=False
         worker=self.capture_worker;self.capture_worker=None
@@ -248,20 +241,11 @@ class RealtimeDialog(QDialog):
             if not accepted:self.system_log.appendPlainText('テキスト送信保留：'+str(e.get('reason','unknown')))
             if dialog:dialog.result(t,accepted,e.get('reason',''))
             return
-        if kind=='local.proactive_received':
+        if kind=='local.job_notice_received':
             event=e['event'];self.notice_received_at=time.monotonic();self.notice_priority=event.priority;self.record_notice(f'通知受信 [{event.priority}] {event.source}: {event.message}');return
-        if kind=='local.proactive_status':
+        if kind=='local.job_notice_status':
             self.record_notice(e.get('message',''))
             if e.get('stage')=='start':self.notice_playback=True;self.notice_priority=e.get('priority','normal')
-            return
-        if kind=='local.proactive_interrupt':
-            self.notice_playback=False
-            if rid:self.blocked.add(rid)
-            if self.response:self.blocked.add(self.response)
-            self.character.boundary();ok=self.interrupt_audio(t);self.progress.clear();self.response=None;self.response_done=True
-            if not ok:return
-            try:t.send({'type':'local.proactive_ack'})
-            except queue.Full:self.system_log.appendPlainText('通知中断確認の送信失敗')
             return
         if kind=='local.response_cancelled':
             self.notice_playback=False

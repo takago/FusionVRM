@@ -30,12 +30,13 @@ MAX_REDIRECTS = 5
 from asyncjob import Cancelled, JobError
 class MediaError(JobError): pass
 
-DEFAULTS = dict(enabled=False, base_url='', api_key='', image_model='', edit_model='', video_model='', image_size='1024x1024', video_size='', video_seconds='', timeout=900, parallel=1, output_dir='', notify=True, auto_show=True, gpu=True, multiple_edits=False, result_origins='', prompt_presets={}, image_guide='', edit_guide='', video_guide='', i2v_guide='', music_enabled=False, music_mcp_url='http://127.0.0.1:8087/mcp', music_api_key='', music_timeout=1200, music_demucs_python='', music_auto_play=True)
+DEFAULTS = dict(enabled=False, base_url='', api_key='', image_model='', edit_model='', video_model='', image_size='1024x1024', video_size='', video_seconds='', timeout=900, parallel=1, output_dir='', notify=True, auto_show=True, gpu=True, multiple_edits=False, result_origins='', prompt_presets={}, image_guide='', edit_guide='', video_guide='', i2v_guide='', music_enabled=False, music_base_url='http://127.0.0.1:48002/v1', music_api_key='', music_timeout=1200, music_cot='full', music_auto_play=True)
 
 def settings(raw, llm=None):
     if raw is not None and not isinstance(raw,dict):raise MediaError('画像・動画設定はJSONオブジェクトで指定してください')
     if llm is not None and not isinstance(llm,dict):raise MediaError('LLM設定が不正です')
     cfg = {**DEFAULTS, **(raw or {})}
+    cfg['notify'] = True
     llm = llm or {}
     for k in DEFAULTS:
         if not isinstance(cfg[k],type(DEFAULTS[k])):raise MediaError(k+' の設定値が不正です')

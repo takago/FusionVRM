@@ -15,11 +15,13 @@ class MediaSettings(QDialog):
         super().__init__(owner);self.owner=owner;self.setWindowTitle('生成・非同期処理設定');self.resize(640,560)
         root=QVBoxLayout(self);scroll=QScrollArea(self);scroll.setWidgetResizable(True);body=QWidget();form=QFormLayout(body);scroll.setWidget(body);root.addWidget(scroll,1);self.fields={}
         stored=owner.config.get('media',{});raw={k:stored[k] if isinstance(stored,dict) and k in stored and type(stored[k]) is type(v) else v for k,v in DEFAULTS.items()}
-        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('notify','完了・失敗時に能動通知'),('auto_show','完成したメディアをボードに表示'),('music_enabled','音楽生成を有効にする'),('music_mcp_url','YuE2 MCP URL'),('music_api_key','YuE2 APIキー'),('music_timeout','音楽生成タイムアウト（秒）'),('music_demucs_python','Demucs環境のPython（空欄で歌声分離なし）'),('music_auto_play','完成した楽曲を自動再生')]:
+        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('auto_show','完成したメディアをボードに表示'),('music_enabled','音楽生成を有効にする'),('music_base_url','YuE2-Turbo Base URL（/v1まで）'),('music_api_key','YuE2 APIキー'),('music_timeout','音楽生成タイムアウト（秒）'),('music_cot','YuE2-Turbo CoT'),('music_auto_play','再生指定がない場合の自動再生')]:
             v=raw[k]
             if isinstance(v,bool):w=QCheckBox();w.setChecked(v)
             elif k in ('timeout','parallel','music_timeout'):
                 w=QSpinBox();w.setRange(*( (10,7200) if k=='timeout' else (30,7200) if k=='music_timeout' else (1,4)));w.setValue(int(v))
+            elif k=='music_cot':
+                w=QComboBox();w.addItems(['full','melody','off']);w.setCurrentText(v)
             elif k in ('image_model','edit_model','video_model'):
                 w=QComboBox();w.setEditable(True);w.setCurrentText(str(v))
             else:
@@ -36,7 +38,7 @@ class MediaSettings(QDialog):
         row=QHBoxLayout();root.addLayout(row);browse=QPushButton('保存フォルダを選択…');row.addWidget(browse);browse.clicked.connect(self.browse)
         self.fetch=QPushButton('モデル一覧取得');row.addWidget(self.fetch);self.fetch.clicked.connect(self.fetch_models);self.models_received.connect(self.on_models)
         self.fetch_status=QLabel(owner.media.cfg_error or '');self.fetch_status.setWordWrap(True);root.addWidget(self.fetch_status)
-        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．音楽はYuE2のMCPを直接使用します．Demucsが未設定の場合は楽曲だけ再生し，歌声リップシンクは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
+        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．音楽はYuE2-TurboのHTTP APIを使用します．GatewayのPassthrough Keyを利用できます．歌声分離や歌唱モーションは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);root.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject)
     def refresh_guides(self,selected=None):
         selected=selected or {k:w.currentData() for k,w in self.guide_fields.items()}
@@ -146,7 +148,7 @@ class MediaTasks(QDialog):
     def refresh(self):
         if not self.isVisible() and self.jobs.rowCount():return
         rows=self.owner.media.history_rows();self.rows={r['id']:r for r in rows}
-        self.fill(self.jobs,[(r['title'],r['stage']+(f" {r['progress']}%" if r.get('progress') is not None and r['state']=='running' else ''),f"{max(0,int((r.get('ended') or time.time())-(r.get('started') or r['created'])))} 秒",r.get('prompt','')[:160],r['id']) for r in rows]);self.fill(self.assets,[(r['number'],('参照' if r['source']=='reference' else '生成')+' / '+r['kind'],r['name']+('（ボード）' if r['current_board'] else ''),r['id']) for r in self.owner.media.list_media()])
+        self.fill(self.jobs,[(r.get('song_title') or r['title'],r['stage']+(f" {r['progress']}%" if r.get('progress') is not None and r['state']=='running' else ''),f"{max(0,int((r.get('ended') or time.time())-(r.get('started') or r['created'])))} 秒",r.get('prompt','')[:160],r['id']) for r in rows]);self.fill(self.assets,[(r['number'],('参照' if r['source']=='reference' else '生成')+' / '+r['kind'],r['name']+('（ボード）' if r['current_board'] else ''),r['id']) for r in self.owner.media.list_media()])
     def cancel(self):
         i=self.selected(self.jobs)
         if i and not self.owner.media.cancel(i):QMessageBox.information(self,'作業','実行中のタスクではありません．')

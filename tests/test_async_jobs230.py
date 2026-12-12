@@ -49,48 +49,39 @@ def test_replace_and_ignore_late_result():
     finally:release.set();assert m.close()
 
 
-@pytest.mark.parametrize('scenario',['success','wrong_origin','cancel'])
-def test_yue2_mock(tmp_path, monkeypatch, scenario):
-    calls=[];token='a'*64;job='b'*64;host='http://yue.test:8087';submitted=threading.Event()
+@pytest.mark.parametrize('scenario',['success','truncated','wrong_id','bad_audio','cancel','failure'])
+def test_yue2_turbo_mock(tmp_path, monkeypatch, scenario):
+    calls=[];job='b'*32;host='http://gateway.test:18765';submitted=threading.Event()
     async def handler(req):
-        if req.method=='GET':
-            calls.append('download');assert req.headers.get('authorization') is None
-            assert str(req.url)==f'{host}/artifacts/{job}/song.flac'
-            return httpx.Response(200,content=b'fLaCmock')
         assert req.headers['authorization']=='Bearer local-key'
-        assert 'text/event-stream' in req.headers['accept']
-        msg=json.loads(await req.aread());method=msg['method'];calls.append(method)
-        if method=='notifications/initialized':return httpx.Response(202)
-        if method=='initialize':r={'protocolVersion':'2025-06-18'}
-        else:
-            assert req.headers['mcp-protocol-version']=='2025-06-18'
-            name=msg['params']['name'];args=msg['params']['arguments'];calls.append(name)
-            if name=='skill':data={'guide_token':token,'skill':'guide'}
-            elif name=='generate_song':
-                assert args=={'lyrics':'春の風','direction':'Japanese pop','duration_seconds':30,'guide_token':token,'format':'flac'}
-                data={'job_id':job,'status':'queued','poll_after_seconds':1};submitted.set()
-            elif name=='get_song':
-                assert args=={'job_id':job};data={'status':'complete','job_id':job,'url':f'{host if scenario=="success" else "http://wrong.test"}/artifacts/{job}/song.flac'}
-            elif name=='cancel_song':data={'status':'cancelled','job_id':job}
-            else:raise AssertionError(name)
-            r={'structuredContent':data}
-        return httpx.Response(200,json={'jsonrpc':'2.0','id':msg['id'],'result':r})
+        path=req.url.path;calls.append((req.method,path))
+        if req.method=='POST' and path=='/v1/jobs':
+            assert json.loads(await req.aread())=={'lyrics':'春の風','style':'Japanese pop','cot':'full','n':1}
+            submitted.set();return httpx.Response(202,json={'id':job,'status':'queued'})
+        if path==f'/v1/jobs/{job}/cancel':return httpx.Response(200,json={'id':job,'status':'cancelled'})
+        if path==f'/v1/jobs/{job}':
+            status={'truncated':'truncated','failure':'failed'}.get(scenario,'succeeded')
+            return httpx.Response(200,json={'id':'wrong' if scenario=='wrong_id' else job,'status':status,'result':{'audio_url':'http://untrusted.test/song'}})
+        if path==f'/v1/jobs/{job}/audio':
+            return httpx.Response(200,content=b'bad!' if scenario=='bad_audio' else b'fLaCmock')
+        raise AssertionError(path)
     monkeypatch.setattr(music,'client_for',lambda url,timeout:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    m=TaskManager(tmp_path,{'enabled':False,'music_enabled':True,'music_mcp_url':host+'/mcp','music_api_key':'local-key','music_timeout':30})
+    m=TaskManager(tmp_path,{'enabled':False,'music_enabled':True,'music_base_url':host+'/v1','music_api_key':'local-key','music_timeout':30})
     events=[];m.subscribe(events.append)
     try:
         tools=MediaTools(m,lambda x:None)
         assert 'generate_music' in {x['name'] for x in tools.definitions()}
-        r=tools.execute('generate_music',{'lyrics':'春の風','direction':'Japanese pop','duration_seconds':30});assert r['ok'],r
+        r=tools.execute('generate_music',{'title':'春','lyrics':'春の風','direction':'Japanese pop','autoplay':False});assert r['ok'],r
         if scenario=='cancel':assert submitted.wait(2);m.cancel(r['task_id'])
-        row=wait(m,r['task_id']);assert row['state']=={'success':'completed','wrong_origin':'failed','cancel':'cancelled'}[scenario],row
-        if scenario=='success':
+        row=wait(m,r['task_id']);assert row['state']=={'success':'completed','truncated':'completed','wrong_id':'failed','bad_audio':'failed','cancel':'cancelled','failure':'failed'}[scenario],row
+        if scenario in ('success','truncated'):
             assert Path(row['result']).read_bytes()==b'fLaCmock'
+            metadata=json.loads(Path(row['result']).with_name('song.json').read_text())
+            assert metadata['title']=='春' and metadata['lyrics']=='春の風' and metadata['truncated']==(scenario=='truncated')
             assert events[-1]['result']['artifacts'][0]['role']=='music'
-            assert 'download' in calls
-            assert token not in m.history.read_text() and job not in m.history.read_text()
-        else:assert 'download' not in calls
-        if scenario=='cancel':assert 'cancel_song' in calls
+            assert events[-1]['context']['action']=='none'
+            assert 'local-key' not in m.history.read_text()
+        if scenario=='cancel':assert ('POST',f'/v1/jobs/{job}/cancel') in calls
     finally:m.close()
 
 

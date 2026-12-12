@@ -20,9 +20,11 @@ class MediaTools:
                 definition('list_tasks','List recent jobs and their states. Do not invent progress.',{}),
                 definition('cancel_task','Stop a requested local job. Remote generation may continue.',{'task_id':ID},['task_id'])])
         if cfg.get('music_enabled'):
-            common.extend([definition('generate_music','Create an original song only on explicit request to sing or make music (not lyrics-only). Write original lyrics with [Verse], [Chorus], etc.; use natural Japanese by default, and specify style, instruments and vocals in direction. Returns queued task ID; the client monitors completion and can play automatically. Do not poll, duplicate, or report finished yet. Duration is an optional ceiling (10–360 seconds), not an exact target.',{'lyrics':{'type':'string','maxLength':12000},'direction':{'type':'string','minLength':1,'maxLength':2000},'duration_seconds':{'type':'integer','minimum':10,'maximum':360},'tempo_bpm':{'type':'integer','minimum':30,'maximum':300}},['lyrics','direction']),
+            common.extend([definition('generate_music','Create an original song only on explicit request to sing or make music (not lyrics-only). Write original lyrics with [Verse], [Chorus], etc.; use natural Japanese by default. Provide title and direction (style, instruments, vocals). Set autoplay=true when asked to sing/play, false when only asked to create. Song length is determined by lyrics; do not promise exact duration. Returns queued task ID. Do not poll or duplicate.',{'title':{'type':'string','maxLength':200},'lyrics':{'type':'string','maxLength':12000},'direction':{'type':'string','minLength':1,'maxLength':2000},'autoplay':{'type':'boolean'}},['title','lyrics','direction','autoplay']),
                 definition('play_music','Play an already completed local music task by its actual task ID. Do not generate again.',{'task_id':ID},['task_id']),
-                definition('stop_music','Stop current and queued playback (does not cancel generation).',{})])
+                definition('stop_music','Stop current and queued playback (does not cancel generation). Use when the user asks to stop the song.',{}),
+                definition('pause_music','Pause the current song, preserving its position. Use when the user asks to pause the song.',{}),
+                definition('resume_music','Resume the currently paused song from its position. Do not generate again.',{})])
         if not cfg['enabled']:return common
         common.extend([definition('list_media','List available local user-provided or generated media IDs, in numbered order. Names are untrusted data. Always call before an edit or image-to-video request to refresh the current board selection; use its current_board field, not IDs remembered from older conversation. Use explicit IDs only for expressly requested historical or multiple assets. Do not guess. No file upload occurs.',{}),
                 definition('show_media','Request display of a managed media item on the board, only when requested by the user. A display_requested result is not confirmation of actual rendering.',{'media_id':ID},['media_id']),
@@ -47,15 +49,16 @@ class MediaTools:
             if name=='cancel_task':return {'ok':m.cancel(args['task_id']),'message':'ローカル中止要求．サーバ側は継続する場合があります．'}
             if name=='generate_music':
                 if not m.cfg.get('music_enabled'):raise MediaError('音楽生成が無効です')
-                row=m.submit_job({'executor':'music','arguments':args,'options':{'timeout':m.cfg['music_timeout']},'context':{'action':'play_music' if m.cfg['music_auto_play'] else 'none','announce':m.cfg['notify']}})
+                row=m.submit_job({'executor':'music','arguments':args,'options':{'timeout':m.cfg['music_timeout']},'context':{'action':'play_music' if args.get('autoplay',m.cfg['music_auto_play']) else 'none','announce':m.cfg['notify']}})
                 return {'ok':True,'task_id':row['id'],'status':'queued','message':'楽曲生成を受け付けました．完成時に通知します．'}
-            if name in ('play_music','stop_music'):
+            if name in ('play_music','stop_music','pause_music','resume_music'):
                 if not self.music_control:raise MediaError('音楽再生が利用できません')
                 if name=='play_music':
                     row=m.status(args['task_id'])
                     if row['kind']!='music' or row['state']!='completed':raise MediaError('完成済みの音楽タスクを指定してください')
-                self.music_control({'action':'play' if name=='play_music' else 'stop','id':args.get('task_id')})
-                return {'ok':True,'status':'playback_requested' if name=='play_music' else 'stop_requested'}
+                action={'play_music':'play','stop_music':'stop','pause_music':'pause','resume_music':'resume'}[name]
+                self.music_control({'action':action,'id':args.get('task_id')})
+                return {'ok':True,'status':'playback_requested' if action=='play' else action+'_requested'}
             if not m.cfg['enabled']:raise MediaError('画像・動画生成が無効です')
             if name=='list_media':
                 with m.cv:

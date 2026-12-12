@@ -15,6 +15,7 @@ from fusionvrm.board.board import validate_url, MAX_HTML
 class BrowserProxy(QObject):
     def __init__(self,owner,glass=False):
         super().__init__(owner); self.owner=owner; self.glass=glass; self.active=False; self.suppressed=False; self.desired_visible=False; self.status='未表示'; self.source_kind='empty';self.media_type=None;self.media_id=None; self.buffer=b''; self.callbacks={}; self.counter=0;self.display_seq=0;self.pending_display=None
+        self.music_id=None
         self.remote_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='board-url')
         self.remote_token=None;self.remote_job=None;self.remote_future=None;self.remote_cancel=None;self.remote_callback=None;self.remote_url=None
         self.remote_timer=QTimer(self);self.remote_timer.setInterval(100);self.remote_timer.timeout.connect(self.poll_remote)
@@ -22,7 +23,7 @@ class BrowserProxy(QObject):
     def geometry(self): return self.owner.browser_geometry()
     def send(self,op,**kw):
         if self.process.state()==QProcess.ProcessState.NotRunning:
-            if op in ('hide','follow','quit','suppress'): return
+            if op in ('hide','follow','quit','suppress','music_state'): return
             self.buffer=b''
             env=QProcessEnvironment.systemEnvironment()
             package_parent=str(Path(__file__).resolve().parents[2])
@@ -34,6 +35,7 @@ class BrowserProxy(QObject):
             self.process.start(sys.executable,['-u','-m','fusionvrm.board.browser_process']+(['--glass'] if self.glass else []))
         if op in ('navigate','html','media'):
             self.display_seq+=1;self.pending_display=self.display_seq;kw['display_seq']=self.display_seq
+            self.music_id=kw.get('music_id') if op=='html' else None
         if op in ('navigate','html'):
             self.source_kind='url' if op=='navigate' else 'html';self.media_type=None;self.media_id=None
             if hasattr(self.owner,'media'):self.owner.media.set_board(None)
@@ -49,6 +51,10 @@ class BrowserProxy(QObject):
             line,self.buffer=self.buffer.split(b'\n',1)
             try: d=json.loads(line)
             except ValueError: continue
+            if 'music_action' in d:
+                if (self.music_id is not None and d.get('music_id')==self.music_id and d.get('music_seq')==self.display_seq and self.source_kind=='html' and self.desired_visible and d['music_action'] in ('play','pause','stop') and not self.owner.quitting):
+                    self.owner.music_player.board_control(self.music_id,d['music_action'])
+                continue
             ack=d.get('display_ack')
             stale=(self.pending_display is not None and ack!=self.pending_display) or (ack is not None and ack!=self.display_seq)
             if stale:
@@ -73,7 +79,7 @@ class BrowserProxy(QObject):
     def stderr(self):
         print(bytes(self.process.readAllStandardError()).decode(errors='replace'),end='',file=sys.stderr,flush=True)
     def finished(self,code,status):
-        self.pending_display=None;self.active=False; self.desired_visible=False; self.source_kind='empty';self.media_id=None;self.media_type=None
+        self.music_id=None;self.pending_display=None;self.active=False; self.desired_visible=False; self.source_kind='empty';self.media_id=None;self.media_type=None
         if hasattr(self.owner,'media'):self.owner.media.set_board(None)
         self.owner.board_layout(False); self.status=f'ブラウザ終了 (exit={code})'; print(self.status,flush=True)
         callbacks,self.callbacks=self.callbacks,{}
@@ -81,7 +87,7 @@ class BrowserProxy(QObject):
     def error(self,error):
         self.status='ブラウザプロセス: '+self.process.errorString(); print(self.status,flush=True)
         if self.process.state()==QProcess.ProcessState.NotRunning:
-            self.pending_display=None;self.active=False;self.desired_visible=False;self.source_kind="empty";self.media_id=None;self.media_type=None
+            self.music_id=None;self.pending_display=None;self.active=False;self.desired_visible=False;self.source_kind="empty";self.media_id=None;self.media_type=None
             if hasattr(self.owner,"media"):self.owner.media.set_board(None)
             self.owner.board_layout(False)
             callbacks,self.callbacks=self.callbacks,{}
@@ -132,6 +138,13 @@ class BrowserProxy(QObject):
         self.cancel_remote()
         if len(source.encode())>MAX_HTML:raise ValueError('HTML exceeds 512 KiB')
         self.status='読込要求'; self.send('html',html=source)
+    def music_html(self,source,ident):
+        self.cancel_remote()
+        if len(source.encode())>MAX_HTML:raise ValueError('HTML exceeds 512 KiB')
+        self.status='読込要求';self.send('html',html=source,music_id=ident)
+    def music_state(self,ident,state):
+        if ident==self.music_id and self.source_kind=='html' and self.process.state()!=QProcess.ProcessState.NotRunning:
+            self.send('music_state',music_id=ident,music_seq=self.display_seq,state=state)
     def media(self,path,kind,ident,name=None):
         self.cancel_remote()
         self.status='メディア表示要求';self.send('media',path=str(path),kind=kind,media_id=ident,name=name)

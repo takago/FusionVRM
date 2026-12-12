@@ -69,7 +69,8 @@ def test_music_cancel_and_manual_action(tmp_path):
     outbox.add.assert_called_once()
     row['state'] = event['status'] = 'cancelled'
     router.dispatch(event)
-    assert w.on_music_request.call_count == outbox.add.call_count == 1
+    assert w.on_music_request.call_count == 1
+    assert outbox.add.call_count == 2
 
 
 @pytest.mark.parametrize('current,model,saved', [(False,'a.vrm',False),(True,'b.vrm',False),(True,'a.vrm',False),(False,'a.vrm',True)])

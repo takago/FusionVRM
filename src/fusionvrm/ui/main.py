@@ -165,7 +165,7 @@ class Window(QWebEngineView):
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('姿勢復元設定…',self.open_pose_recovery_settings);settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('姿勢復元設定…',self.open_pose_recovery_settings)
         video_settings=board_settings()
         autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
         def save_autoplay(on):
@@ -194,6 +194,9 @@ class Window(QWebEngineView):
     def on_music_request(self,request):
         if self.quitting:return
         if request['action']=='stop':self.music_player.stop();return
+        if request['action']=='pause':self.music_player.pause();return
+        if request['action']=='resume':self.music_player.resume();return
+        if request['action']!='play':return
         try:
             row=next(r for r in self.media.history_rows() if r['id']==request['id'] and r['kind']=='music' and r['state']=='completed')
             self.music_player.enqueue(row)
@@ -272,7 +275,7 @@ class Window(QWebEngineView):
             p['touch_reactions']=d.reactions();p['touch_settings']=d.options();self.save_view();self.refresh_feedback()
     def touch_available(self):
         d=self.realtime_dialog
-        return bool(self.touch_enabled and not self.quitting and not self.character_switching and not self._tray_hidden and d and d.transport and d.ready and d.cfg.get('interrupt') and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not (d.audio and d.audio.state()[0]) and not getattr(d.transport,'notice_active',False) and not self.ctl.snapshot().get('motion') and not self.ctl.snapshot().get('motion_loading') and not (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
+        return bool(self.touch_enabled and not self.quitting and not self.character_switching and not self._tray_hidden and d and d.transport and d.ready and d.cfg.get('interrupt') and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not (d.audio and d.audio.state()[0]) and not self.music_player.playing.is_set() and not getattr(d.transport,'notice_active',False) and not self.ctl.snapshot().get('motion') and not self.ctl.snapshot().get('motion_loading') and not (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
     @Slot(str)
     def body_touch(self,region):
         profile=active(self.config) or {};settings=touch_settings(profile)
@@ -348,12 +351,6 @@ class Window(QWebEngineView):
         dialog=cached_dialog(self, 'pose_recovery_dialog', lambda: PoseRecoverySettings(self))
         if not dialog.isVisible():dialog.refresh()
         show_dialog(dialog)
-    def open_proactive_settings(self):
-        from fusionvrm.ui.settings_dialogs import ProactiveSettings
-        ProactiveSettings(self).exec()
-    def open_notice_test(self):
-        from fusionvrm.ui.settings_dialogs import NoticeTest
-        NoticeTest(self).exec()
     def open_about(self):
         from fusionvrm.ui.about_dialog import AboutDialog
         show_dialog(cached_dialog(self, 'about_dialog', lambda: AboutDialog(self)))
@@ -415,6 +412,7 @@ class Window(QWebEngineView):
         if self.realtime_chat_test and self.realtime_chat_test.chat.transport:return self.realtime_chat_test.chat
         return None
     def cancel_realtime_response(self):
+        if self.music_player.playing.is_set():self.music_player.stop();self.refresh_feedback();return
         session=self.active_realtime()
         if session and (session.progress.phase in BUSY_PHASES or (session.audio and session.audio.state()[0])):session.cancel_response()
     def show_cancel_notice(self):
@@ -450,7 +448,7 @@ class Window(QWebEngineView):
         if phase=='error' and time.monotonic()-self.realtime_status_stamp>4:phase=''
         playing=bool(session and session.audio and session.audio.state()[0])
         label=session.progress.receive_label() if session and self.receive_progress_enabled else ''
-        can_cancel=bool(session and (phase in BUSY_PHASES or playing))
+        can_cancel=bool(self.music_player.playing.is_set() or (session and (phase in BUSY_PHASES or playing)))
         voice=self.realtime_dialog if self.realtime_dialog and self.realtime_dialog.transport else None
         ear=('muted' if voice.mic_muted else 'ready') if voice and voice.ready and voice.capture_worker else ('connecting' if voice and not voice.ready else 'off')
         camera='off';camera_activity=''
@@ -460,14 +458,13 @@ class Window(QWebEngineView):
             if self.vision.capture_request:camera_activity='撮影中'
             elif self.vision.pending and self.vision.pending[1].get('local_camera'):camera_activity='画像受付待ち'
         notices=session.transport.notifications.snapshot() if session and getattr(session.transport,'notifications',None) else ()
-        notice='';critical=any(e.priority=='critical' for e in notices)
+        notice=''
         if session and (getattr(session.transport,'notice_active',False) or (playing and getattr(session,'notice_playback',False))):
             notice='🔔 お知らせ中' if playing else '🔔 通知を確認中'
-            if getattr(session,'notice_priority','')=='critical':notice='⚠ 緊急通知：'+('お知らせ中' if playing else '確認中')
             if notices:notice+=f'（保留{len(notices)}件）'
         elif notices:
             recent=time.monotonic()-getattr(session,'notice_received_at',0)<1.2
-            notice=('⚠ 緊急通知' if critical else ('🔔 通知を受信' if recent else '🔔 通知を保留中'))+f'（{len(notices)}件）'
+            notice=('🔔 通知を受信' if recent else '🔔 通知を保留中')+f'（{len(notices)}件）'
         if hasattr(self,'music_player'):
             self.music_player.tick(bool(playing or (session and (phase in BUSY_PHASES|{'listen','recognize'} or getattr(session,'listening',False) or getattr(session.transport,'notice_active',False) or notices))))
         touch=touch_settings(active(self.config) or {})

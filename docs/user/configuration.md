@@ -1,6 +1,6 @@
 # 設定の保存とアップデート
 
-- `~/.config/fusionvrm/config.json`：LLM・STT・Text-to-VRMA・Realtime・能動通知・キャラクター等の共通設定．GUIから編集可能です．
+- `~/.config/fusionvrm/config.json`：LLM・STT・Text-to-VRMA・Realtime・キャラクター等の共通設定．GUIから編集可能です．
 - 旧 `config.toml` は初回に統合され，元ファイルと移行前のバックアップ（`.pre-v0153.bak`）が残ります．以後，通常起動ではTOMLを読みません．同一項目は既存JSONを優先します．
 - `board.ini` は独立ボードプロセスのQt設定として維持します．旧 `text_motion.json` はアプリ本体の接続設定には使用しません．
 

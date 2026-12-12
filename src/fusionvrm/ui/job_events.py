@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from asyncjob import JobError, TERMINAL
-from fusionvrm.media.notices import CompletionOutbox
+from fusionvrm.realtime.events import CompletionOutbox
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 
 
@@ -88,12 +88,12 @@ class JobEventDispatcher:
         state = row['state']
         if state == 'completed' and ctx.get('action') == 'play_music':
             self.window.on_music_request({'action': 'play', 'id': row['id']})
-        if state == 'cancelled':
-            return
-        text = '楽曲生成が完了しました' if state == 'completed' else '楽曲生成に失敗しました'
+        title = (event.get('result') or {}).get('title', '') if state == 'completed' else ''
+        truncated = (event.get('result') or {}).get('truncated', False) if state == 'completed' else False
+        text = ('楽曲生成が完了しました' + ('（途中まで）' if truncated else '')) if state == 'completed' else ('楽曲生成を中止しました' if state == 'cancelled' else '楽曲生成に失敗しました')
         self._message(text)
         if ctx.get('announce', True):
-            self._notice(row, 'music-task', text)
+            self._notice(row, 'music-task', text + ('．曲名：'+title if title else ''))
 
     def _can_show(self, imported):
         w = self.window

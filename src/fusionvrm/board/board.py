@@ -88,6 +88,20 @@ class MiniBrowser(QWidget):
         self.view = QWebEngineView(panel)
         if glass:self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         content.addWidget(self.view, 1)
+        # Native controls, not executable HTML or a new HTTP endpoint.
+        self.music_controls = QFrame(panel); self.music_controls.setObjectName('musicControls')
+        music_row = QHBoxLayout(self.music_controls); music_row.setContentsMargins(5, 2, 5, 2)
+        self.music_buttons = {}; self.music_label = QLabel('停止中', self.music_controls)
+        self.music_id = None; self.music_seq = None; self.music_callback = None
+        for action, label in (('play', '再生／再開'), ('pause', '一時停止'), ('stop', '停止（先頭に戻る）')):
+            button = QPushButton(self.music_controls); button.setIcon(vector_icon(action)); button.setIconSize(QSize(22,22))
+            button.setFixedSize(36,32); button.setToolTip(label); button.setAccessibleName(label)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda checked=False, a=action: self.music_clicked(a))
+            music_row.addWidget(button); self.music_buttons[action] = button
+        music_row.addWidget(self.music_label); music_row.addStretch(1)
+        self.music_controls.setStyleSheet('QFrame#musicControls { background: rgba(24,43,58,100); border-radius: 6px; } QPushButton:hover { background: rgba(235,242,255,48); border-radius: 4px; }')
+        content.addWidget(self.music_controls); self.music_controls.hide()
         self.content_layout = content
         self.media_panel=None;self.media_type=None;self.media_id=None
         self.grips=[CornerGrip(self,left,top) for left,top in ((True,True),(False,True),(True,False),(False,False))]
@@ -205,7 +219,7 @@ class MiniBrowser(QWidget):
     def on_loaded(self, ok):
         if self.source_kind=='media':return
         if self.page().url().scheme() in ('http','https') and self.source_kind!='url':
-            self.source_kind='url';self.appearance(self._opacity,self._frame)
+            self.clear_music_controls();self.source_kind='url';self.appearance(self._opacity,self._frame)
         self.status = '読込完了' if ok else '読込失敗（URL・埋め込み制限等を確認）'
 
     def page(self):
@@ -261,7 +275,28 @@ class MiniBrowser(QWidget):
         self.hide()
         self.owner.board_layout(False)
 
+    def music_clicked(self, action):
+        if self.music_id is not None and self.music_callback and self.source_kind == 'html':
+            self.music_callback(self.music_id, self.music_seq, action)
+
+    def clear_music_controls(self):
+        self.music_id = None; self.music_seq = None; self.music_controls.hide()
+
+    def show_music_controls(self, ident, seq):
+        self.music_id = ident; self.music_seq = seq
+        self.music_controls.show(); self.update_music_controls(ident, seq, 'playing')
+
+    def update_music_controls(self, ident, seq, state):
+        if (ident, seq) != (self.music_id, self.music_seq): return
+        labels = {'playing':'再生中', 'paused':'一時停止中', 'waiting':'会話終了待ち', 'stopped':'停止中'}
+        if state not in labels: return
+        self.music_label.setText(labels[state])
+        self.music_buttons['play'].setEnabled(state in ('paused','stopped'))
+        self.music_buttons['pause'].setEnabled(state in ('playing','waiting'))
+        self.music_buttons['stop'].setEnabled(state != 'stopped')
+
     def clear_media(self):
+        self.clear_music_controls()
         if self.media_panel:self.media_panel.clear();self.media_panel.hide()
         self.media_type=None;self.media_id=None;self.view.show()
 
@@ -270,7 +305,7 @@ class MiniBrowser(QWidget):
 
     def media(self,path,kind,ident,name=None):
         from fusionvrm.board.media_panel import MediaPanel
-        self.exit_fullscreen();self.revision+=1;self.source_kind='media';self.media_type=kind;self.media_id=ident
+        self.clear_music_controls();self.exit_fullscreen();self.revision+=1;self.source_kind='media';self.media_type=kind;self.media_id=ident
         self.view.stop();self.page().setAudioMuted(True);self.view.hide()
         if self.media_panel is None:
             self.media_panel=MediaPanel(self.panel,self.media_failed);self.content_layout.insertWidget(1,self.media_panel,1)

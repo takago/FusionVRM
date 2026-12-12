@@ -42,14 +42,31 @@ DEFAULTS = {
     'debug': dict(enabled=True),
 }
 
+def remove_retired_settings(raw):
+    changed = 'chrono' in raw
+    raw.pop('chrono', None)
+    rt = raw.get('realtime', {})
+    for key in list(rt):
+        if key.startswith('proactive'):
+            rt.pop(key); changed = True
+    media = raw.get('media', {})
+    if 'music_mcp_url' in media:
+        media.pop('music_mcp_url'); changed = True
+        if not media.get('music_base_url'):
+            media['music_enabled'] = False
+            media['music_api_key'] = ''
+    for key in ('music_demucs_python', 'notify'):
+        if key in media: media.pop(key); changed = True
+    return changed
+
+
 def initialize_config(path=CONFIG, legacy=None):
     from fusionvrm.core.paths import create_private
     path=Path(path); legacy=Path(legacy) if legacy is not None else path.with_name('config.toml')
     raw=read_gui_config(path)
     if not isinstance(raw,dict): raise ValueError('config.json must contain an object')
     if raw.get('unified_config_version') == 1:
-        if 'chrono' not in raw: return False
-        raw.pop('chrono')  # retired direct external event integration
+        if not remove_retired_settings(raw): return False
         write_config(path,raw)
         return True
     old=tomllib.loads(legacy.read_text(encoding='utf-8')) if legacy.exists() else {}
@@ -58,7 +75,7 @@ def initialize_config(path=CONFIG, legacy=None):
         merged[key]={**defaults,**old.get(key,{}),**raw.get(key,{})}
     for key,value in old.items():
         if key not in merged: merged[key]=value
-    merged.pop('chrono',None)
+    remove_retired_settings(merged)
     validate_config(merged)
     for original in (path,legacy):
         if original.exists():

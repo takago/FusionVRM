@@ -22,7 +22,17 @@ def test_retired_notification_flag_does_not_activate_transport():
 
 
 def test_generic_notifications_retained():
-    for flag in ('proactive','media_notifications'):
+    for flag in ('media_notifications',):
         cfg=dict(DEFAULTS,model='test',**{flag:True})
         assert not session_update(cfg)['session']['audio']['input']['turn_detection']['create_response']
         assert Transport(cfg,'key',lambda *_:None,lambda *_:None).notifications is not None
+
+
+def test_legacy_proactive_keys_are_removed(tmp_path):
+    path=tmp_path/'config.json'
+    path.write_text(json.dumps({'unified_config_version':1,'realtime':{'proactive':True,'proactive_token':'old','api_key':'keep'},'media':{'music_mcp_url':'http://old/mcp','music_enabled':True,'music_api_key':'old','notify':False}}))
+    assert initialize_config(path)
+    data=read_gui_config(path)
+    assert data['realtime']=={'api_key':'keep'}
+    assert data['media']=={'music_enabled':False,'music_api_key':''}
+    assert not initialize_config(path)

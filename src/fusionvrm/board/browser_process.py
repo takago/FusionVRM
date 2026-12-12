@@ -40,6 +40,7 @@ class Commands(QObject):
                 print('browser: creating native surface',file=sys.stderr,flush=True)
                 self.board=MiniBrowser(self.owner,glass='--glass' in sys.argv)
                 self.owner.board=self.board
+                self.board.music_callback=lambda ident, seq, action: send(music_action=action, music_id=ident, music_seq=seq)
                 if self.relay:
                     def proxy_auth(url, auth, host):
                         if host in ('127.0.0.1', f'127.0.0.1:{self.relay.server_port}'):
@@ -48,16 +49,23 @@ class Commands(QObject):
                 print('browser: native surface created',file=sys.stderr,flush=True)
                 self.board.view.loadFinished.connect(self.loaded)
             b=self.board
+            if op=='music_state':
+                b.update_music_controls(d['music_id'],d['music_seq'],d['state']);return
             b.set_suppressed(d.get('suppressed',False))
             if op in ('navigate','html'):
-                if b.status=='読込中':
+                if b.status=='読込中' and not (b.music_id or (op=='html' and d.get('music_id'))):
                     if 'request' in d:send(request=d['request'],report={'ok':False,'accepted':False,'retryable':True,'error':'board loading; retry later','status':b.status})
                     else:send(status='読込中（新しい表示要求を受理できません）')
                     send(display_ack=d.get('display_seq'),status=b.status,active=b.active,desired_visible=b.desired_visible,source_kind=b.source_kind,media_type=b.media_type,media_id=b.media_id)
                     return
+                if b.status=='読込中' and (b.music_id or d.get('music_id')):
+                    if self.load_request is not None:send(request=self.load_request,report={'ok':False,'accepted':True,'error':'music replaced pending page'})
+                    self.load_request=None;b.view.stop()
                 self.load_request=d.get('request')
                 if op=='navigate':b.navigate(d['url'])
-                else:b.html(d['html'])
+                else:
+                    b.html(d['html'])
+                    if d.get('music_id'):b.show_music_controls(d['music_id'],d['display_seq'])
                 request=self.load_request
                 if request is not None:
                     def expire():

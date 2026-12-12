@@ -6,7 +6,6 @@
 - [リアルタイム音声対話・Function Calling](realtime.md)
 - [ボード](board.md)
 - [画像・動画生成と非同期タスク](media.md)
-- [能動通知](proactive.md)
 - [カメラ撮影](vision.md)
 - [AIモーション](motion.md)
 - [MCP](mcp.md)

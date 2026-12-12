@@ -1,7 +1,6 @@
-"""Settings editors. Backend changes take effect on restart; notifications on reconnect."""
+"""Settings editors. Backend changes take effect on restart."""
 from copy import deepcopy
 import json
-import secrets
 import threading
 import time
 from urllib.request import Request
@@ -10,8 +9,6 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QLine
     QCheckBox,QComboBox,QSpinBox,QDoubleSpinBox,QPushButton,QLabel,QMessageBox,
     QDialogButtonBox,QApplication,QScrollArea,QWidget)
 from fusionvrm.core.config_store import DEFAULTS, validate_config, check_url, write_config, CONFIG
-from fusionvrm.realtime.realtime_client import DEFAULTS as RT_DEFAULTS
-from fusionvrm.realtime.realtime_preferences import preferences
 from fusionvrm.network.backend_http import read_backend
 
 class BackendSettings(QDialog):
@@ -166,35 +163,3 @@ class PoseRecoverySettings(QDialog):
     def restore_now(self):
         if self.owner.ctl.idle_return.request_now():self.status.setText('復元を受け付けました．操作中は延期または見送りになります．診断ログで確認できます．')
         else:self.status.setText('復元できません．ARDY・姿勢指定・自動復元の有効化と，動作や生成が終了していることを確認してください．')
-
-class ProactiveSettings(QDialog):
-    def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.setWindowTitle('能動通知設定');self.resize(520,280)
-        cfg=preferences(RT_DEFAULTS,owner.config.get('realtime',{}));layout=QVBoxLayout(self);form=QFormLayout();layout.addLayout(form)
-        self.enabled=QCheckBox('能動通知を有効にする');self.enabled.setChecked(cfg['proactive']);layout.addWidget(self.enabled)
-        self.interrupt=QCheckBox('Critical通知によるAI応答の中断を許可');self.interrupt.setChecked(cfg['proactive_interrupt']);layout.addWidget(self.interrupt)
-        self.host=QComboBox();self.host.addItems(['127.0.0.1','0.0.0.0']);self.host.setCurrentText(cfg['proactive_host']);form.addRow('待ち受けアドレス',self.host)
-        self.port=QSpinBox();self.port.setRange(1024,65535);self.port.setValue(cfg['proactive_port']);form.addRow('ポート',self.port)
-        self.token=QLineEdit(cfg['proactive_token'] or secrets.token_urlsafe(24));self.token.setEchoMode(QLineEdit.EchoMode.Password);form.addRow('APIキー',self.token)
-        row=QHBoxLayout();layout.addLayout(row);show=QCheckBox('表示');show.toggled.connect(lambda v:self.token.setEchoMode(QLineEdit.EchoMode.Normal if v else QLineEdit.EchoMode.Password));row.addWidget(show)
-        for title,fn in [('コピー',lambda:QApplication.clipboard().setText(self.token.text())),('再生成',lambda:self.token.setText(secrets.token_urlsafe(24)))]:
-            b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b)
-        warning=QLabel('HTTPは暗号化されません．外部受信は信頼できるLAN・VPN内に限定してください．保存後，再接続すると反映されます．');warning.setWordWrap(True);layout.addWidget(warning)
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);layout.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject)
-    def save(self):
-        token=self.token.text().strip()
-        if len(token)<16 or any(ord(c)<33 or ord(c)>126 for c in token):QMessageBox.warning(self,'設定エラー','16文字以上の有効なAPIキーを入力してください．');return
-        data=deepcopy(self.owner.config);data.setdefault('realtime',{}).update(proactive=self.enabled.isChecked(),proactive_interrupt=self.interrupt.isChecked(),proactive_host=self.host.currentText(),proactive_port=self.port.value(),proactive_token=token)
-        try:write_config(CONFIG,data)
-        except OSError as e:QMessageBox.warning(self,'保存失敗',str(e));return
-        self.owner.config['realtime']=data['realtime'];self.accept()
-
-class NoticeTest(QDialog):
-    def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.setWindowTitle('能動通知テスト');layout=QVBoxLayout(self);self.priority=QComboBox();self.priority.addItems(['low','normal','high','critical']);self.priority.setCurrentText('normal');layout.addWidget(self.priority);self.message=QLineEdit('通知テストです．');layout.addWidget(self.message);b=QPushButton('通知送信');b.clicked.connect(self.send);layout.addWidget(b);self.status=QLabel();layout.addWidget(self.status)
-    def send(self):
-        d=self.owner.active_realtime()
-        if not d or not d.transport or not d.transport.notifications or not d.ready:self.status.setText('能動通知を有効にしてチャットを開始してください．');return
-        try:d.transport.notifications.submit({'source':'local-test','priority':self.priority.currentText(),'message':self.message.text(),'expires_in':120})
-        except (ValueError,OverflowError) as e:self.status.setText(str(e))
-        else:self.status.setText('テスト通知を受け付けました．')
