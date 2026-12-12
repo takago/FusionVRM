@@ -10,6 +10,7 @@ import {frameFor,frameAspect,interpolateFrame} from './framing.js';
 import {stageProjection} from './desktop_stage.js';
 import {advanceSway} from './camera_sway.js';
 import {orbitPoint,orbitOffset} from './camera_orbit.js';
+import {HorizontalCameraFollow, transferSwayOffset} from './camera_follow.js';
 import {idlePose} from './idle.js';
 import {capturePose,restorePose,blendPose} from './pose_transition.js';
 import {fromNormalizedPose,classifyStanding} from './pose_constraints.js';
@@ -54,7 +55,7 @@ function resetWorldPosition(resetPose=false){
     endWalk();
     releaseAction(action);action=null;poseTransition=null;motionExpressions.clear();
     idleAction?.stop();motionHipRest=null;
-    if(!resetPose){avatarRoot.position.set(0,0,0);cameraOrbitOffset.set(0,0,0);fit();}destination.visible=false;
+    if(!resetPose){avatarRoot.position.set(0,0,0);cameraOrbitOffset.set(0,0,0);cameraFollow.reset();fit();}destination.visible=false;
     if(resetPose){gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];resetBodyPose();holdBodyPose();}else holdBodyPose(finalPose);vrm.update(0);avatarRoot.updateMatrixWorld(true);lastMask=-100;
     if(notify)finishMotion('reset');
     sampledPose=null;
@@ -74,9 +75,30 @@ function finishMotion(reason='finished'){
     motionNotify=false;motionId=null;sampledPose=null;
 }
 function setWalkMode(on){
-    if(walkMode===on)return;++idleReturnRevision;walkMode=on;walkGrid.visible=on;lastMask=-100;
-    if(on)cameraSway=0;
-    if(!on){endWalk();destination.visible=false;}
+    if(walkMode===on)return;
+    ++idleReturnRevision;
+    // A walker owns a fixed local-to-world frame; dispose it before rebasing.
+    endWalk();destination.visible=false;
+    if(vrm){
+        const position=horizontalAvatarPosition();
+        cameraFollow.update(position,cameraOrbitOffset,!walkMode);
+        if(on){
+            touchPhysics.cancel();
+            cameraFollow.rebase(avatarRoot.position,position,cameraOrbitOffset);
+            avatarRoot.updateMatrixWorld(true);
+        }
+        // Freeze the actually displayed camera (including idle sway). Do not
+        // rotate around the moving avatar again while the walking camera is fixed.
+        if(currentFrame){
+            const target=frameTarget(currentFrame),pivot=avatarPivot(target);
+            const angle=on?cameraSway:-walkYawBias;
+            const offset=transferSwayOffset(target,cameraOrbitOffset,pivot,radians(angle));
+            cameraOrbitOffset.set(offset.x,offset.y,offset.z);
+        }
+    }
+    if(on){walkYawBias=cameraSway;cameraSway=0;}
+    else{cameraSway=walkYawBias;walkYawBias=0;}
+    walkMode=on;walkGrid.visible=on;lastMask=-100;
     fit();
 }
 let emotional={}, emotionTransition=null;
@@ -92,7 +114,7 @@ function resetBodyPose(){vrm.humanoid.resetNormalizedPose();bone('leftUpperArm',
 function holdBodyPose(pose=capturePose(vrm.humanoid)){heldPose=pose;restorePose(heldPose);idleBlend=0;}
 function animatedExpression(n){return Boolean(action?.isRunning()&&motionExpressions.has(n));}
 let framing="full", cameraZoom=1, cameraYaw=0, cameraPitch=0, maskEnabled=true, idleMode="natural", idleStrength=1, idleBlend=0, idlePhase=Math.random()*6.28, idleURL=null, idleAction=null, idleGeneration=0, bounds=null, framingBottom={}, lastMask=0;
-let cameraSway=0, desktopStage=false, anchorX=0, anchorY=0, avatarHeight=680;
+let cameraSway=0, walkYawBias=0, desktopStage=false, anchorX=0, anchorY=0, avatarHeight=680;
 const statusHUD=createRealtimeStatus();const receiveHUD=document.createElement("div");receiveHUD.id="receive-progress";const receiveText=document.createElement('span');receiveText.id='receive-text';
 const cancelButton=document.createElement('button');cancelButton.id='cancel-response';cancelButton.type='button';cancelButton.title='応答生成を中断';cancelButton.setAttribute('aria-label','応答生成を中断');cancelButton.disabled=true;cancelButton.dataset.state="off";cancelButton.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>';
 cancelButton.addEventListener('click',e=>{e.stopPropagation();if(!cancelButton.disabled)bridge?.cancelResponse();});
@@ -131,31 +153,42 @@ function configurePerformance(p={}){
 function resize(){const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);renderer.setSize(w,h);fit();framePacer.invalidate();lastMask=-100;}
 let frameTransition=null, currentFrame=null;
 const hudReference=new THREE.Vector3(),cameraOrbitOffset=new THREE.Vector3();
+const cameraFollow=new HorizontalCameraFollow();
 function frameTarget(frame){const target=center.clone();target.y=frame.y;return target;}
-function avatarPivot(target){
-    const pivot=avatarRoot.localToWorld(target.clone());
-    // During VRMA playback the horizontal hips translation has not yet been
-    // committed to avatarRoot. Include it without tracking the idle pose bob.
+function horizontalAvatarPosition(){
+    const position=avatarRoot.position.clone();
+    // Include the current VRMA hips translation before commitMotionPosition()
+    // transfers it to avatarRoot. This keeps the follow position continuous
+    // at the end of a motion and during crossfades. Do not track vertical bob.
     const hip=motionHipRest&&vrm?.humanoid.getNormalizedBoneNode('hips');
     if(hip){
         const delta=hip.position.clone().sub(motionHipRest);delta.y=0;
         if(hip.parent){const origin=hip.parent.localToWorld(new THREE.Vector3());delta.copy(hip.parent.localToWorld(delta)).sub(origin);}
-        delta.y=0;pivot.add(delta);
+        position.x+=delta.x;position.z+=delta.z;
     }
+    return position;
+}
+function syncCameraFollow(){return cameraFollow.update(horizontalAvatarPosition(),cameraOrbitOffset,!walkMode);}
+function avatarPivot(target){
+    const pivot=avatarRoot.localToWorld(target.clone()),position=horizontalAvatarPosition();
+    pivot.x+=position.x-avatarRoot.position.x;pivot.z+=position.z-avatarRoot.position.z;
     return pivot;
 }
 const radians=THREE.MathUtils.degToRad;
-function effectivePitch(pitch){return walkMode?Math.max(18,pitch):pitch;}
+// Switching modes must not change the viewing angle or magnification.
+function effectivePitch(pitch){return pitch;}
 function setOrbitAngles(yaw,pitch){
     if(currentFrame&&vrm){
+        syncCameraFollow();
         const target=frameTarget(currentFrame);
-        const next=orbitOffset(target,cameraOrbitOffset,avatarPivot(target),radians(cameraYaw),radians(effectivePitch(cameraPitch)),radians(yaw),radians(effectivePitch(pitch)));
+        const next=orbitOffset(target,cameraOrbitOffset,avatarPivot(target),radians(cameraYaw+walkYawBias),radians(effectivePitch(cameraPitch)),radians(yaw+walkYawBias),radians(effectivePitch(pitch)));
         cameraOrbitOffset.set(next.x,next.y,next.z);
     }
     cameraYaw=yaw;cameraPitch=pitch;
 }
-function desiredFrame(){return bounds?frameFor(walkMode?"full":framing,bounds.min.y,bounds.max.y,framingBottom.hips,framingBottom.chest):{y:center.y,height:frameHeight};}
+function desiredFrame(){return bounds?frameFor(framing,bounds.min.y,bounds.max.y,framingBottom.hips,framingBottom.chest):{y:center.y,height:frameHeight};}
 function fit(){
+    if(vrm)syncCameraFollow();
     const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
     const key=desktopStage?`stage:${w}:${h}:${anchorX}:${anchorY}:${avatarHeight}`:`compact:${w}:${h}`;
     if(key!==projectionKey){
@@ -170,15 +203,16 @@ function fit(){
     else currentFrame=goal;
     const frameCenter=frameTarget(currentFrame),target=frameCenter.clone().add(cameraOrbitOffset);
     const d=currentFrame.height/(2*Math.tan(THREE.MathUtils.degToRad(15)))*1.12/(scale*cameraZoom);
-    const yaw=radians(cameraYaw),pitch=radians(effectivePitch(cameraPitch));
+    const yaw=radians(cameraYaw+walkYawBias),pitch=radians(effectivePitch(cameraPitch));
     camera.position.set(target.x+d*Math.cos(pitch)*Math.sin(yaw),target.y+d*Math.sin(pitch),target.z+d*Math.cos(pitch)*Math.cos(yaw));
     // Keep the manual camera and desktop anchor unchanged. Rotate its entire
     // coordinate frame around the avatar's current horizontal world position.
     const pivot=avatarPivot(frameCenter);
     const sway=THREE.MathUtils.degToRad(walkMode?0:cameraSway);
     const eye=orbitPoint(camera.position,pivot,sway),look=orbitPoint(target,pivot,sway);
-    const reference=orbitPoint(cameraOrbitOffset,pivot,sway);
-    hudReference.set(reference.x,reference.y,reference.z);
+    // Derive the HUD reference from the displayed camera target, including any
+    // frozen sway. It must translate with the camera during a coordinate rebase.
+    hudReference.set(look.x-frameCenter.x,look.y-frameCenter.y,look.z-frameCenter.z);
     camera.position.set(eye.x,eye.y,eye.z);camera.lookAt(look.x,look.y,look.z);camera.updateMatrixWorld(true);
 }
 function modelAspects(){
@@ -195,7 +229,7 @@ function modelAspects(){
 resize();addEventListener('resize',resize);
 function report(data){bridge?.report(JSON.stringify(data));}
 function expr(name,v){const e=vrm?.expressionManager;if(e?.getExpression(name))e.setValue(name,v);}
-async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}++motionGeneration;if(vrm){touchPhysics.reset();endWalk();mixer?.stopAllAction();avatarRoot.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}finishMotion('model_changed');vrm=next;VRMUtils.rotateVRM0(vrm);cameraOrbitOffset.set(0,0,0);avatarRoot.position.set(0,0,0);avatarRoot.quaternion.identity();motionHipRest=null;avatarRoot.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;heldPose=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;resetBodyPose();vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);const head=vrm.humanoid.getRawBoneNode('head');headTopOffset=head?Math.max(.04,box.max.y-head.getWorldPosition(headPoint).y):frameHeight*.1;framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
+async function load(url){const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}++motionGeneration;if(vrm){touchPhysics.reset();endWalk();mixer?.stopAllAction();avatarRoot.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}finishMotion('model_changed');vrm=next;VRMUtils.rotateVRM0(vrm);cameraOrbitOffset.set(0,0,0);cameraFollow.reset();walkYawBias=0;cameraSway=0;avatarRoot.position.set(0,0,0);avatarRoot.quaternion.identity();motionHipRest=null;avatarRoot.add(vrm.scene);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;heldPose=null;motionExpressions.clear();idleAction=null;++idleGeneration;expression={};emotional={};emotionTransition=null;resetBodyPose();vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);const head=vrm.humanoid.getRawBoneNode('head');headTopOffset=head?Math.max(.04,box.max.y-head.getWorldPosition(headPoint).y):frameHeight*.1;framingBottom={};for(const name of ["hips","chest"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
 function canIdleReturn(){return !!vrm&&!walker&&!action&&!poseTransition&&dragPointer===null&&!touchPhysics.active&&!msg.textContent;}
 function currentBodyPose(){
     if(!vrm)throw Error('モデル未ロード');
@@ -284,7 +318,7 @@ if(action&&!action.isRunning()&&!poseTransition){
 if(walker){try{if(walker.update(dt)){endWalk();}}catch(e){console.warn('walk update:',e);endWalk();}}
 // Apply explicit head direction after animations, so VRMA/idle cannot reset it.
 // Keep other bones, blink, facial expressions and lip sync independent.
-if(gazeHeld&&!walker){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}if(time>blinkAt){blinkStart=time;blinkAt=time+3+Math.random()*4;}for(const [n,v] of Object.entries(expression))if(!animatedExpression(n))expr(n,v);updateEmotion();if(auto)expr('blink',Math.max(expression.blink||0,Math.max(0,1-Math.abs((time-blinkStart)-.09)/.09)));if(time-lastAudio>.15)mouthTarget=0;mouth+=(mouthTarget-mouth)*Math.min(1,dt*18);expr('aa',Math.max(expression.aa||0,mouth));let restorePhysics=null;try{restorePhysics=touchPhysics.update(vrm,camera,hoverPoint,!walker&&!action&&!poseTransition&&dragPointer===null&&!msg.textContent,dt,performance.now(),innerWidth,innerHeight,bodyHover);}catch(e){console.warn('touch physics:',e);statusHUD.message('マウス接触反応（揺れ）エラー（設定を切り替えて再試行）',3,'normal');}try{vrm.update(dt);}finally{restorePhysics?.();}const swayEnabled=!walkMode&&!walker&&!action&&!poseTransition&&dragPointer===null;const nextSway=walkMode?0:advanceSway(cameraSway,time,dt,swayEnabled);const settled=!swayEnabled&&Math.abs(nextSway)<.001?0:nextSway;if(frameTransition||settled!==cameraSway||settled!==0){cameraSway=settled;fit();}}
+if(gazeHeld&&!walker){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}if(time>blinkAt){blinkStart=time;blinkAt=time+3+Math.random()*4;}for(const [n,v] of Object.entries(expression))if(!animatedExpression(n))expr(n,v);updateEmotion();if(auto)expr('blink',Math.max(expression.blink||0,Math.max(0,1-Math.abs((time-blinkStart)-.09)/.09)));if(time-lastAudio>.15)mouthTarget=0;mouth+=(mouthTarget-mouth)*Math.min(1,dt*18);expr('aa',Math.max(expression.aa||0,mouth));let restorePhysics=null;try{restorePhysics=touchPhysics.update(vrm,camera,hoverPoint,!walker&&!action&&!poseTransition&&dragPointer===null&&!msg.textContent,dt,performance.now(),innerWidth,innerHeight,bodyHover);}catch(e){console.warn('touch physics:',e);statusHUD.message('マウス接触反応（揺れ）エラー（設定を切り替えて再試行）',3,'normal');}try{vrm.update(dt);}finally{restorePhysics?.();}const swayEnabled=!walkMode&&!walker&&!action&&!poseTransition&&dragPointer===null;const nextSway=walkMode?0:advanceSway(cameraSway,time,dt,swayEnabled);const settled=!swayEnabled&&Math.abs(nextSway)<.001?0:nextSway;const followed=syncCameraFollow();if(followed||frameTransition||settled!==cameraSway||settled!==0){cameraSway=settled;fit();}}
 // Keep VRM, animation, physics and audio timing at the original simulation rate.
 const active=!!(walker||action||poseTransition||frameTransition||dragPointer!==null||hoverPoint||touchPhysics.active||emotionTransition||idleAction?.isRunning()||mouthTarget>.005||mouth>.005);
 if(!framePacer.due(now,active?activeFPS:idleFPS))return;
@@ -321,7 +355,7 @@ const controlsVisible=!!statusAnchor&&performance.now()<controlsUntil;
 receiveHUD.classList.toggle('controls-visible',controlsVisible);
 receiveHUD.classList.toggle('visible',!!statusAnchor&&(controlsVisible||!taskButton.hidden));
 if(receiveHUD.classList.contains('visible')){
-const rootScreen=avatarRoot.position.clone().project(camera);
+const rootScreen=horizontalAvatarPosition().project(camera);
 const rootZero=hudReference.clone().project(camera);
 const hudDx=(rootScreen.x-rootZero.x)*innerWidth/2,hudDy=(rootZero.y-rootScreen.y)*innerHeight/2;
 const receiveHalf=Math.min(innerWidth/2,receiveHUD.offsetWidth/2+4);

@@ -16,7 +16,7 @@ for(const mode of [false,true])test('motion completion never starts walking: '+m
  runInNewContext(funcs+'finishMotion()',c); assert.equal(reports.length,1);assert.equal(reports[0].event,'motion_done');
 });
 test('disabling grid stops current walk without starting another',()=>{
- let stopped=0;const c={idleReturnRevision:0,walkMode:true,walkGrid:{visible:true},destination:{visible:true},lastMask:0,endWalk(){stopped++},fit(){},startWalk(){throw Error('automatic walk')}};
+ let stopped=0;const c={vrm:null,cameraSway:0,walkYawBias:0,idleReturnRevision:0,walkMode:true,walkGrid:{visible:true},destination:{visible:true},lastMask:0,endWalk(){stopped++},fit(){},startWalk(){throw Error('automatic walk')}};
  runInNewContext(funcs+'setWalkMode(false)',c);assert.equal(stopped,1);assert.equal(c.idleReturnRevision,1);assert.equal(c.walkMode,false);assert.equal(c.walkGrid.visible,false);assert.equal(c.destination.visible,false);
 });
 test('motion completion reports its own ID exactly once',()=>{

@@ -2,9 +2,10 @@
   "inputs": {
     "tools/renderer_manifest.py": "4faf0401d70809e9c47d227ca53661755c8e1d0af6443a80404ee74824874fad",
     "index.html": "ff03c36cc0cba5638b22aa847cf642619eb17b673da84ea03bf474d9703c46fc",
-    "package.json": "0eec91f42216b13c317c550cfd60386821847c8f26b296077137180d48e5bafd",
-    "package-lock.json": "4ad3838957a8a0c478c00fecfde5136cdddbc064ad1e5ab1eea02dd665f051c6",
-    "renderer/avatar.js": "bd0364a6c168a3797162b5e0ee21dddf9fa98bc6d36c8de4069b9e61d7658bd8",
+    "package.json": "f67817f4a6ca836a6c8b401e9b82a6ba8aa5e05ae2258ee71519909b7c0f5415",
+    "package-lock.json": "cef81b66f1ecd88237e54f7a570fa2cb4814a78181358eafb365840061dd3c82",
+    "renderer/avatar.js": "27a97cc9944884fc63ccc9dfc49a61d2b75ccf8c5914e6cb67f9ec50eee2ca69",
+    "renderer/camera_follow.js": "104d2aa847dca3caf0c1d223c0db5e1348e56f1f2ab15dad3fb88dc9a02f0b31",
     "renderer/camera_orbit.js": "de04188cdf5a7b6e1c665c34dad6863e99e4dcc47a21a3dae63c4076d9e76460",
     "renderer/camera_sway.js": "19435472c653e09f2a0394c027a5f5b5637dccbd5765070458b87b4199b17a3d",
     "renderer/desktop_stage.js": "71a5b4087877ea352b800b02a4b7f79c673469992eb9cb5ac87817334f9bb63f",
@@ -28,8 +29,8 @@
     "renderer/walk-state.js": "58e0e10c2237f8e73ff8cc981f2cf9bea66a4351c0d4a1dc25dad2a858fc94e9"
   },
   "outputs": {
-    "assets/index-BZ3jmzWx.js": "0f5c6f18c71a93026081a3ce0f10f3e28dc55a52c7c373d9bd533c0a68bb6b3c",
-    "index.html": "0c08d59a011ac79ccd30606c87fcf00339757595dfb5554f2197416511e0caf7",
+    "assets/index-tWcSNtNY.js": "c006f97ed81c9f15c24cb4803101f35f7016ab162b107e7bdcb82eac83f85bd4",
+    "index.html": "2207d25cfbe6ba697a37ac92821cf6d4d105c9f0316924f6fe176d269fdd01d3",
     "licenses/@hono__node-server-2.1.11/LICENSE": "6895190430d809c4c57a7582ecc2f99acbc2ea39a5dfad20262a41d5b3e91733",
     "licenses/@modelcontextprotocol__sdk-1.32.2/LICENSE": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
     "licenses/@pixiv__three-vrm-3.5.4/LICENSE": "279ec82987aec7e72ecb9850bb704a87e352d577bc7581454c30f3551a88ea92",
