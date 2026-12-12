@@ -10,13 +10,12 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from collections import deque
 from datetime import datetime
 from .client import (settings, validate, generate, image_convert, video_convert, reference_png,
                      MediaError, Cancelled, IMAGE_EXT, VIDEO_EXT, MAX_IMAGE, MAX_VIDEO)
 from fusionvrm.core.config_store import write_config
 
-ACTIVE={'queued','running','converting','cancelling'}
+from fusionvrm.async_jobs import AsyncJobManager, JobError, ACTIVE
 KINDS={'image':'画像生成','edit':'画像編集','video':'動画生成','import_image':'画像取り込み','import_video':'動画取り込み'}
 
 def session_temp():
@@ -41,31 +40,56 @@ def session_temp():
     fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
     return path,fd
 
-class TaskManager:
+class TaskManager(AsyncJobManager):
     def __init__(self, data_dir, raw=None, llm=None, callback=None, generator=generate):
+        super().__init__(callback)
         self.data=Path(data_dir);self.data.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.session=uuid.uuid4().hex
         # Do not delete unrelated directories or another running instance's files.
         self.temp=None;self.temp_lock=None;self.temp_error=None
         try:self.temp,self.temp_lock=session_temp()
         except (OSError,MediaError) as e:self.temp_error='一時フォルダを確保できません（再起動・権限確認が必要）'
-        self.cv=threading.Condition(threading.RLock());self.jobs={};self.refs={};self.order=[];self.current_board=None
-        self.callback=callback or (lambda _:None);self.generator=generator;self.queue=deque();self.active=0;self.closed=False
+        self.refs={};self.order=[];self.current_board=None
+        self.generator=generator
         self.import_bytes=0;self.cfg_error=None
         try:self.cfg=validate(settings(raw,llm))
-        except (ValueError,TypeError,MediaError):
-            self.cfg=settings({},{});self.cfg['enabled']=False;self.cfg_error='画像・動画生成設定を確認してください'
+        except (ValueError,TypeError,JobError):
+            self.cfg=settings({},{});self.cfg['enabled']=False;self.cfg['music_enabled']=False;self.cfg_error='生成設定を確認してください'
         try:self.prepare_output(self.cfg)
         except OSError:
-            self.cfg['enabled']=False;self.cfg_error='生成物フォルダを作成できません．保存先・権限を確認してください'
+            self.cfg['enabled']=False;self.cfg['music_enabled']=False;self.cfg_error='生成物フォルダを作成できません．保存先・権限を確認してください'
         self.history=self.data/'tasks'/f'history-{self.session}.json';self.errors=[]
         self.old_rows=self._load_history()
-        self.workers=[threading.Thread(target=self._worker,daemon=True,name=f'media-{i}') for i in range(4)] if self.temp else []
-        if self.temp_error:self.cfg['enabled']=False;self.cfg_error=self.temp_error
-        for t in self.workers:t.start()
+        if self.temp_error:self.cfg['enabled']=False;self.cfg['music_enabled']=False;self.cfg_error=self.temp_error
+        if self.temp:
+            self.add_lane('media',4,lambda:max(1,min(4,int(self.cfg['parallel']))))
+            for kind,title in KINDS.items():self.register_executor(kind,self._run,lane='media',title=title)
+            from fusionvrm.async_jobs.music import execute_music
+            self.add_lane('music');self.register_executor('music',lambda j:execute_music(self,j),lane='music',title='音楽生成')
+
+    def register_motion(self,tm):
+        if self.temp:
+            from fusionvrm.async_jobs.motion import execute_motion
+            self.add_lane('motion');self.register_executor('motion',lambda j:execute_motion(self,tm,j),lane='motion',title='モーション生成')
+
+    def submit_job(self,request):
+        # Preserve reference validation and file-descriptor snapshots in media adapter.
+        try:request=json.loads(json.dumps(request,allow_nan=False))
+        except (ValueError,TypeError):raise JobError('ジョブはJSON互換データで指定してください') from None
+        if not isinstance(request,dict) or set(request)-{'executor','arguments','options','context'} or not all(isinstance(request.get(k,{}),dict) for k in ('arguments','options','context')):raise JobError('ジョブ形式が不正です')
+        if request.get('executor') in ('image','edit','video'):
+            args=request.get('arguments',{})
+            refs=args.get('reference_ids',[])
+            if set(args)-{'prompt','reference_ids','context'} or not isinstance(refs,list) or not all(isinstance(r,str) for r in refs):raise JobError('画像・動画生成引数が不正です')
+            return self.submit(request['executor'],args.get('prompt',''),args.get('reference_ids',()),context=args.get('context',''),job_context=request.get('context',{}),options=request.get('options',{}))
+        if request.get('executor')=='motion':
+            from fusionvrm.async_jobs.motion import validate_args
+            validate_args(request.get('arguments',{}))
+        if self.temp_error:raise MediaError(self.temp_error)
+        return super().submit_job(request)
 
     def configure(self,raw,llm=None):
-        if self.temp_error and isinstance(raw,dict) and raw.get('enabled'):raise MediaError(self.temp_error)
+        if self.temp_error and isinstance(raw,dict) and (raw.get('enabled') or raw.get('music_enabled')):raise MediaError(self.temp_error)
         cfg=settings(raw,llm);validate(cfg);self.prepare_output(cfg)
         with self.cv:self.cfg=cfg;self.cfg_error=None;self.cv.notify_all()
 
@@ -77,12 +101,12 @@ class TaskManager:
 
     def prepare_output(self,cfg):
         root=self.output_root(cfg)
-        for folder in ('images','videos'):
+        for folder in ('images','videos','music'):
             (root/folder).mkdir(parents=True,exist_ok=True,mode=0o700)
         return root
 
     def snapshot(self):
-        with self.cv:return [dict(j['public']) for j in reversed(list(self.jobs.values()))]
+        return super().snapshot()
 
     def _load_history(self):
         rows=[]
@@ -99,7 +123,7 @@ class TaskManager:
                 records=json.loads(path.read_text())
                 if not isinstance(records,list):continue
                 for r in records:
-                    if not isinstance(r,dict) or r.get('kind') not in ('image','edit','video') or not isinstance(r.get('id'),str):continue
+                    if not isinstance(r,dict) or r.get('kind') not in ('image','edit','video','music','motion') or not isinstance(r.get('id'),str):continue
                     if not all(isinstance(r.get(k),str) for k in ('title','state','stage')) or not isinstance(r.get('created'),(int,float)):continue
                     if any(r.get(k) is not None and not isinstance(r[k],(int,float)) for k in ('started','ended')):continue
                     r=dict(r)
@@ -110,7 +134,7 @@ class TaskManager:
         rows=rows[-300:]
         for r in rows:
             try:
-                if r['state']!='completed' or not r.get('result'):continue
+                if r['state']!='completed' or r['kind'] not in ('image','edit','video') or not r.get('result'):continue
                 p=Path(r['result']);ident=r['id'];kind='video' if r['kind']=='video' else 'image'
                 suffix='.webm' if kind=='video' else '.webp'
                 # Only the program's own history naming scheme; no arbitrary model paths.
@@ -127,7 +151,7 @@ class TaskManager:
 
     def _persist(self):
         # Imported filenames and reference paths are not persisted. No keys or server URLs.
-        rows=[dict(j['public']) for j in self.jobs.values() if not j['public']['kind'].startswith('import_')]
+        rows=[{k:v for k,v in j['public'].items() if k not in ('job_result','job_context','remote_id') or (k=='job_result' and j['public']['kind']=='music') or (k=='remote_id' and j['public']['kind']=='video')} for j in self.jobs.values() if not j['public']['kind'].startswith('import_')]
         # Preserve complete prompts while keeping history readable by the existing bounded loader.
         bounded=[];size=0
         for row in reversed(rows[-300:]):
@@ -137,16 +161,7 @@ class TaskManager:
         try:write_config(self.history,list(reversed(bounded)))
         except OSError:self.errors.append('タスク履歴の保存失敗');self.errors=self.errors[-10:]
 
-    def _update(self,j,state,stage,**extra):
-        with self.cv:
-            if state in ('running','converting') and j['cancel'].is_set():return
-            j['public'].update(state=state,stage=stage,**extra)
-            if state not in ACTIVE or extra.get('remote_id'):self._persist()
-            row=dict(j['public'])
-        try:self.callback(row)
-        except Exception:pass
-
-    def _submit(self,kind,prompt='',refs=(),source=None,metadata=None):
+    def _submit(self,kind,prompt='',refs=(),source=None,metadata=None,job_context=None,options=None):
         with self.cv:
             if self.closed:raise MediaError('終了処理中です')
             if self.temp_error:raise MediaError(self.temp_error)
@@ -156,9 +171,14 @@ class TaskManager:
             cfg=dict(self.cfg);ident=uuid.uuid4().hex;root=self.output_dir()
             row=dict(id=ident,kind=kind,title=KINDS[kind],prompt=prompt,state='queued',stage='実行待ち',created=time.time(),started=None,ended=None,progress=None,result=None,remote_id=None)
             row.update(metadata or {})
-            j=dict(public=row,prompt=prompt,cfg=cfg,refs=tuple(refs),source=source,root=root,cancel=threading.Event())
-            self.jobs[ident]=j;self.queue.append(j);self.order.append(ident);self._persist();self.cv.notify_all()
-            return dict(row)
+            options=options or {}; timeout=options.get('timeout',cfg['timeout']);group=options.get('group');policy=options.get('policy','parallel')
+            if set(options)-{'timeout','group','policy'} or type(timeout) not in (int,float) or not 1<=timeout<=7200 or policy not in ('parallel','replace') or (group is not None and not isinstance(group,str)) or (policy=='replace' and not group):raise MediaError('実行条件が不正です')
+            cfg['timeout']=timeout
+            j=dict(public=row,executor=kind,prompt=prompt,cfg=cfg,refs=tuple(refs),source=source,root=root,cancel=threading.Event(),timeout=timeout,job_context=job_context or {},group=group,policy=policy)
+            try:result=self._enqueue(j)
+            except JobError as e:raise MediaError(str(e)) from None
+            self.order.append(ident)
+            return result
 
     def import_files(self,paths,*,remote_token=None):
         results=[]
@@ -172,7 +192,7 @@ class TaskManager:
                 info=os.fstat(f.fileno());limit=MAX_IMAGE if ext in IMAGE_EXT else MAX_VIDEO
                 if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=limit:raise MediaError('ファイル形式またはサイズが未対応です')
                 with self.cv:
-                    if self.import_bytes+info.st_size>2*1024**3 or sum(j['source'] is not None and j['public']['state'] not in ('failed','cancelled') for j in self.jobs.values())>=64:raise MediaError('参照素材のセッション上限（2 GiB / 64件）に達しました')
+                    if self.import_bytes+info.st_size>2*1024**3 or sum(j.get('source') is not None and j['public']['state'] not in ('failed','cancelled') for j in self.jobs.values())>=64:raise MediaError('参照素材のセッション上限（2 GiB / 64件）に達しました')
                     row=self._submit('import_image' if ext in IMAGE_EXT else 'import_video',source=(p.name,f,limit,info.st_size),metadata={'remote_token':remote_token} if remote_token else None);self.import_bytes+=info.st_size
                 results.append(row)
             except BaseException:f.close();raise
@@ -194,7 +214,7 @@ class TaskManager:
     def set_board(self,ident):
         with self.cv:self.current_board=ident if ident in self.refs else None
 
-    def submit(self,kind,prompt,reference_ids=(),context=''):
+    def submit(self,kind,prompt,reference_ids=(),context='',job_context=None,options=None):
         if kind not in ('image','edit','video') or not isinstance(prompt,str) or not prompt.strip() or len(prompt)>16000:raise MediaError('生成指示が不正です')
         with self.cv:
             cfg=validate(dict(self.cfg))
@@ -212,7 +232,7 @@ class TaskManager:
                     if not stat.S_ISREG(st.st_mode) or not 0<st.st_size<=MAX_IMAGE:raise MediaError('参照画像サイズが不正です')
                 from .guides import guide
                 preset,_=guide(cfg,kind,bool(refs))
-                return self._submit(kind,prompt.strip(),refs,metadata=dict(model=model,guide=preset,context=str(context)[:8000],reference_ids=resolved))
+                return self._submit(kind,prompt.strip(),refs,metadata=dict(model=model,guide=preset,context=str(context)[:8000],reference_ids=resolved),job_context=job_context,options=options)
             except BaseException:
                 for f in refs:f.close()
                 raise
@@ -224,37 +244,18 @@ class TaskManager:
             if row is None:raise MediaError('タスクIDが見つかりません')
             return {k:row[k] for k in ('id','kind','title','state','stage','created','started','ended','progress','media_id') if k in row}
 
-    def cancel(self,ident):
-        with self.cv:
-            j=self.jobs.get(ident)
-            if not j or j['public']['state'] not in ACTIVE:return False
-            j['cancel'].set()
-            if j['public']['state']=='queued':
-                self.queue.remove(j)
-                if j['source']:j['source'][1].close();self.import_bytes-=j['source'][3]
-                for f in j['refs']:f.close()
-                self._update(j,'cancelled','中止',ended=time.time())
-            else:self._update(j,'cancelling','中止処理中')
-            self.cv.notify_all();return True
+    def _prepare(self,j):
+        if j['executor']=='music':
+            from fusionvrm.async_jobs.music import validate_args
+            if not self.cfg['music_enabled']:raise MediaError('音楽生成が無効です')
+            validate_args(j['arguments']);j['private_cfg']=dict(self.cfg)
 
-    def _worker(self):
-        while True:
-            with self.cv:
-                self.cv.wait_for(lambda:self.closed or (self.queue and self.active<max(1,min(4,int(self.cfg['parallel'])))))
-                if self.closed:return
-                j=self.queue.popleft();self.active+=1
-                self._update(j,'running','処理中',started=time.time())
-            try:self._run(j)
-            except Cancelled:self._update(j,'cancelled','中止（サーバ側は継続する場合があります）',ended=time.time(),progress=None)
-            except Exception as e:
-                msg=str(e)[:250] if isinstance(e,MediaError) else type(e).__name__
-                self._update(j,'failed',msg,ended=time.time(),progress=None)
-            finally:
-                if j['source']:j['source'][1].close()
-                for f in j['refs']:f.close()
-                with self.cv:
-                    if j['source'] and j['public']['state']!='completed':self.import_bytes-=j['source'][3]
-                    self.active-=1;self.cv.notify_all()
+    def _cleanup(self,j):
+        source=j.get('source')
+        if source:
+            source[1].close()
+            if j['public']['state']!='completed':self.import_bytes-=source[3]
+        for f in j.get('refs',()):f.close()
 
     async def _fetch(self,j,kind,refs,work,deadline):
         task=asyncio.create_task(self.generator(j['cfg'],kind,j['prompt'],refs,work,lambda state,stage,**kw:self._update(j,state,stage,**kw) if not j['cancel'].is_set() else None))
@@ -269,7 +270,7 @@ class TaskManager:
                 task.cancel();await asyncio.gather(task,return_exceptions=True)
 
     def _run(self,j):
-        row=j['public'];kind=row['kind'];ident=row['id'];cfg=j['cfg'];cancel=j['cancel'];deadline=time.monotonic()+int(cfg['timeout'])
+        row=j['public'];kind=row['kind'];ident=row['id'];cfg=j['cfg'];cancel=j['cancel'];deadline=time.monotonic()+float(cfg['timeout'])
         work=self.temp/ident;work.mkdir(mode=0o700);raw=None;target=None;published=None;stage=None
         imported=kind.startswith('import_');image=kind in ('image','edit','import_image');ext='.webp' if image else '.webm'
         def check():
@@ -316,7 +317,7 @@ class TaskManager:
                 if stage:os.link(stage,published)
                 self.refs[ident]=dict(path=published,name=name,kind='image' if image else 'video',imported=imported)
                 if image:self.refs[ident]['reference_path']=raw if imported else target
-                self._update(j,'completed','完了',ended=time.time(),progress=100,result=str(published) if not imported else None,media_id=ident)
+                self._update(j,'completed','完了',ended=time.time(),progress=100,result=str(published) if not imported else None,media_id=ident,job_result={'artifacts':[{'path':str(published),'role':'image' if image else 'video','mime_type':'image/webp' if image else 'video/webm'}]})
         except Cancelled:raise
         except Exception:
             if not imported and raw and raw.is_file() and raw.stat().st_size and row['state']=='converting':
@@ -339,14 +340,7 @@ class TaskManager:
             else:shutil.rmtree(work,ignore_errors=True)
 
     def close(self,timeout=5):
-        with self.cv:
-            self.closed=True
-            for j in list(self.jobs.values()):
-                if j['public']['state'] in ACTIVE:self.cancel(j['public']['id'])
-            self.cv.notify_all()
-        end=time.monotonic()+timeout
-        for t in self.workers:t.join(max(0,end-time.monotonic()))
-        if any(t.is_alive() for t in self.workers):return False
+        if not super().close(timeout):return False
         if self.temp:shutil.rmtree(self.temp,ignore_errors=True)
         if self.temp_lock is not None:os.close(self.temp_lock);self.temp_lock=None
         return not self.temp or not self.temp.exists()

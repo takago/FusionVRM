@@ -51,6 +51,7 @@ class Window(QWebEngineView):
     autonomy_log = Signal(str)
     media_changed = Signal(object)
     media_show_requested = Signal(str)
+    music_requested = Signal(object)
     def __init__(self,ctl,config,auto_cfg,safe_view=False,glass_browser=False,free_window=True,desktop_stage=True):
         super().__init__();self.motion_test=None;self.lipsync_test=None;self.ctl=ctl;self.config=config;self.setWindowTitle('FusionVRM');self.setWindowFlags(Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.Tool);self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground);self.page().setBackgroundColor(QColor(0,0,0,0));self.resize(420,680);self.move(100,100)
         if free_window and QApplication.platformName()=='xcb':
@@ -109,9 +110,14 @@ class Window(QWebEngineView):
         self._media_notices=CompletionOutbox()
         from fusionvrm.media.tasks import TaskManager
         from fusionvrm.media.tools import MediaTools
-        self.media=TaskManager(DATA_DIR,config.get('media'),auto_cfg['llm'],self.media_changed.emit)
-        self.media_tools=MediaTools(self.media,self.media_show_requested.emit)
-        self.media_changed.connect(self.on_media_changed,Qt.ConnectionType.QueuedConnection);self.media_show_requested.connect(self.show_media,Qt.ConnectionType.QueuedConnection)
+        self.media=TaskManager(DATA_DIR,config.get('media'),auto_cfg['llm'])
+        self.media.register_motion(ctl.text_motion);ctl.async_jobs=self.media
+        from fusionvrm.ui.music_player import MusicPlayer
+        self.music_player=MusicPlayer(self)
+        self.media_tools=MediaTools(self.media,self.media_show_requested.emit,self.music_requested.emit)
+        self.media_changed.connect(self.on_job_event,Qt.ConnectionType.QueuedConnection);self.media_show_requested.connect(self.show_media,Qt.ConnectionType.QueuedConnection)
+        self.music_requested.connect(self.on_music_request,Qt.ConnectionType.QueuedConnection)
+        self.media.subscribe(self.media_changed.emit)
         ctl.bridge.board_requested.connect(self.toggle_board);ctl.bridge.folder_requested.connect(self.open_generated_folder);ctl.bridge.tasks_requested.connect(self.open_media_tasks)
         self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
         self.realtime_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
@@ -159,13 +165,13 @@ class Window(QWebEngineView):
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
         m.addAction('ボードを非表示' if self.board and self.board.desired_visible else 'ボードを表示',self.toggle_board)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('画像・動画生成設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('能動通知設定…',self.open_proactive_settings);tests.addAction('能動通知テスト…',self.open_notice_test)
         video_settings=board_settings()
         autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
         def save_autoplay(on):
             video_settings.setValue('video/autoplay',on);video_settings.sync()
         autoplay.triggered.connect(save_autoplay)
-        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('ログ…',self.open_logs);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
+        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('楽曲再生を停止',self.music_player.stop);m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('ログ…',self.open_logs);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
     def open_media_settings(self):
         from fusionvrm.ui.media_dialog import MediaSettings
         MediaSettings(self).exec()
@@ -184,6 +190,49 @@ class Window(QWebEngineView):
         try:
             ident,r=self.media.resolve(ident);self.ensure_board().media(r['path'],r['kind'],ident,r['name'])
         except Exception as e:self.ctl.dispatch.emit(dict(op='show_message',text='メディアを表示できません',duration=3.,style='normal'))
+    @Slot(object)
+    def on_music_request(self,request):
+        if self.quitting:return
+        if request['action']=='stop':self.music_player.stop();return
+        try:
+            row=next(r for r in self.media.history_rows() if r['id']==request['id'] and r['kind']=='music' and r['state']=='completed')
+            self.music_player.enqueue(row)
+        except (StopIteration,ValueError,OSError):self.ctl.dispatch.emit(dict(op='show_message',text='楽曲が見つかりません',duration=3.,style='normal'))
+    def show_job_result(self,row):
+        if row['kind']=='music':self.on_music_request({'action':'play','id':row['id']})
+        elif row['kind']=='motion':
+            # Historical temporary motions are not replayed as fresh body commands.
+            self.ctl.dispatch.emit(dict(op='show_message',text='モーションは完了時に再生されます',duration=3.,style='normal'))
+        else:self.show_media(row.get('media_id') or row['id'])
+    @Slot(object)
+    def on_job_event(self,event):
+        if self.quitting or event['status'] not in ('completed','failed','cancelled'):return
+        row=self.media.get_status(event['job_id']);ctx=event.get('context',{});kind=row['kind']
+        if kind=='motion':
+            if row['state']=='completed' and ctx.get('action')=='play_motion':
+                result=event['result'];p=Path(result['artifacts'][0]['path'])
+                temporary=not result.get('saved',False)
+                def discard():
+                    if temporary:
+                        import shutil
+                        shutil.rmtree(self.media.temp/row['id'],ignore_errors=True)
+                if not self.media.is_current(row['id'],'body_motion') or ctx.get('model')!=self.ctl.snapshot().get('model'):
+                    discard();return
+                try:
+                    f=self.ctl.submit('motion',async_motion_job=row['id'],url=p.as_uri(),name=result['name'],loop=False,fade=.6,speed=1.)
+                    f.add_done_callback(lambda _:discard())
+                except Exception:discard()
+            elif row['state']=='failed' and self.media.is_current(row['id'],'body_motion'):
+                self.ctl.dispatch.emit(dict(op='show_message',text='モーション生成に失敗しました',duration=3.,style='normal'))
+            self.refresh_feedback();return
+        if kind=='music':
+            if row['state']=='completed' and ctx.get('action')=='play_music':self.on_music_request({'action':'play','id':row['id']})
+            if row['state']!='cancelled':
+                text='楽曲生成が完了しました' if row['state']=='completed' else '楽曲生成に失敗しました'
+                self.ctl.dispatch.emit(dict(op='show_message',text=text,duration=3.,style='normal'))
+                if ctx.get('announce',True):self._media_notices.add(dict(source='music-task',message=text,priority='normal',dedup_key=row['id'],expires_in=3600))
+            self.refresh_feedback();return
+        self.on_media_changed(row)
     @Slot(object)
     def on_media_changed(self,row):
         if self.quitting:return
@@ -205,7 +254,7 @@ class Window(QWebEngineView):
         session=self.active_realtime()
         if not session or (session.progress.phase not in BUSY_PHASES and not getattr(session,'listening',False) and session.progress.phase not in ('listen','recognize','error')):
             self.ctl.dispatch.emit(dict(op='show_message',text=text,duration=3.,style='normal'))
-        if not imported and state!='cancelled' and self.media.cfg['notify']:
+        if not imported and state!='cancelled' and row.get('job_context',{}).get('announce',self.media.cfg['notify']):
             self._media_notices.add(dict(source='media-task',message=text+('．生成物フォルダで確認できます．' if state=='completed' else '．タスク履歴で確認してください．'),priority='normal',dedup_key=row['id'],expires_in=3600))
         self.refresh_feedback()
     def flush_media_notices(self):
@@ -465,6 +514,8 @@ class Window(QWebEngineView):
         elif notices:
             recent=time.monotonic()-getattr(session,'notice_received_at',0)<1.2
             notice=('⚠ 緊急通知' if critical else ('🔔 通知を受信' if recent else '🔔 通知を保留中'))+f'（{len(notices)}件）'
+        if hasattr(self,'music_player'):
+            self.music_player.tick(bool(playing or (session and (phase in BUSY_PHASES|{'listen','recognize'} or getattr(session,'listening',False) or getattr(session.transport,'notice_active',False) or notices))))
         touch=touch_settings(active(self.config) or {})
         controls=dict(touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
         if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
@@ -692,7 +743,7 @@ class Window(QWebEngineView):
         previous=self.mode;test=self.realtime_chat_test.chat if self.realtime_chat_test and self.realtime_chat_test.chat.transport else None
         if not self.ctl.snapshot()['ready']:
             QMessageBox.information(self,'FusionVRM','モデルの読み込み完了後に切り替えてください．');return
-        self.save_view();self.set_mode('idle');self.autonomy.reset()
+        self.music_player.stop();self.save_view();self.set_mode('idle');self.autonomy.reset()
         self.ctl.submit('stop');self.ctl.submit('reset_expression');self.ctl.submit('gaze',yaw=0,pitch=0,hold=False)
         self.character_switching=True
         path=model_path(target['vrm']);future=self.ctl.submit('load',url=path.as_uri(),model=path.name)
@@ -816,6 +867,7 @@ def main(argv=None):
         if w.realtime_chat_test:w.realtime_chat_test.chat.disconnect()
         if w.vision:w.vision.shutdown()
         if w.board:w.board.shutdown()
+        w.music_player.stop()
         if not w.media.close():print('メディア処理が終了していないため一時ファイルを保持します',flush=True)
         if w.realtime_dialog:w.realtime_dialog.stop()
         w.autonomy.close();w.tray.hide()

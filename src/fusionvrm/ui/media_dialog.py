@@ -12,19 +12,19 @@ from fusionvrm.media.guides import BUILTINS,KEYS,presets,validate_guides
 class MediaSettings(QDialog):
     models_received=Signal(object,object)
     def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.setWindowTitle('画像・動画生成設定');self.resize(640,560)
+        super().__init__(owner);self.owner=owner;self.setWindowTitle('生成・非同期処理設定');self.resize(640,560)
         root=QVBoxLayout(self);scroll=QScrollArea(self);scroll.setWidgetResizable(True);body=QWidget();form=QFormLayout(body);scroll.setWidget(body);root.addWidget(scroll,1);self.fields={}
         stored=owner.config.get('media',{});raw={k:stored[k] if isinstance(stored,dict) and k in stored and type(stored[k]) is type(v) else v for k,v in DEFAULTS.items()}
-        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('notify','完了・失敗時に能動通知'),('auto_show','完成したメディアをボードに表示')]:
+        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('notify','完了・失敗時に能動通知'),('auto_show','完成したメディアをボードに表示'),('music_enabled','音楽生成を有効にする'),('music_mcp_url','YuE2 MCP URL'),('music_api_key','YuE2 APIキー'),('music_timeout','音楽生成タイムアウト（秒）'),('music_demucs_python','Demucs環境のPython（空欄で歌声分離なし）'),('music_auto_play','完成した楽曲を自動再生')]:
             v=raw[k]
             if isinstance(v,bool):w=QCheckBox();w.setChecked(v)
-            elif k in ('timeout','parallel'):
-                w=QSpinBox();w.setRange(*( (10,7200) if k=='timeout' else (1,4)));w.setValue(int(v))
+            elif k in ('timeout','parallel','music_timeout'):
+                w=QSpinBox();w.setRange(*( (10,7200) if k=='timeout' else (30,7200) if k=='music_timeout' else (1,4)));w.setValue(int(v))
             elif k in ('image_model','edit_model','video_model'):
                 w=QComboBox();w.setEditable(True);w.setCurrentText(str(v))
             else:
                 w=QLineEdit(str(v))
-                if k=='api_key':w.setEchoMode(QLineEdit.EchoMode.Password)
+                if k in ('api_key','music_api_key'):w.setEchoMode(QLineEdit.EchoMode.Password)
                 if k=='output_dir':w.setPlaceholderText(str(owner.media.output_dir()))
                 if k=='result_origins':w.setPlaceholderText('空欄：生成APIが返すHTTP(S) URLを許可')
             self.fields[k]=w;form.addRow(label,w)
@@ -36,7 +36,7 @@ class MediaSettings(QDialog):
         row=QHBoxLayout();root.addLayout(row);browse=QPushButton('保存フォルダを選択…');row.addWidget(browse);browse.clicked.connect(self.browse)
         self.fetch=QPushButton('モデル一覧取得');row.addWidget(self.fetch);self.fetch.clicked.connect(self.fetch_models);self.models_received.connect(self.on_models)
         self.fetch_status=QLabel(owner.media.cfg_error or '');self.fetch_status.setWordWrap(True);root.addWidget(self.fetch_status)
-        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
+        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．音楽はYuE2のMCPを直接使用します．Demucsが未設定の場合は楽曲だけ再生し，歌声リップシンクは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);root.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject)
     def refresh_guides(self,selected=None):
         selected=selected or {k:w.currentData() for k,w in self.guide_fields.items()}
@@ -72,7 +72,7 @@ class MediaSettings(QDialog):
         raw=self.values()
         try:
             cfg=validate(settings(raw,self.owner.config.get('llm',self.owner.auto_cfg['llm'])))
-            if self.owner.media.temp_error and cfg['enabled']:raise RuntimeError(self.owner.media.temp_error)
+            if self.owner.media.temp_error and (cfg['enabled'] or cfg['music_enabled']):raise RuntimeError(self.owner.media.temp_error)
             self.owner.media.prepare_output(cfg)
             old=self.owner.config.get('media');self.owner.config['media']=raw
             if not self.owner.save_view():
@@ -123,7 +123,7 @@ class MediaTasks(QDialog):
         self.jobs=QTableWidget(0,5);self.assets=QTableWidget(0,4)
         for table,labels in [(self.jobs,['作業','状態','経過','指示','ID']),(self.assets,['番号','種類','名前','ID'])]:
             table.setHorizontalHeaderLabels(labels);table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection);table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);table.horizontalHeader().setStretchLastSection(True);table.setColumnHidden(len(labels)-1,True)
-        for table,title,actions in [(self.jobs,'タスク履歴',[('中止',self.cancel),('結果をボードに表示',self.show_job),('保存先を開く',self.open_job),('詳細・プロンプト',self.details)]),(self.assets,'参照素材・生成物',[('ボードに表示',self.show_asset)])]:
+        for table,title,actions in [(self.jobs,'タスク履歴',[('中止',self.cancel),('結果を表示・再生',self.show_job),('保存先を開く',self.open_job),('詳細・プロンプト',self.details)]),(self.assets,'参照素材・生成物',[('ボードに表示',self.show_asset)])]:
             widget=QWidget();layout=QVBoxLayout(widget);layout.addWidget(table);row=QHBoxLayout();layout.addLayout(row)
             for label,fn in actions:
                 b=QPushButton(label);b.clicked.connect(fn);row.addWidget(b)
@@ -163,7 +163,7 @@ class MediaTasks(QDialog):
     def show_job(self):
         i=self.selected(self.jobs)
         if i:
-            r=self.rows[i];self.owner.show_media(r.get('media_id') or i)
+            r=self.rows[i];self.owner.show_job_result(r)
     def open_job(self):
         i=self.selected(self.jobs)
         if i:

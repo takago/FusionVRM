@@ -27,10 +27,10 @@ MAX_PIXELS = 40_000_000
 LOG = logging.getLogger(__name__)
 MAX_REDIRECTS = 5
 
-class Cancelled(Exception): pass
-class MediaError(Exception): pass
+from fusionvrm.async_jobs import Cancelled, JobError
+class MediaError(JobError): pass
 
-DEFAULTS = dict(enabled=False, base_url='', api_key='', image_model='', edit_model='', video_model='', image_size='1024x1024', video_size='', video_seconds='', timeout=900, parallel=1, output_dir='', notify=True, auto_show=True, gpu=True, multiple_edits=False, result_origins='', prompt_presets={}, image_guide='', edit_guide='', video_guide='', i2v_guide='')
+DEFAULTS = dict(enabled=False, base_url='', api_key='', image_model='', edit_model='', video_model='', image_size='1024x1024', video_size='', video_seconds='', timeout=900, parallel=1, output_dir='', notify=True, auto_show=True, gpu=True, multiple_edits=False, result_origins='', prompt_presets={}, image_guide='', edit_guide='', video_guide='', i2v_guide='', music_enabled=False, music_mcp_url='http://127.0.0.1:8087/mcp', music_api_key='', music_timeout=1200, music_demucs_python='', music_auto_play=True)
 
 def settings(raw, llm=None):
     if raw is not None and not isinstance(raw,dict):raise MediaError('画像・動画設定はJSONオブジェクトで指定してください')
@@ -54,7 +54,7 @@ def validate(cfg):
     try:
         u = urlsplit(cfg['base_url']);port=u.port
     except ValueError:raise MediaError('画像・動画APIのURLが不正です') from None
-    if port==0 or u.scheme not in ('http','https') or not u.hostname or u.username or u.password or u.query or u.fragment:
+    if (cfg['enabled'] or cfg['base_url']) and (port==0 or u.scheme not in ('http','https') or not u.hostname or u.username or u.password or u.query or u.fragment):
         raise MediaError('画像・動画APIのURLが不正です')
     if any(ord(c)<32 or ord(c)>126 for c in cfg['api_key']): raise MediaError('APIキーが不正です')
     if type(cfg['parallel']) is not int or type(cfg['timeout']) is not int or not 1 <= cfg['parallel'] <= 4 or not 10 <= cfg['timeout'] <= 7200: raise MediaError('同時実行数またはタイムアウトが不正です')
@@ -68,6 +68,9 @@ def validate(cfg):
         except ValueError:raise MediaError('結果URLの許可先が不正です') from None
         if port==0 or p.scheme not in ('http','https') or not p.hostname or p.username or p.password or p.query or p.fragment or p.path not in ('','/'):
             raise MediaError('結果URLの許可先は http(s)://host:port の形式で指定してください')
+    from fusionvrm.async_jobs.music import validate_config
+    try:validate_config(cfg)
+    except JobError as e:raise MediaError(str(e)) from None
     return cfg
 
 def origin(url):

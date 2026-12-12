@@ -62,7 +62,7 @@ class Controller(QObject):
     def __init__(self, auto_cfg):
         super().__init__(); self.bridge=Bridge(); self.bridge.received.connect(self.report); self.bridge.initialized.connect(self.ready)
         self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
-        self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
+        self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.music_lipsync=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
         self.idle_return=IdleReturn(self,auto_cfg)
         self.text_motion.pose_provider=self.get_body_pose
@@ -89,20 +89,26 @@ class Controller(QObject):
     def set_local_lipsync(self, enabled):
         with self.lock:
             self.local_lipsync=enabled
-            self.dispatch.emit({"op":"mouth","value":0})
+            if not getattr(self,"music_lipsync",False):self.dispatch.emit({"op":"mouth","value":0})
+    def set_music_lipsync(self,enabled):
+        with self.lock:
+            self.music_lipsync=bool(enabled);self.dispatch.emit({"op":"mouth","value":0})
+    def music_mouth(self,value):
+        with self.lock:
+            if self.music_lipsync:self.dispatch.emit({"op":"mouth","value":value})
     def local_mouth(self, value):
         with self.lock:
-            if self.local_lipsync:self.dispatch.emit({"op":"mouth","value":value})
+            if self.local_lipsync and not getattr(self,"music_lipsync",False):self.dispatch.emit({"op":"mouth","value":value})
     def remote_mouth(self, value):
         with self.lock:
-            if not self.local_lipsync and self.audio_mode=="websocket":self.dispatch.emit({"op":"mouth","value":value})
+            if not self.local_lipsync and not getattr(self,"music_lipsync",False) and self.audio_mode=="websocket":self.dispatch.emit({"op":"mouth","value":value})
     def monitor_mouth(self,value):
         with self.lock:
-            if not self.local_lipsync and self.audio_mode=="monitor" and self.state["ready"]:self.dispatch.emit({"op":"mouth","value":value})
+            if not self.local_lipsync and not getattr(self,"music_lipsync",False) and self.audio_mode=="monitor" and self.state["ready"]:self.dispatch.emit({"op":"mouth","value":value})
     def set_audio_mode(self,mode):
         with self.lock:
             self.audio_mode=mode
-            if not self.local_lipsync:self.dispatch.emit({"op":"mouth","value":0})
+            if not self.local_lipsync and not getattr(self,"music_lipsync",False):self.dispatch.emit({"op":"mouth","value":0})
     def snapshot(self):
         with self.lock: return dict(self.state)
     def ready(self):
@@ -112,6 +118,9 @@ class Controller(QObject):
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
+        jobs=getattr(self,'async_jobs',None)
+        if jobs is not None and op in ('load','motion','stop','reset_body_pose','reset_world_position') and not kwargs.get('autonomous') and 'async_motion_job' not in kwargs and 'idle_return_token' not in kwargs:
+            jobs.cancel_group('body_motion')
         if op in ('load','motion','stop','reset_world_position','reset_body_pose','gaze','walk_home') and 'idle_return_token' not in kwargs:
             self.invalidate_idle_return()
         if op in ('load','motion','stop','reset_world_position','reset_body_pose','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs and 'idle_return_token' not in kwargs:
@@ -129,6 +138,11 @@ class Controller(QObject):
                 item=self.pending.get(ident)
                 if item is None or item[0].cancelled():return
         a=self.autonomous
+        if 'async_motion_job' in c:
+            jobs=getattr(self,'async_jobs',None)
+            if jobs is None or not jobs.is_current(c['async_motion_job'],'body_motion'):
+                if ident:self.report(json.dumps(dict(event='result',id=ident,ok=False,error='motion job superseded')))
+                return
         if "idle_return_token" in c and not self.idle_return.valid(c["idle_return_token"]):
             self.report(json.dumps(dict(event="result",id=c["id"],ok=False,error="idle return superseded")));return
         if ("user_motion_token" in c and (not a or not a.user_motion.valid(c["user_motion_token"]))) or (c.get("autonomous") and c.get("op")=="motion" and a and a.motion_blocked()):

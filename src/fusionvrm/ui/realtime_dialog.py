@@ -98,7 +98,7 @@ class RealtimeDialog(QDialog):
             tools = session_audio.make_local_tools(self.window, cfg)
             cfg['local_preamble_gate']=True
             cfg['client_audio_turns']=True
-            cfg['media_notifications']=bool(self.window.media.cfg['enabled'] and self.window.media.cfg['notify'])
+            cfg['media_notifications']=bool((self.window.media.cfg['enabled'] or self.window.media.cfg.get('music_enabled',False)) and self.window.media.cfg['notify'])
             transport=Transport(cfg,key,self.event_received.emit,self.transport_finished.emit,tools=tools)
             self.window.prepare_realtime()
             self.window.config['realtime']=common_config({k:v for k,v in cfg.items() if k not in ('media_notifications','client_audio_turns')});self.window.config['realtime_auto_start']=self.auto_start.isChecked()

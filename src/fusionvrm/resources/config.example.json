@@ -80,6 +80,12 @@
     "auto_show": true,
     "gpu": true,
     "multiple_edits": false,
-    "result_origins": ""
+    "result_origins": "",
+    "music_enabled": false,
+    "music_mcp_url": "http://127.0.0.1:8087/mcp",
+    "music_api_key": "",
+    "music_timeout": 1200,
+    "music_demucs_python": "",
+    "music_auto_play": true
   }
 }

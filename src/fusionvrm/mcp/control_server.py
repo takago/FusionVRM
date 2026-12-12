@@ -58,7 +58,19 @@ def create_mcp(c, *, realtime=False):
         return await c.call('board_get_html',offset=int(bounded(offset,0,100000000)),limit=int(bounded(limit,1,8000)))
     @m.tool()
     async def generate_motion(prompt:str,play:bool=True,duration:float|None=None,save:bool=False)->dict:
-        """Generate a new VRMA for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play it. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only."""
+        """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play on completion. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only."""
+        jobs=getattr(c,'async_jobs',None)
+        if jobs is not None and 'motion' in jobs.executors:
+            from fusionvrm.async_jobs import JobError
+            try:
+                c.invalidate_idle_return()
+                if realtime and c.autonomous:c.autonomous.realtime_boundary()
+                opts={'timeout':float(c.text_motion.settings()['timeout'])}
+                if play:opts.update(group='body_motion',policy='replace')
+                row=jobs.submit_job({'executor':'motion','arguments':{'prompt':prompt,'duration':duration,'play':play,'save':save},'options':opts,'context':{'action':'play_motion' if play else 'none','announce':False,'model':c.snapshot().get('model')}})
+                return {'ok':True,'task_id':row['id'],'status':'queued','message':'モーション生成を受け付けました．完了後に再生します．'}
+            except JobError as e:return {'ok':False,'error':'motion_job','message':str(e),'retryable':False}
+        # Compatibility fallback for a controller without the job engine.
         # Reserve the explicit lane for the entire operation, including cancellation.
         c.text_motion.begin_priority()
         try:

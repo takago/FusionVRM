@@ -117,7 +117,7 @@ class Autonomous:
         self.latest=item[2];self.replace(self.jobs,item)
     def feed(self,pcm,voice,now):
         with self.lock:
-            if self.enabled and self.cfg['stt']['enabled'] and not self.closed and not self.realtime and not self.ctl.local_lipsync:self.segment.feed(pcm,voice,now)
+            if self.enabled and self.cfg['stt']['enabled'] and not self.closed and not self.realtime and not self.ctl.local_lipsync and not getattr(self.ctl,"music_lipsync",False):self.segment.feed(pcm,voice,now)
     def reset(self):
         with self.lock:self.segment.reset();self.latest=0.
     def monitor_reset(self):

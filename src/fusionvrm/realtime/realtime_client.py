@@ -87,7 +87,7 @@ def session_update(cfg, tools=None, controlled_audio=None):
     if tools:
         session['instructions'] += '\nツール実行結果がエラーで retryable=true かつ retry_remaining>0 の場合は，message とツール定義を参照し，引数を修正して再試行してください．成功済みの呼び出しは繰り返さないでください．board_busy の場合は時間をおいて再試行します．retryable=false または再試行上限の場合は再実行せず，成功したと装わず「すみません，うまく処理できませんでした」などと短く自然に伝えてください．回復できた場合は通常の回答に戻ってください．音声会話では必ず音声回答を返し，頭上表示だけで終わらせないでください．内部エラーや秘密情報は読み上げないでください．'
         if any(tool.get('name')=='generate_motion' for tool in tools):
-            session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．停止・待機姿勢への復帰には stop_motion を使ってください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
+            session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．停止・待機姿勢への復帰には stop_motion を使ってください．status=queued は生成受付のみです．完成前に動作したと言わず，自動ポーリングや再送をしないでください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
         if any(tool.get('name')=='board_show_url' for tool in tools):
             session['instructions'] += '\nMCPなどから取得した直接の画像・動画URLは board_show_url に渡してください．署名付きURLはクエリを含めて一切書き換えず，HTMLのvideoタグなどで代用しないでください．URLの署名を読み上げないでください．status=queued はダウンロード後の変換・表示待ちであり，表示済みと伝えないでください．同じURLを自動再試行・連続呼び出ししないでください．'
         if any(tool.get('name')=='board_show_html' for tool in tools):
@@ -99,6 +99,8 @@ def session_update(cfg, tools=None, controlled_audio=None):
         session['instructions'] += '\nカメラ撮影，検索，モーション生成，ボード操作などの作業を始める前に，短い自然な返事（例：ちょっと見てみるね）を通常の音声回答として出力してからツールを呼び出してください．同じユーザ指示の途中では返事を繰り返さず，結果を待って報告してください．時刻取得など瞬時の処理は返事不要です．作業完了前に完了したと言わないでください．'
         if any(t.get('name') in ('generate_image','edit_image','generate_video') for t in tools):
             session['instructions'] += '\n画像・動画の生成はユーザから明確に依頼された場合のみ行い，受け付けたタスクは完了したと言わず，完了通知を待ってください．「この画像」など現在の画像を指す依頼では current_board を使用し，過去の画像IDを流用しません．過去の画像や複数画像をユーザが明示した場合のみ list_media で確認し reference_selection=explicit を使います．画像編集・動画化の対象を推測しないでください．生成プロンプトは関連する会話履歴と最新の訂正，選択中の生成ガイドを反映し，context に関連要点だけ，prompt に最終プロンプトだけを記述します．ガイド自体を生成APIに送らないでください．参照画像の実際の内容が見えていない場合は推測しません．結果の再表示は show_media を使用し，ファイル名やIDの推測をしないでください．'
+        if any(t.get('name')=='generate_music' for t in tools):
+            session['instructions'] += '\n歌唱や作曲を依頼されたら generate_music を使用してください．歌詞のみの依頼では呼び出しません．特に指定がなければ日本語のオリジナル歌詞を自分で作り，歌詞と曲調を渡してください．受付後は簡潔に伝え，生成完了を待たず会話を続けます．完了チェックはFusionVRMが担当します．自動再送やポーリングは不要です．歌の停止は stop_music を使用します．'
         session.update(tools=tools,tool_choice='auto')
         if {'board_get_state','board_get_text','board_get_html'} <= {tool.get('name') for tool in tools}:
             session['instructions'] += ('\n\n現在のボードについて尋ねられたら推測せず，board_get_state または board_get_text で確認してください．'
