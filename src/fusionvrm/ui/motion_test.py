@@ -1,6 +1,7 @@
 """Local motion preview panel; all renderer operations go through Controller."""
 from fusionvrm.core.paths import temporary_motion_dir, RESOURCES
 import threading
+from fusionvrm.motion.sequence_planner import plan_sequence
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QComboBox,
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,
 
 class MotionTest(QDialog):
     generation_done=Signal(object, str)
+    plan_ready=Signal(object)
 
     def __init__(self,ctl,parent=None):
         super().__init__(parent); self.ctl=ctl; self.setWindowTitle('モーションテスト'); self.resize(610,570)
@@ -29,13 +31,20 @@ class MotionTest(QDialog):
         c=self.ctl.text_motion.settings(); row=QHBoxLayout(); row.addWidget(QLabel('Text-to-VRMA'));layout.addLayout(row)
         self.preview_dir=temporary_motion_dir(prefix='vrm-body-preview-');self.last_result=None;self.preview_allowed=True
         self.prompt=QPlainTextEdit();self.prompt.setPlaceholderText('例：笑顔で右手を振って挨拶する');self.prompt.setMaximumHeight(75);layout.addWidget(self.prompt)
-        row=QHBoxLayout();row.addWidget(QLabel('生成エンジン: '+c['engine']));self.duration=QDoubleSpinBox();self.duration.setRange(1,10);self.duration.setSingleStep(.5);self.duration.setValue(float(c.get('duration',3)));self.duration.setSuffix(' 秒');row.addWidget(self.duration);layout.addLayout(row)
+        row=QHBoxLayout();row.addWidget(QLabel('生成エンジン: '+c['engine']));self.duration=QDoubleSpinBox();self.duration.setRange(1,10);self.duration.setSingleStep(.5);self.duration.setValue(float(c.get('duration',3)));self.duration.setSuffix(' 秒');self.duration_label=QLabel('動作時間');row.addWidget(self.duration_label);row.addWidget(self.duration);layout.addLayout(row)
         row=QHBoxLayout();self.generate_button=QPushButton('生成して再生');self.generate_button.clicked.connect(self.generate);row.addWidget(self.generate_button);self.replay_button=QPushButton('生成結果を再再生');self.replay_button.clicked.connect(self.replay);row.addWidget(self.replay_button);self.save_button=QPushButton('保存…');self.save_button.clicked.connect(self.save_result);row.addWidget(self.save_button);layout.addLayout(row)
+        self.sequence=QCheckBox('連続モーション（自然言語／ARDY）');self.sequence.setEnabled(c['engine']=='ardy');self.sequence.toggled.connect(self.sequence_toggled);layout.addWidget(self.sequence)
         self.gen_status=QLabel('生成待ち');self.gen_status.setWordWrap(True);layout.addWidget(self.gen_status)
-        self.gen_busy=False;self.generation_done.connect(self.generated);self.update_generation()
+        self.plan_label=QLabel('');self.plan_label.setTextFormat(Qt.TextFormat.PlainText);self.plan_label.setWordWrap(True);layout.addWidget(self.plan_label)
+        self.gen_busy=False;self.plan_ready.connect(self.show_plan);self.generation_done.connect(self.generated);self.update_generation()
+    def sequence_toggled(self,on):
+        self.duration_label.setText('未指定時の秒数の目安' if on else '動作時間')
+        self.prompt.setPlaceholderText('例：3秒歩いて，右手を2秒振り，最後にお辞儀する' if on else '例：笑顔で右手を振って挨拶する')
+        self.update_generation()
     def update_generation(self):
         enabled=not self.gen_busy
         for widget in (self.prompt,self.generate_button):widget.setEnabled(enabled)
+        self.sequence.setEnabled(enabled and self.ctl.text_motion.settings()['engine']=='ardy')
         self.duration.setEnabled(enabled and self.ctl.text_motion.settings()['engine']=='ardy')
         self.replay_button.setEnabled(not self.gen_busy and self.last_result is not None)
         self.save_button.setEnabled(not self.gen_busy and self.last_result is not None)
@@ -43,13 +52,25 @@ class MotionTest(QDialog):
         prompt=self.prompt.toPlainText().strip()
         if not prompt or self.gen_busy:return
         duration=self.duration.value() if self.ctl.text_motion.settings()['engine']=='ardy' else None
+        sequence=self.sequence.isChecked()
+        cfg=dict(getattr(getattr(self.ctl,'autonomous',None),'cfg',{}).get('llm',{}))
         save=False;directory=self.preview_dir.name
         self.ctl.text_motion.begin_priority()
-        self.gen_busy=True;self.preview_allowed=True;self.update_generation();self.gen_status.setText('生成中…')
+        self.gen_busy=True;self.preview_allowed=True;self.update_generation();self.plan_label.clear();self.gen_status.setText('動作を解析中…' if sequence else '生成中…')
         def work():
-            try:self.generation_done.emit(self.ctl.text_motion.generate(prompt,duration,save=save,preview_dir=directory),'')
+            try:
+                options={}
+                if sequence:
+                    segments=plan_sequence(prompt,cfg,duration or 3)
+                    self.plan_ready.emit(segments)
+                    options={'segments':segments,'continuous':True}
+                self.generation_done.emit(self.ctl.text_motion.generate(prompt,None if sequence else duration,save=save,preview_dir=directory,**options),'')
             except Exception as e:self.generation_done.emit(None,str(e))
         threading.Thread(target=work,daemon=True).start()
+    @Slot(object)
+    def show_plan(self,segments):
+        self.plan_label.setText('解析結果: '+' → '.join(f"{s['text']} ({s['duration']:g} 秒)" for s in segments))
+        self.gen_status.setText('連続モーション生成中…')
     @Slot(object,str)
     def generated(self,result,error):
         self.gen_busy=False

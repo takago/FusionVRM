@@ -23,7 +23,7 @@ class BrowserProxy(QObject):
     def geometry(self): return self.owner.browser_geometry()
     def send(self,op,**kw):
         if self.process.state()==QProcess.ProcessState.NotRunning:
-            if op in ('hide','follow','quit','suppress','music_state'): return
+            if op in ('hide','follow','quit','suppress','music_state','raise'): return
             self.buffer=b''
             env=QProcessEnvironment.systemEnvironment()
             package_parent=str(Path(__file__).resolve().parents[2])
@@ -152,6 +152,8 @@ class BrowserProxy(QObject):
         self.suppressed=bool(value)
         if self.process.state()!=QProcess.ProcessState.NotRunning:self.send('suppress')
     def show_board(self):self.send('show')
+    def raise_board(self):
+        if self.desired_visible and not self.suppressed:self.send('raise')
     def hide_board(self):self.cancel_remote();self.send('hide')
     def reset_position(self):self.send('reset')
     def follow(self,delta):self.send('follow',delta=[delta.x(),delta.y()])

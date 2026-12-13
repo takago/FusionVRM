@@ -10,6 +10,23 @@ from fusionvrm.core.paths import CONFIG_DIR
 CONFIG = CONFIG_DIR / 'text_motion.json'
 DEFAULTS = dict(endpoint='http://127.0.0.1:8787/v1/motions', engine='openai', model='', refine=False, timeout=300, planner='none', duration=3.0, use_jev=False)
 
+def normalize_segments(segments):
+    """Validate the ARDY sequence contract before reserving the HTTP lane."""
+    if not isinstance(segments,list) or not 1<=len(segments)<=16:
+        raise ValueError('segments must contain 1–16 motions')
+    result=[]
+    for item in segments:
+        if not isinstance(item,dict) or set(item)!={'text','duration'}:
+            raise ValueError('Each segment requires text and duration')
+        text,duration=item['text'],item['duration']
+        if not isinstance(text,str) or not 1<=len(text.strip())<=1000:
+            raise ValueError('Segment text must contain 1–1000 characters')
+        if type(duration) not in (int,float) or not math.isfinite(duration) or not 1<=duration<=10:
+            raise ValueError('Segment duration must be 1–10 seconds')
+        result.append({'text':text.strip(),'duration':float(duration)})
+    if sum(s['duration'] for s in result)>60:raise ValueError('Sequence duration must not exceed 60 seconds')
+    return result
+
 class TextMotion:
     def __init__(self, config_path=CONFIG, root=ROOT/'motions', *, connection=None, api_key=''):
         self.path=Path(config_path); self.root=Path(root); self.lock=threading.RLock(); self.busy=threading.Lock(); self.priority_count=0
@@ -46,10 +63,18 @@ class TextMotion:
         with self.lock:self.priority_count=max(0,self.priority_count-1)
     def priority_pending(self):
         with self.lock:return self.priority_count>0
-    def generate(self,prompt,duration=None,*,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False):
+    def generate(self,prompt="",duration=None,*,segments=None,continuous=True,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False):
         c=self.settings() if override is None else dict(override)
         self.validate(c)
+        if not isinstance(prompt,str):raise ValueError('Invalid prompt')
         prompt=prompt.strip()
+        if type(continuous) is not bool:raise ValueError('continuous must be boolean')
+        sequence=None
+        if segments is not None:
+            if c['engine']!='ardy':raise ValueError('segments are supported only by ARDY')
+            sequence=normalize_segments(segments)
+            if duration is not None:raise ValueError('Specify duration per segment, not at the top level')
+            prompt=prompt or ' → '.join(s['text'] for s in sequence)[:4000]
         if not 1<=len(prompt)<=4000: raise ValueError('Prompt must contain 1–4000 characters')
         # An explicit request may wait for an in-flight idle HTTP request to finish.
         # Do not queue ordinary autonomous requests or change existing busy semantics otherwise.
@@ -75,12 +100,15 @@ class TextMotion:
                 if target_pose is not None:
                     payload['targetPose']=target_pose
                 payload['planner']=c.get('planner','none')
-                if duration is None: duration=float(c.get('duration',3))
+                if sequence is None and duration is None: duration=float(c.get('duration',3))
             if c['engine']!='ardy' and c['model'].strip(): payload['model']=c['model'].strip()
             if duration is not None:
                 if c['engine']!='ardy': raise ValueError('duration is supported only by ARDY')
                 if not math.isfinite(duration) or duration<=0: raise ValueError('Invalid duration')
                 payload['duration']=duration
+            if sequence is not None:
+                payload.pop('prompt',None);payload.update(segments=sequence,continuous=continuous)
+                duration=sum(s['duration'] for s in sequence)
             headers={'Content-Type':'application/json','Accept':'application/octet-stream, model/gltf-binary'}
             key=(self.api_key if api_key is None else api_key).strip()
             if key: headers['Authorization']='Bearer '+key
@@ -93,6 +121,7 @@ class TextMotion:
             expressions=ext.get('expressions',{})
             names=sorted(set(expressions.get('preset',{})) | set(expressions.get('custom',{})))
             result=dict(elapsed=elapsed,expressions=names,duration=duration,prompt=prompt,pose_conditioned=('initialPose' in payload))
+            if sequence is not None:result.update(segments=sequence,continuous=continuous)
             if not save:
                 if preview_dir is None: raise ValueError('Preview directory is required')
                 dest=Path(preview_dir);dest.mkdir(parents=True,exist_ok=True)
@@ -102,7 +131,7 @@ class TextMotion:
             p=dest/(uuid.uuid4().hex+'.vrma'); meta=p.with_suffix('.json'); temp=p.with_suffix('.part')
             try:
                 temp.write_bytes(data)
-                meta.write_text(json.dumps({'name':prompt[:80],'description':prompt,'prompt':prompt,'duration':duration,'kind':'generated','engine':c['engine'],'source':'Text-To-VRMA'},ensure_ascii=False,indent=2),encoding='utf-8')
+                meta.write_text(json.dumps({'name':prompt[:80],'description':prompt,'prompt':prompt,'duration':duration,'kind':'generated','engine':c['engine'],'source':'Text-To-VRMA',**({'segments':sequence,'continuous':continuous} if sequence is not None else {})},ensure_ascii=False,indent=2),encoding='utf-8')
                 temp.replace(p)
             except Exception:
                 temp.unlink(missing_ok=True); meta.unlink(missing_ok=True); raise
@@ -121,6 +150,7 @@ class TextMotion:
         p=dest/name;meta=p.with_suffix('.json')
         if p.exists() or meta.exists():raise FileExistsError(name)
         info={'name':p.stem,'prompt':result.get('prompt',result.get('description','')),'description':description.strip() or result.get('prompt','') or p.stem,'duration':result.get('duration'),'source':'Text-To-VRMA'}
+        if result.get('segments') is not None:info.update(segments=result['segments'],continuous=result.get('continuous',True))
         with p.open('xb') as f:f.write(data)
         try:
             with meta.open('x',encoding='utf-8') as f:json.dump(info,f,ensure_ascii=False,indent=2)

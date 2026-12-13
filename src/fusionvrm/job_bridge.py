@@ -122,7 +122,7 @@ class TaskManager:
 
     def prepare_output(self, cfg):
         root = self.output_root(cfg)
-        for folder in ('images', 'videos', 'music'):
+        for folder in ('images', 'videos', 'music', 'motions', 'photos'):
             (root / folder).mkdir(parents=True, exist_ok=True, mode=0o700)
         return root
 

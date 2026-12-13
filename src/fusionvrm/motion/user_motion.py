@@ -4,8 +4,9 @@ import json, queue, re, threading, time, tempfile
 from pathlib import Path
 from fusionvrm.motion.autonomous import request_json, decision_duration
 from fusionvrm.core.config_store import motion_config
+from fusionvrm.motion.text_motion import normalize_segments
 
-PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．JSONのみ: {"action":"none|motion|reset","motion_prompt":"","duration":3}'''
+PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．複数の明確な連続動作は segments に順番に {"text":"英語の動作","duration":秒数} として指定してください（各1～10秒）．単一の動作は従来の motion_prompt と duration を使います．JSONのみ: 単一の場合 {"action":"none|motion|reset","motion_prompt":"","duration":3}，連続の場合 {"action":"motion","segments":[{"text":"Walk forward","duration":3},{"text":"Wave right hand","duration":2}]}'''
 
 def classify(text, cfg):
     payload=dict(model=cfg['model'],temperature=0,stream=False,messages=[dict(role='system',content=PROMPT),dict(role='user',content=text)])
@@ -14,6 +15,8 @@ def classify(text, cfg):
     s=r['choices'][0]['message']['content'].strip()
     s=re.sub(r'^```(?:json)?\s*|\s*```$','',s,flags=re.I)
     d=json.loads(s); action=d.get('action'); prompt=d.get('motion_prompt','')
+    if action=='motion' and d.get('segments') is not None:
+        return action,normalize_segments(d['segments']),None
     if action not in ('none','motion','reset') or not isinstance(prompt,str) or (action=='motion' and not prompt.strip()):raise ValueError('invalid motion decision')
     return action,prompt.strip()[:1000],decision_duration(d.get('duration'))
 
@@ -56,7 +59,7 @@ class UserMotion:
             except queue.Empty:continue
             try:
                 decision=classify(text,self.auto.cfg['llm'])
-                self.auto.log('ユーザ動作指示: '+decision[0]+' '+decision[1]);self.accept(index,decision)
+                self.auto.log('ユーザ動作指示: '+decision[0]+' '+str(decision[1]));self.accept(index,decision)
             except Exception as exc:
                 self.auto.log('ユーザ動作判定エラー: '+str(exc)[:250])
                 with self.lock:
@@ -74,10 +77,14 @@ class UserMotion:
                 policy=self.auto.policy;r=None
                 if policy.generate_allowed(self.auto.cfg):
                     temp=temporary_motion_dir(prefix='fusionvrm-user-')
+                    options={}
+                    if isinstance(prompt,list):
+                        if m['engine']=='ardy':options={'segments':prompt,'continuous':True};duration=None
+                        prompt='; then '.join(s['text'] for s in prompt)[:4000]
                     self.auto.log('ユーザ動作生成開始: '+prompt)
                     while self.valid(token):
                         try:
-                            r=self.ctl.text_motion.generate(prompt,duration if m['engine']=='ardy' else None,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name)
+                            r=self.ctl.text_motion.generate(prompt,duration if m['engine']=='ardy' else None,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,**options)
                             self.auto.log('ユーザ動作生成完了: '+prompt);break
                         except Exception as exc:
                             if str(exc)=='Motion generation already in progress':time.sleep(.05);continue

@@ -66,7 +66,7 @@ def test_response_state_request_and_full_reset():
 def test_view_normalization_and_safe_mode():
     config = {'view': {'yaw': 'bad', 'pitch': 200, 'zoom': 20, 'idle': 'bad', 'idle_strength': -1, 'framing': 'bad', 'input_shape': False}}
     view = initial_view(config); normalize_view(view)
-    assert (view['yaw'], view['pitch'], view['zoom'], view['idle'], view['idle_strength'], view['framing'], view['input_shape']) == (0., 65., 2., 'natural', 0, 'full', True)
+    assert (view['yaw'], view['pitch'], view['zoom'], view['idle'], view['idle_strength'], view['framing'], view['input_shape']) == (0., 89.9, 2., 'natural', 0, 'full', True)
     normalize_view(view, True)
     assert (view['width'], view['height'], view['input_shape'], view['auto_width']) == (420, 680, False, False)
     assert config['view']['pitch'] == 200

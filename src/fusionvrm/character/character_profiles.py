@@ -32,7 +32,7 @@ def migrate(config):
         config['active_character']=config['characters'][0]['id']
     for p in config['characters']:
         v=p.setdefault('view',{})
-        if v.get('framing') not in ('full','upper','bust'):v['framing']='full'
+        if v.get('framing') not in ('full','upper','bust','face'):v['framing']='full'
         for key,default,lo,hi in [('zoom',1.,.5,2.),('height',680,180,2400)]:
             try:
                 value=float(v.get(key,default));value=max(lo,min(hi,value)) if math.isfinite(value) else default

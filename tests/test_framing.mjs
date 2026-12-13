@@ -10,3 +10,5 @@ assert.ok(Math.abs(interpolateFrame(full,bust,1).height-bust.height)<1e-12);
 assert.ok(Math.abs(interpolateFrame(full,bust,.5).height-(full.height+bust.height)/2)<1e-12);
 assert.ok(frameFor('bust',0,1.7).height>0);
 console.log('framing tests passed');
+
+const face=frameFor('face',0,1.7,.85,1.25,1.5);assert.ok(face.height<bust.height&&face.y>bust.y);

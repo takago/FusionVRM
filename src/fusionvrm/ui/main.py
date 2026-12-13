@@ -26,6 +26,8 @@ from fusionvrm.core.config_store import ROOT, CONFIG, read_gui_config, write_con
 from fusionvrm.core.paths import DATA_DIR
 from fusionvrm.character.view_preferences import initial_view, normalize_view
 from fusionvrm.character.performance import renderer_performance
+from fusionvrm.character.lighting_preferences import lighting_options
+from fusionvrm.character.stroll_preferences import stroll_options, should_pause_stroll
 from fusionvrm.character.input_shape import InputShape, scaled_rects
 from fusionvrm.motion.autonomous import Autonomous
 from fusionvrm.board.board import BrowserTest
@@ -64,6 +66,10 @@ class Window(QWebEngineView):
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg = initial_view(config)
         self.walk_mode=False
+        from fusionvrm.character.stage_gamepad import GamepadHub
+        self.stage_gamepad=GamepadHub();self._stage_pad=None;self._stage_pad_sent=0.;self._stage_pad_log=0.
+        self.stage_pad_timer=QTimer(self);self.stage_pad_timer.setInterval(30);self.stage_pad_timer.timeout.connect(self.poll_stage_pad)
+        ctl.bridge.stage_requested.connect(self.stage_action,Qt.ConnectionType.QueuedConnection)
         self.frame_aspects=dict(DEFAULT_ASPECTS);self._width_adjusting=False
         self.safe_view=safe_view;self._model_loaded=False;self._mask_resume_at=0.
         normalize_view(self.view_cfg, safe_view)
@@ -100,6 +106,7 @@ class Window(QWebEngineView):
         ctl.view_window=self;ctl.bridge.mask_received.connect(self.apply_mask);ctl.bridge.wheel_received.connect(self.wheel_zoom,Qt.ConnectionType.QueuedConnection);ctl.bridge.orbit_received.connect(self.save_orbit)
         self.save_timer=QTimer(self);self.save_timer.setSingleShot(True);self.save_timer.timeout.connect(self.save_view)
         self.shortcut=QShortcut(QKeySequence('Ctrl+Q'),self);self.shortcut.activated.connect(self.quit_app)
+        self.stage_escape=QShortcut(QKeySequence('Esc'),self);self.stage_escape.activated.connect(lambda:self.set_walk_mode(False));self.stage_escape.setEnabled(False)
 
         self.vision=None;self.vision_capture_requested.connect(self.vision_capture,Qt.ConnectionType.QueuedConnection);self.tool_test=None;self.log_dialog=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
         self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
@@ -129,6 +136,7 @@ class Window(QWebEngineView):
         self._tray_feedback=(self.tray.icon(),'待機','FusionVRM — 待機')
         self.feedback_timer=QTimer(self);self.feedback_timer.setInterval(200);self.feedback_timer.timeout.connect(self.refresh_feedback);self.feedback_timer.start()
         self._stage_layout=None
+        self.stage_pad_timer.start()
         if self.desktop_stage:self.refresh_stage_geometry()
         initial=config.get('operation_mode','idle' if self.audio_cfg['mode']=='off' else 'audio')
         if initial=='chat' and not config.get('realtime_auto_start',False):initial='idle'
@@ -150,11 +158,18 @@ class Window(QWebEngineView):
         m.addAction('マウス接触反応（揺れ）設定…',self.open_touch_physics_settings)
         m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self._can_cancel))
         m.addSeparator();fr=m.addMenu('表示設定');fg=QActionGroup(fr);fg.setExclusive(True)
-        for title,mode in [('全身','full'),('上半身','upper'),('バストアップ','bust')]:
+        for title,mode in [('全身','full'),('上半身','upper'),('胸上','bust'),('顔アップ','face')]:
             a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
         if not self.desktop_stage:fr.addSeparator();fr.addAction('横幅を自動調整',self.reset_width)
         fr.addSeparator()
-        a=fr.addAction('移動モード（床クリック・グリッド）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
+        a=fr.addAction('ステージモード（Stage Mode）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
+        a=fr.addAction('自由散歩');a.setCheckable(True);a.setChecked(stroll_options(self.config.get('stage_options'))['stroll']);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_stroll_enabled)
+        fr.addAction('散歩設定…',self.open_stroll_settings).setEnabled(self.desktop_stage)
+        a=fr.addAction('デスクトップ：ジョイパッド操作');a.setCheckable(True);a.setChecked(self.config.get('desktop_gamepad',True));a.toggled.connect(lambda on:self.set_desktop_option('desktop_gamepad',on))
+        lighting=fr.addMenu('共通：照明方式');lg=QActionGroup(lighting);lg.setExclusive(True)
+        current_light=lighting_options(self.config)['lightMode']
+        for title,mode in [('カメラ水平追従','camera'),('固定照明','fixed'),('真上照明','overhead')]:
+            a=lighting.addAction(title);a.setCheckable(True);lg.addAction(a);a.setChecked(current_light==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_lighting_mode(v))
         fr.addAction('グリッドの原点へ歩いて戻る',lambda:self.ctl.submit('walk_home')).setEnabled(self.desktop_stage)
         fr.addAction('3D空間内の位置をリセット（即時）',lambda:self.ctl.submit('reset_world_position')).setEnabled(self.desktop_stage)
         fr.addAction('画面中央に表示位置を戻す',self.reset_position)
@@ -300,7 +315,7 @@ class Window(QWebEngineView):
                     area=screen.availableGeometry();w=self.text_input.width();h=self.text_input.height()
                     x=anchor.x()+140 if anchor.x()+140+w<=area.right() else anchor.x()-140-w
                     self.text_input.move(max(area.left(),min(x,area.right()-w+1)),max(area.top(),min(anchor.y()-h//2,area.bottom()-h+1)))
-        show_dialog(self.text_input);self.text_input.entry.setFocus()
+        show_dialog(self.text_input);self.text_input.entry.setFocus();self.refresh_feedback()
     def toggle_mic(self):
         if self.realtime_dialog and self.realtime_dialog.transport:
             if self.realtime_dialog.ready:self.realtime_dialog.toggle_mic()
@@ -468,7 +483,17 @@ class Window(QWebEngineView):
         if hasattr(self,'music_player'):
             self.music_player.tick(bool(playing or (session and (phase in BUSY_PHASES|{'listen','recognize'} or getattr(session,'listening',False) or getattr(session.transport,'notice_active',False) or notices))))
         touch=touch_settings(active(self.config) or {})
-        controls=dict(touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
+        chat=getattr(self,'text_input',None)
+        motion_state=self.ctl.snapshot()
+        stroll_blocked=should_pause_stroll(visible=self.isVisible() and not self._tray_hidden, switching=self.character_switching or self.quitting,
+            dialog=bool(QApplication.activeModalWidget() or QApplication.activePopupWidget() or (chat and chat.isActiveWindow())),
+            speaking=playing, listening=phase in ('listen','recognize') or bool(session and getattr(session,'listening',False)),
+            busy=phase in BUSY_PHASES or bool(session and getattr(session.transport,'notice_active',False)),
+            motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),
+            priority=self.ctl.text_motion.priority_pending() or bool(self.ctl.autonomous and self.ctl.autonomous.motion_blocked()) or (
+                bool(stroll_options(self.config.get('stage_options'))['stroll']) and any(row.get('kind')=='motion' and row.get('state') in ('queued','running','converting','cancelling') for row in self.media.snapshot())),
+            manual=time.monotonic()<self.ctl.manual_until)
+        controls=dict(stroll_blocked=stroll_blocked,touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.active),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
         if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
             self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()
         state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))
@@ -507,6 +532,7 @@ class Window(QWebEngineView):
                 if QMessageBox.question(self,'FusionVRM終了',f'実行中・待機中の作業が{self.media.count()}件あります．中止して終了しますか？（サーバ側は継続する場合があります）')!=QMessageBox.StandardButton.Yes:return
             finally:self._quit_confirming=False
         self.quitting=True
+        self.stage_pad_timer.stop();self.stage_gamepad.close()
         self.save_view(); QApplication.instance().quit()
     def save_view(self):
         if self.desktop_stage:
@@ -538,11 +564,107 @@ class Window(QWebEngineView):
         if hasattr(self,'save_timer') and not self.quitting:
             self.shape_key=None;self._mask_resume_at=time.monotonic()+.25;self.save_timer.start(400)
     def send_view(self):
-        self.ctl.submit('view',performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
+        screen=QApplication.screenAt(self.avatar_anchor) or QApplication.primaryScreen();area=screen.availableGeometry() if screen else self.geometry()
+        self.ctl.submit('view',desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
+    def set_stroll_enabled(self,on):
+        self.config['stage_options']={**lighting_options(self.config),**stroll_options(self.config.get('stage_options')),'stroll':bool(on)}
+        self.send_view();self.save_view();self.refresh_feedback()
+    def open_stroll_settings(self):
+        from fusionvrm.ui.stroll_settings import StrollSettings
+        d=StrollSettings(self,self.config.get('stage_options'))
+        if d.exec():
+            self.config['stage_options']={**lighting_options(self.config),**d.options()}
+            self.send_view();self.save_view();self.refresh_feedback()
+    def raise_auxiliary_windows(self):
+        if self.quitting or self._tray_hidden:return
+        if self.board and self.board.desired_visible:self.board.raise_board()
+        chat=getattr(self,'text_input',None)
+        if chat and chat.isVisible():chat.raise_()
+    def set_lighting_mode(self,mode):
+        self.config['stage_options']={**lighting_options(self.config),'lightMode':mode}
+        self.send_view();self.save_view()
+    def set_desktop_option(self,key,on):
+        self.config[key]=bool(on);self.send_view();self.save_view()
     def set_walk_mode(self,enabled):
         self.walk_mode=bool(enabled and self.desktop_stage)
         self.shape_key=None
+        self.stage_escape.setEnabled(self.walk_mode)
+        if self.walk_mode:
+            self._stage_pad=None;self._stage_pad_sent=0.;self.stage_pad_timer.start()
+            chat=getattr(self,'text_input',None)
+            if not (chat and chat.isActiveWindow()):self.activateWindow();self.setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            self._stage_pad=None;self._stage_pad_sent=0.
+            self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
         self.send_view()
+        # Keep the existing auxiliary windows; never recreate or reload them.
+        QTimer.singleShot(0,self.raise_auxiliary_windows)
+        QTimer.singleShot(150,self.raise_auxiliary_windows)
+    def poll_stage_pad(self):
+        if self.quitting:return
+        if not self.walk_mode and not self.config.get('desktop_gamepad',True):
+            if self._stage_pad is not None:
+                self.stage_gamepad.close();self._stage_pad=None
+                self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
+            return
+        if not self.ctl.snapshot().get('ready'):return
+        pad=self.stage_gamepad.poll()
+        paused=bool(not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget() or (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
+        state=(pad,self.stage_gamepad.status,paused)
+        now=time.monotonic()
+        if state!=self._stage_pad or now-self._stage_pad_sent>=.25:
+            if self._stage_pad is None or self._stage_pad[1]!=state[1]:print('Stage gamepad:',state[1],flush=True)
+            if pad and now-getattr(self,'_stage_pad_log',0.)>=1. and (self._stage_pad is None or pad!=self._stage_pad[0]):
+                print('Stage gamepad input:',state[1], 'axes=',[round(x,3) for x in pad['axes']], 'buttons=',[i for i,b in enumerate(pad['buttons']) if b], 'events=',pad.get('events',0),'paused=',paused,flush=True);self._stage_pad_log=now
+            self._stage_pad=state;self._stage_pad_sent=now
+            self.ctl.dispatch.emit({'op':'stage_pad','pad':pad,'status':state[1],'paused':paused})
+    @Slot(str,str)
+    def stage_action(self,op,value):
+        if self.quitting:return
+        if op=='mode':
+            # Explicit target is idempotent if duplicate bridge messages arrive.
+            if value not in ('stage','desktop') or not self.desktop_stage:return
+            if not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget() or (getattr(self,'text_input',None) and self.text_input.isActiveWindow()):return
+            enabled=value=='stage'
+            if enabled and not self.config.get('desktop_gamepad',True):return
+            if enabled!=self.walk_mode:self.set_walk_mode(enabled)
+            return
+        if op=='desktop_camera':
+            if not self.walk_mode and not self.config.get('desktop_gamepad',True):return
+            try:
+                v=json.loads(value);yaw,pitch,zoom=(float(v[k]) for k in ('yaw','pitch','zoom'))
+                if not all(math.isfinite(x) for x in (yaw,pitch,zoom)):return
+            except (ValueError,TypeError,KeyError,OverflowError):return
+            self.view_cfg.update(yaw=yaw%360,pitch=max(-89.9,min(89.9,pitch)),zoom=max(.5,min(2.,zoom)))
+            if v.get('framing') in DEFAULT_ASPECTS:self.view_cfg['framing']=v['framing']
+            self.save_timer.start(400)
+            return
+        if not self.walk_mode and op not in ('manual','options','capture'):return
+        if op=='exit':self.set_walk_mode(False)
+        elif op=='stop':self.ctl.submit('stop')
+        elif op=='manual':
+            self.ctl.manual_until=time.monotonic()+self.ctl.manual_seconds
+            self.ctl.idle_return.invalidate()
+            self.media.cancel_group('body_motion')
+            if self.ctl.autonomous:self.ctl.autonomous.user_motion.cancel()
+        elif op=='options':
+            try:
+                options=json.loads(value)
+                if not isinstance(options,dict) or len(value)>16384:return
+                self.config['stage_options']={**options,**stroll_options(options)};self.save_timer.start(400)
+            except (ValueError,TypeError):return
+        elif op=='settings':
+            self.menu(None)
+        elif op=='image':
+            name,_=QFileDialog.getOpenFileName(self,'ステージ背景画像を選択',str(Path.home()),'画像 (*.png *.jpg *.jpeg *.webp *.bmp)')
+            if name:
+                self.config['stage_options']={**self.config.get('stage_options',{}),'background':'image','image':Path(name).resolve().as_uri()};self.send_view();self.save_view()
+        elif op=='capture':
+            try:
+                from fusionvrm.character.capture_storage import save_photo_pair
+                paths=save_photo_pair(self.media.output_dir(),value)
+                self.ctl.dispatch.emit(dict(op='show_message',text='写真2枚を保存: '+paths[0].parent.name,duration=3.,style='normal'))
+            except (OSError,ValueError,TypeError) as e:QMessageBox.warning(self,'撮影',str(e))
     def send_idle(self):
         mode=self.view_cfg['idle'];p=motion_files().get(self.view_cfg['idle_motion']) if mode=='custom' else None
         if mode=='custom' and not p:mode='natural'
@@ -582,7 +704,7 @@ class Window(QWebEngineView):
     @Slot(float,float)
     def save_orbit(self,yaw,pitch):
         if not math.isfinite(yaw) or not math.isfinite(pitch):return
-        self.view_cfg.update(yaw=yaw%360,pitch=max(-65.,min(65.,pitch)));self.save_view()
+        self.view_cfg.update(yaw=yaw%360,pitch=max(-89.9,min(89.9,pitch)));self.save_view()
     @Slot(str)
     def apply_mask(self,raw):
         # Retain the decoded mask for body hit tests, and avoid scaling identical
@@ -613,6 +735,18 @@ class Window(QWebEngineView):
             if self.shape_key is not None and getattr(self, '_applied_mask_stamp', None) == stamp and self.shape_key == getattr(self, '_applied_mask_key', None):
                 return
             rects = scaled_rects(d['rects'],d['width'],d['height'],width,height)
+            # Stage must not swallow panel/tray input. The toolbar is anchored
+            # inside the selected monitor's work area, independent of the avatar.
+            if self.walk_mode:
+                work=[]
+                for screen in QApplication.screens():
+                    a=screen.availableGeometry();work.append((round((a.x()-self.x())*ratio),round((a.y()-self.y())*ratio),round(a.width()*ratio),round(a.height()*ratio)))
+                clipped=[]
+                for x,y,w,h in rects:
+                    for a,b,c,d_ in work:
+                        l,t=max(x,a),max(y,b);r,bt=min(x+w,a+c),min(y+h,b+d_)
+                        if r>l and bt>t:clipped.append((l,t,r-l,bt-t))
+                rects=clipped
             if not rects and not self.desktop_stage:return
             key = (wid,tuple(rects))
             if key != self.shape_key and self.shape.apply(wid,rects):self.shape_key=key
@@ -726,6 +860,7 @@ class Window(QWebEngineView):
         except (OSError,ValueError) as e: QMessageBox.warning(self,'VRMコピー失敗',str(e));return
         self.switch_character(ident,profiles)
     def menu(self,pos):
+        if self.walk_mode and pos is not None:return
         m=QMenu(self);self.populate_menu(m);m.exec(QCursor.pos())
     def zoom(self,k):
         if self.desktop_stage:
@@ -751,7 +886,7 @@ class Window(QWebEngineView):
     def drop_paths(self,e):
         from fusionvrm.media.client import IMAGE_EXT,VIDEO_EXT
         if not e.mimeData().hasUrls() or not (e.possibleActions() & Qt.DropAction.CopyAction):return []
-        return [Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in IMAGE_EXT|VIDEO_EXT|{'.vrm'}][:16]
+        return [Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in IMAGE_EXT|VIDEO_EXT|{'.vrm','.vrma'}][:16]
     def on_body(self,e):
         if not self.body_mask:return self.safe_view # explicitly selected diagnostic mode only
         w,h,rects=self.body_mask;p=e.position();x=p.x()*w/max(1,self.width());y=p.y()*h/max(1,self.height())
@@ -767,7 +902,20 @@ class Window(QWebEngineView):
         if not paths or not self.on_body(e):e.ignore();return
         try:
             vrm=next((p for p in paths if p.suffix.lower()=='.vrm'),None)
+            motion=next((p for p in paths if p.suffix.lower()=='.vrma'),None)
             if vrm:self.load_model(vrm)
+            elif motion:
+                from fusionvrm.character.capture_storage import import_motion
+                motion=import_motion(self.media.output_dir(),motion)
+                future=self.ctl.submit('motion',url=motion.resolve().as_uri(),name=motion.name,loop=False,fade=.25,speed=1.)
+                def done():
+                    if not future.done():QTimer.singleShot(50,done);return
+                    if self.quitting:return
+                    try:
+                        result=future.result()
+                        if not result.get('ok'):raise ValueError(result.get('error','再生できません'))
+                    except Exception as e:QMessageBox.warning(self,'VRMA再生',str(e))
+                QTimer.singleShot(0,done)
             else:
                 if self.board:self.board.cancel_remote()
                 self.media.import_files(paths)

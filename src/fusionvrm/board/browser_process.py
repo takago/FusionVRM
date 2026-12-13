@@ -77,6 +77,8 @@ class Commands(QObject):
                 self.load_request=None;b.media(d['path'],d['kind'],d['media_id'],d.get('name'))
             elif op=='suppress':pass
             elif op=='show': b.show_board()
+            elif op=='raise':
+                if b.active and b.desired_visible and not b.suppressed:b.raise_()
             elif op=='hide': b.hide_board()
             elif op=='appearance': b.appearance(d['opacity'],d['frame'])
             elif op=='reset': b.reset_position()
