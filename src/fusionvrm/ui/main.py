@@ -66,6 +66,7 @@ class Window(QWebEngineView):
         self.shape=None;self.shape_key=None;self.quitting=False;self.desktop_stage=False
         self.view_cfg = initial_view(config)
         self.walk_mode=False
+        self._stage_screen_name=None;self._view_geometry_pending=False
         from fusionvrm.character.stage_gamepad import GamepadHub
         self.stage_gamepad=GamepadHub();self._stage_pad=None;self._stage_pad_sent=0.;self._stage_pad_log=0.
         self.stage_pad_timer=QTimer(self);self.stage_pad_timer.setInterval(30);self.stage_pad_timer.timeout.connect(self.poll_stage_pad)
@@ -455,6 +456,14 @@ class Window(QWebEngineView):
         layout=tuple(sorted(rects))
         if layout==self._stage_layout:return
         self._stage_layout=layout
+        # A fullscreen stage belongs to one monitor. Never resize it to the
+        # virtual desktop in response to a display-layout change.
+        if self.walk_mode:
+            if not any(screen.name()==self._stage_screen_name for screen in QApplication.screens()):
+                self.set_walk_mode(False)
+            else:
+                self.send_view()
+                return
         area=QRect(*desktop_bounds(rects))
         point=QPoint(*visible_anchor(self.avatar_anchor.x(),self.avatar_anchor.y(),rects))
         self.shape_key=None
@@ -558,7 +567,8 @@ class Window(QWebEngineView):
     def moveEvent(self,e):
         super().moveEvent(e)
         if getattr(self,'board',None) is not None and not self._width_adjusting and not self.desktop_stage:self.board.follow(e.pos()-e.oldPos())
-        if hasattr(self,'save_timer') and not self.quitting:self.save_timer.start(400)
+        if hasattr(self,'save_timer') and not self.quitting:
+            self.save_timer.start(400);self.schedule_view_geometry()
     def event(self,e):
         result=super().event(e)
         if e.type()==QEvent.Type.WinIdChange:
@@ -579,8 +589,26 @@ class Window(QWebEngineView):
         super().resizeEvent(e)
         if hasattr(self,'save_timer') and not self.quitting:
             self.shape_key=None;self._mask_resume_at=time.monotonic()+.25;self.save_timer.start(400)
+            self.schedule_view_geometry()
+    def schedule_view_geometry(self):
+        # The WM completes fullscreen geometry asynchronously. Coalesce native
+        # move/resize events; do not poll or restack any windows.
+        if not self.desktop_stage or self.quitting or self._view_geometry_pending:return
+        self._view_geometry_pending=True
+        QTimer.singleShot(0,self.sync_view_geometry)
+    def sync_view_geometry(self):
+        self._view_geometry_pending=False
+        if not self.quitting and self.desktop_stage:self.send_view()
+    def stage_screen(self):
+        if self.walk_mode and self._stage_screen_name is not None:
+            for screen in QApplication.screens():
+                if screen.name()==self._stage_screen_name:return screen
+        return QApplication.screenAt(self.avatar_anchor) or QApplication.primaryScreen()
+    def stage_area(self):
+        screen=self.stage_screen()
+        return (screen.geometry() if self.walk_mode else screen.availableGeometry()) if screen else self.geometry()
     def send_view(self):
-        screen=QApplication.screenAt(self.avatar_anchor) or QApplication.primaryScreen();area=screen.availableGeometry() if screen else self.geometry()
+        area=self.stage_area()
         self.ctl.submit('view',desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
     def set_stroll_enabled(self,on):
         self.config['stage_options']={**lighting_options(self.config),**stroll_options(self.config.get('stage_options')),'stroll':bool(on)}
@@ -597,18 +625,62 @@ class Window(QWebEngineView):
     def set_desktop_option(self,key,on):
         self.config[key]=bool(on);self.send_view();self.save_view()
     def set_walk_mode(self,enabled):
-        self.walk_mode=bool(enabled and self.desktop_stage)
+        enabled=bool(enabled and self.desktop_stage)
+        if enabled==self.walk_mode:return
+        screen=self.stage_screen() if enabled else None
+        if enabled and screen is None:return
+        chat=getattr(self,'text_input',None)
+        chat_visible=bool(chat and chat.isVisible())
+        chat_active=bool(chat_visible and chat.isActiveWindow())
+        self.walk_mode=enabled
         self.shape_key=None
+        self._mask_resume_at=time.monotonic()+.25
+        # Avoid an old desktop-sized input region during the native resize.
+        if self.shape and not self.shape.apply(int(self.winId()),[]):
+            self.hide();print('Desktop stage input shaping failed; use --compact-window',flush=True)
+            self.walk_mode=False;self.stage_escape.setEnabled(False);return
+        # Some WMs reject fullscreen requests for UTILITY (Qt.Tool) windows.
+        # Change only the window type at the mode boundary, retaining the
+        # QWidget/WebEngine instance and the transient-parent event handling.
+        flags=Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags|(Qt.WindowType.Window if enabled else Qt.WindowType.Tool))
+        if enabled:
+            self._stage_screen_name=screen.name()
+            # Select the avatar's monitor before requesting EWMH fullscreen.
+            handle=self.windowHandle()
+            if handle is not None and handle.screen()!=screen:handle.setScreen(screen)
+            self.setGeometry(screen.geometry())
+            if self._tray_hidden:self.setWindowState(Qt.WindowState.WindowFullScreen)
+            else:self.showFullScreen()
+        else:
+            self._stage_screen_name=None
+            if self._tray_hidden:self.setWindowState(Qt.WindowState.WindowNoState)
+            else:self.showNormal()
+            rects=self.screen_rects()
+            if rects:self.setGeometry(QRect(*desktop_bounds(rects)))
         self.stage_escape.setEnabled(self.walk_mode)
         if self.walk_mode:
             self._stage_pad=None;self._stage_pad_sent=0.;self.stage_pad_timer.start()
-            chat=getattr(self,'text_input',None)
-            if not (chat and chat.isActiveWindow()):self.activateWindow();self.setFocus(Qt.FocusReason.OtherFocusReason)
+            if not self._tray_hidden and not chat_active:self.activateWindow();self.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
             self._stage_pad=None;self._stage_pad_sent=0.
             self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
         self.send_view()
         # The WM maintains transient panel ordering; no restacking on mode changes.
+        self.schedule_view_geometry()
+        self.sync_mode_panels(chat_visible)
+    def sync_mode_panels(self,chat_visible):
+        # Changing Qt window flags may temporarily unmap the parent. Keep
+        # panel contents and visibility intent; re-publish the parent once
+        # after Qt has completed the mode change, without raising either panel.
+        def sync():
+            if self.quitting or self._tray_hidden:return
+            chat=getattr(self,'text_input',None)
+            if chat is not None and chat_visible:
+                if not chat.isVisible():chat.show()
+                chat.sync_overlay_parent()
+            if self.board is not None:self.board.sync_parent()
+        QTimer.singleShot(0,sync)
     def poll_stage_pad(self):
         if self.quitting:return
         if not self.walk_mode and not self.config.get('desktop_gamepad',True):
@@ -748,12 +820,10 @@ class Window(QWebEngineView):
             if self.shape_key is not None and getattr(self, '_applied_mask_stamp', None) == stamp and self.shape_key == getattr(self, '_applied_mask_key', None):
                 return
             rects = scaled_rects(d['rects'],d['width'],d['height'],width,height)
-            # Stage must not swallow panel/tray input. The toolbar is anchored
-            # inside the selected monitor's work area, independent of the avatar.
+            # Fullscreen stage uses the selected monitor including the former
+            # panel area. Keep input confined to that monitor.
             if self.walk_mode:
-                work=[]
-                for screen in QApplication.screens():
-                    a=screen.availableGeometry();work.append((round((a.x()-self.x())*ratio),round((a.y()-self.y())*ratio),round(a.width()*ratio),round(a.height()*ratio)))
+                a=self.stage_area();work=[(round((a.x()-self.x())*ratio),round((a.y()-self.y())*ratio),round(a.width()*ratio),round(a.height()*ratio))]
                 clipped=[]
                 for x,y,w,h in rects:
                     for a,b,c,d_ in work:
@@ -791,7 +861,7 @@ class Window(QWebEngineView):
         if self.board is not None and not delta.isNull():self.board.follow(delta)
         self.send_view();self.save_timer.start(400)
     def reset_position(self):
-        if self.desktop_stage:self.move_avatar((QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else self.geometry()).center())
+        if self.desktop_stage:self.move_avatar((self.stage_area() if self.walk_mode else (QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else self.geometry())).center())
         else:
             area=(self.screen() or QApplication.primaryScreen()).availableGeometry()
             self.move(area.center()-QPoint(self.width()//2,self.height()//2))
@@ -824,7 +894,9 @@ class Window(QWebEngineView):
         if self.motion_test is None:self.motion_test=MotionTest(self.ctl,self)
         self.motion_test.refresh();show_dialog(self.motion_test)
     def restore(self):
-        self.show();self.shape_key=None
+        if self.walk_mode:self.showFullScreen()
+        else:self.show()
+        self.shape_key=None
         if self.shape and not self.desktop_stage:self.shape.reset(int(self.winId()))
         self.send_view()
 
