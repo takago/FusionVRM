@@ -17,14 +17,16 @@ class Action:
     def setText(self,text):self.text=text
 
 class Menu:
-    def __init__(self):self.actions=[];self.aboutToShow=Signal()
+    def __init__(self):self.actions=[];self.aboutToShow=Signal();self.submenus=[]
     def addAction(self,text,callback=None):
         a=Action(text,callback);self.actions.append(a);return a
     def addSeparator(self):pass
+    def addMenu(self,title):
+        menu=Menu();self.submenus.append(menu);return menu
 
 def test_menu_fixed_ids_and_current_state():
-    menu=Menu();owner=SimpleNamespace(board=None,set_board_visible=Mock(),toggle_board=Mock())
-    method('ui/main.py','populate_board_menu',BOARD_IDS=BOARD_IDS)(owner,menu)
+    menu=Menu();owner=SimpleNamespace(board=None,config={},set_board_visible=Mock(),toggle_board=Mock(),set_board_avatar_front=Mock())
+    method('ui/main.py','populate_board_menu',BOARD_IDS=BOARD_IDS,QActionGroup=Mock())(owner,menu)
     assert [a.text for a in menu.actions[:5]]==[f'Board {i}' for i in BOARD_IDS]
     assert all(a.checkable and not a.checked for a in menu.actions[:5])
     assert owner.board is None
@@ -35,7 +37,12 @@ def test_menu_fixed_ids_and_current_state():
     assert owner.set_board_visible.call_args_list[0].args==(2,False)
     assert owner.set_board_visible.call_args_list[1].args==(4,True)
     menu.actions[-1].triggered.emit();owner.toggle_board.assert_called_once()
+    order=menu.submenus[0].actions
+    assert order[0].checked and not order[1].checked
+    order[1].triggered.emit(True);owner.set_board_avatar_front.assert_called_once_with(True)
+    owner.config['board_avatar_front']=True
     owner.board.desired_board_ids={1};menu.aboutToShow.emit()
+    assert order[1].checked
     assert [a.checked for a in menu.actions[:5]]==[True,False,False,False,False]
 
 def test_visibility_action_only_targets_selected_slot():

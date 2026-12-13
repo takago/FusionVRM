@@ -2,8 +2,8 @@
   "inputs": {
     "tools/renderer_manifest.py": "4faf0401d70809e9c47d227ca53661755c8e1d0af6443a80404ee74824874fad",
     "index.html": "b628b6c5d3991aed3167a5aa672b5484ed62ba59737fd43d6d34d00eaf2a2978",
-    "package.json": "47fd4db6fa80cb31e158402644b397a76e1c5692245d80821b6c274c91d4b6ee",
-    "package-lock.json": "02c52a5e03baab7b143b020b79d2e7dbe6ea4915905db742ae17f3cd385af77a",
+    "package.json": "e757f5bd857d7d9a69c8ca4b79970f3a347ea9324b48b914c14f894249afedbc",
+    "package-lock.json": "19b5635d2d89a7af2971cfdbe7756eb1cf143c48d37bff10a546aa7106a85b7a",
     "renderer/avatar.js": "f41bb276b0ec750765620867b7d4cb9d25673b66362d194688f4b824a5de26be",
     "renderer/camera_follow.js": "104d2aa847dca3caf0c1d223c0db5e1348e56f1f2ab15dad3fb88dc9a02f0b31",
     "renderer/camera_lens.js": "536dbddeaf89401d2aaa1aec5d3453ee23ebbd0fc20de3eb50f355b169ee2ea1",

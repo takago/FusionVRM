@@ -17,4 +17,17 @@ for(const walkMode of [false,true])test(`actual shared pad handler: ${walkMode?'
     step(btn(0,3,5,10,11));step(btn(0,3,5,10,11));
     assert.equal(mics,1);assert.equal(shots,1);assert.equal(framings,1);assert.deepEqual(presets,['back']);assert.equal(c.stageSettings.follow,false);
     step();step(btn(2));assert.equal(resets,1);step();step(btn(9));assert.deepEqual(saves.at(-1),['mode',walkMode?'desktop':'stage']);
+    // The renderer is unfocused (e.g. Chat is active), but all native inputs work.
+    step();const before=[moves.length,pan.length,shots,mics,framings,presets.length];
+    const switches=()=>saves.filter(([op])=>op==='mode').length;
+    const n=switches();step(btn(0,3,5,10,12),[.5,-.8,.7,-.5],[0,.75]);
+    assert.deepEqual([moves.length,pan.length,shots,mics,framings,presets.length],before.map(v=>v+1));
+    step();step(btn(9));step(btn(9));assert.equal(switches(),n+1);
+    // Modal/popup blocks every input, including START, until released.
+    c.nativePadPaused=true;step();const blocked=[moves.length,pan.length,shots,mics,framings,presets.length];
+    step(btn(0,3,5,9,10,12),[.5,-.8,.7,-.5],[0,.75]);assert.equal(switches(),n+1);
+    assert.deepEqual([moves.length,pan.length,shots,mics,framings,presets.length],blocked);
+    c.nativePadPaused=false;step(btn(9));assert.equal(switches(),n+1);step();step(btn(9));assert.equal(switches(),n+2);
+    c.nativePadAt=-1000;step();step(btn(9));assert.equal(switches(),n+2);
+
 });

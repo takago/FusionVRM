@@ -159,7 +159,6 @@ class Window(QWebEngineView):
         m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.triggered.connect(self.toggle_autonomy)
         a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
         a=m.addAction('カーソル重ね時に受信文字数を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
-        m.addAction('テキスト対話…',self.open_text_input)
         touch=m.addAction('マウス接触反応（音声）');touch.setCheckable(True);touch.setChecked(self.touch_enabled);touch.triggered.connect(self.toggle_touch)
         m.addAction('マウス接触反応（音声）設定…',self.open_touch_settings)
         physics=m.addAction('マウス接触反応（揺れ）');physics.setCheckable(True);physics.setChecked(physics_settings(self.config)['enabled']);physics.triggered.connect(self.toggle_touch_physics)
@@ -187,6 +186,8 @@ class Window(QWebEngineView):
             a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
         cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
         self.populate_board_menu(m.addMenu('ボード表示'))
+        chat=getattr(self,'text_input',None)
+        a=m.addAction('チャット表示');a.setCheckable(True);a.setChecked(bool(chat and chat.isVisible()));a.triggered.connect(self.toggle_stage_chat)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('姿勢復元設定…',self.open_pose_recovery_settings)
         video_settings=board_settings()
@@ -345,11 +346,25 @@ class Window(QWebEngineView):
             actions[number]=action
         menu.addSeparator()
         group=menu.addAction('一括表示切替',self.toggle_board)
+        menu.addSeparator()
+        order=menu.addMenu('VRMとボードの前後関係')
+        order_group=QActionGroup(order);order_group.setExclusive(True)
+        order_actions={}
+        for front,label in ((False,'Boardを前面に表示'),(True,'VRMを前面に表示')):
+            item=order.addAction(label);item.setCheckable(True);order_group.addAction(item)
+            item.triggered.connect(lambda checked=False,v=front:self.set_board_avatar_front(v))
+            order_actions[front]=item
         def sync():
+            order_actions[bool(self.config.get('board_avatar_front',False))].setChecked(True)
             desired=self.board.desired_board_ids if self.board else set()
             for number,action in actions.items():action.setChecked(number in desired)
             group.setText('表示中のボードを一括非表示' if desired else '直前のボードを再表示（初回はBoard 1）')
         menu.aboutToShow.connect(sync);sync()
+    def set_board_avatar_front(self, enabled):
+        self.config['board_avatar_front']=bool(enabled)
+        self.save_view()
+        if self.board:self.board.sync_parent()
+
     def open_board_menu(self):
         if self.quitting:return
         menu=QMenu(self);self.populate_board_menu(menu)
@@ -736,7 +751,8 @@ class Window(QWebEngineView):
             return
         if not self.ctl.snapshot().get('ready'):return
         pad=self.stage_gamepad.poll()
-        paused=bool(not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget() or (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
+        # Chat is non-modal and does not own the native gamepad.
+        paused=bool(not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget())
         state=(pad,self.stage_gamepad.status,paused)
         now=time.monotonic()
         if state!=self._stage_pad or now-self._stage_pad_sent>=.25:
@@ -751,7 +767,8 @@ class Window(QWebEngineView):
         if op=='mode':
             # Explicit target is idempotent if duplicate bridge messages arrive.
             if value not in ('stage','desktop') or not self.desktop_stage:return
-            if not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget() or (getattr(self,'text_input',None) and self.text_input.isActiveWindow()):return
+            # Chat focus does not block gamepad controls; modal dialogs and popups do.
+            if not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget():return
             enabled=value=='stage'
             if enabled and not self.config.get('desktop_gamepad',True):return
             if enabled!=self.walk_mode:self.set_walk_mode(enabled)

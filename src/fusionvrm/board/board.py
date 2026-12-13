@@ -59,6 +59,7 @@ class MiniBrowser(QWidget):
         # independent browser process and the native transient parent.
         super().__init__(None, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self._overlay_parent_id=0
+        self._avatar_front=False
         self._watched_xid=0
         self._parent_sync_pending=False
         self._parent_events=None
@@ -199,6 +200,26 @@ class MiniBrowser(QWidget):
         self._overlay_parent_id=xid
         if self.isVisible():self.schedule_parent_sync()
 
+    def set_avatar_front(self, enabled):
+        """Select a regular Board below the always-on-top avatar, or its transient above it.
+
+        Changing native flags may unmap the widget; preserve its geometry,
+        desired visibility, content and media state. The WM controls stacking.
+        """
+        enabled=bool(enabled)
+        if QApplication.platformName()!='xcb' or enabled==self._avatar_front:return
+        visible=self.isVisible()
+        geometry=self.geometry()
+        self._avatar_front=enabled
+        flags=Qt.WindowType.FramelessWindowHint | (Qt.WindowType.Window if enabled else Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
+        self.setWindowFlags(flags)
+        self.setGeometry(geometry)
+        if self._overlay_parent_id:
+            publish_parent(int(self.winId()),0 if enabled else self._overlay_parent_id,'Board')
+        if visible and not self.suppressed:
+            self.show()
+            self.schedule_parent_sync()
+
     def remap_after_mode_change(self):
         """Re-map only requested panels after their parent changes window type.
 
@@ -212,7 +233,7 @@ class MiniBrowser(QWidget):
         # Install the actual parent before mapping, then repair any hint Qt
         # replaces during show. Let the WM place the transient; no restacking.
         if QApplication.platformName()=='xcb' and self._overlay_parent_id:
-            publish_parent(int(self.winId()),self._overlay_parent_id,'Board')
+            publish_parent(int(self.winId()),0 if getattr(self,'_avatar_front',False) else self._overlay_parent_id,'Board')
         self.show()
         self.schedule_parent_sync()
 
@@ -231,7 +252,7 @@ class MiniBrowser(QWidget):
                 from fusionvrm.ui.x11_parent_events import ParentHintEvents
                 self._parent_events=ParentHintEvents(self)
                 QApplication.instance().installNativeEventFilter(self._parent_events)
-            publish_parent(self._watched_xid,self._overlay_parent_id,'Board')
+            publish_parent(self._watched_xid,0 if getattr(self,'_avatar_front',False) else self._overlay_parent_id,'Board')
 
     def event(self,event):
         result=super().event(event)
