@@ -2,9 +2,9 @@
   "inputs": {
     "tools/renderer_manifest.py": "4faf0401d70809e9c47d227ca53661755c8e1d0af6443a80404ee74824874fad",
     "index.html": "ff03c36cc0cba5638b22aa847cf642619eb17b673da84ea03bf474d9703c46fc",
-    "package.json": "6e537388e891d6135d544a2da9842fcd225ed9adbab71b4d038127a77b27a772",
-    "package-lock.json": "648a1f3312af7216c057d63f1f816f505748bbbb62df1a7680bf08f554aa6bc1",
-    "renderer/avatar.js": "29b5168873825e656b02832935a8ef3d734929898197196b1158e9fe843ac5b7",
+    "package.json": "d58bd3ce812b44017f374166f970e394b560a8321be849da04e126f7e3d4ea49",
+    "package-lock.json": "fca5c55a5341fa9d73860bb2dc24949795764e6ef1bf1ad351cd3c7606c993a4",
+    "renderer/avatar.js": "006e99a5b634c7710ad7bb27f0b93696b6c047c7cf8a0f5af405d75a84d1e9ed",
     "renderer/camera_follow.js": "104d2aa847dca3caf0c1d223c0db5e1348e56f1f2ab15dad3fb88dc9a02f0b31",
     "renderer/camera_lens.js": "536dbddeaf89401d2aaa1aec5d3453ee23ebbd0fc20de3eb50f355b169ee2ea1",
     "renderer/camera_orbit.js": "de04188cdf5a7b6e1c665c34dad6863e99e4dcc47a21a3dae63c4076d9e76460",
@@ -34,8 +34,8 @@
     "renderer/walk-state.js": "58e0e10c2237f8e73ff8cc981f2cf9bea66a4351c0d4a1dc25dad2a858fc94e9"
   },
   "outputs": {
-    "assets/index-dQhhlQeu.js": "163e6a487c76ae1a74c5a28b03f365160bd5f2a00f2ab71ec15f0393e31abbe0",
-    "index.html": "9082a6a105cdc13429a475b28e44461522cda8079d8ef86500a16faa39bb307f",
+    "assets/index-BDD18EbT.js": "58c56c38f1d7d37e2185423fd2b8efe3be834be80e4ac04345c310c2c1d8f75d",
+    "index.html": "f882c220f53f31379239d65cce4e6dc673e377408174bb2d1400e124aa92d1d3",
     "licenses/@hono__node-server-2.1.11/LICENSE": "6895190430d809c4c57a7582ecc2f99acbc2ea39a5dfad20262a41d5b3e91733",
     "licenses/@modelcontextprotocol__sdk-1.32.2/LICENSE": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
     "licenses/@pixiv__three-vrm-3.5.4/LICENSE": "279ec82987aec7e72ecb9850bb704a87e352d577bc7581454c30f3551a88ea92",

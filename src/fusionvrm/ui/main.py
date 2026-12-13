@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QRect, QTimer
+from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QRect, QTimer, QEvent
 from PySide6.QtGui import QImage, QPixmap, QIcon, QColor, QCursor, QActionGroup, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox
 from PySide6.QtWebChannel import QWebChannel
@@ -56,8 +56,8 @@ class Window(QWebEngineView):
     music_requested = Signal(object)
     def __init__(self,ctl,config,auto_cfg,safe_view=False,glass_browser=False,free_window=True,desktop_stage=True):
         super().__init__();self.motion_test=None;self.lipsync_test=None;self.ctl=ctl;self.config=config;self.setWindowTitle('FusionVRM');self.setWindowFlags(Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.Tool);self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground);self.page().setBackgroundColor(QColor(0,0,0,0));self.resize(420,680);self.move(100,100)
-        if free_window and QApplication.platformName()=='xcb':
-            self.setWindowFlag(Qt.WindowType.X11BypassWindowManagerHint,True)
+        # Keep the transparent overlay under the desktop window manager.
+        # Input shaping is independent of the window stacking policy.
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,True)
         self.channel=QWebChannel(self.page());self.channel.registerObject('bridge',ctl.bridge);self.page().setWebChannel(self.channel)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.menu)
@@ -329,7 +329,11 @@ class Window(QWebEngineView):
         return self.board
     def toggle_board(self):
         if self.board and self.board.desired_visible:self.board.hide_board()
-        else:self.ensure_board().show_board()
+        else:self.ensure_board().show_board(activate=True)
+    def open_stage_board(self):
+        # Explicit UI action, unlike automatic MCP content presentation.
+        # Showing an existing Board never reloads its content.
+        self.ensure_board().show_board(activate=True)
     def open_board_test(self):
         self.ensure_board()
         show_dialog(cached_dialog(self, 'board_test', lambda: BrowserTest(self)))
@@ -418,9 +422,12 @@ class Window(QWebEngineView):
         if reason==QSystemTrayIcon.ActivationReason.Trigger:self.toggle_tray_visibility()
     def toggle_tray_visibility(self):
         self._tray_hidden=not self._tray_hidden
-        if self.board:self.board.set_suppressed(self._tray_hidden)
-        if self._tray_hidden:self.hide()
-        else:self.restore()
+        if self._tray_hidden:
+            if self.board:self.board.set_suppressed(True)
+            self.hide()
+        else:
+            self.restore()
+            if self.board:self.board.set_suppressed(False)
         self.refresh_feedback()
     def active_realtime(self):
         if self.realtime_dialog and self.realtime_dialog.transport:return self.realtime_dialog
@@ -552,6 +559,15 @@ class Window(QWebEngineView):
         super().moveEvent(e)
         if getattr(self,'board',None) is not None and not self._width_adjusting and not self.desktop_stage:self.board.follow(e.pos()-e.oldPos())
         if hasattr(self,'save_timer') and not self.quitting:self.save_timer.start(400)
+    def event(self,e):
+        result=super().event(e)
+        if e.type()==QEvent.Type.WinIdChange:
+            if not getattr(self,'quitting',False):
+                board=getattr(self,'board',None)
+                chat=getattr(self,'text_input',None)
+                if board is not None:QTimer.singleShot(0,board.sync_parent)
+                if chat is not None:QTimer.singleShot(0,chat.sync_overlay_parent)
+        return result
     def showEvent(self,e):
         super().showEvent(e)
         if getattr(self,'desktop_stage',False) and self.shape:
@@ -575,11 +591,6 @@ class Window(QWebEngineView):
         if d.exec():
             self.config['stage_options']={**lighting_options(self.config),**d.options()}
             self.send_view();self.save_view();self.refresh_feedback()
-    def raise_auxiliary_windows(self):
-        if self.quitting or self._tray_hidden:return
-        if self.board and self.board.desired_visible:self.board.raise_board()
-        chat=getattr(self,'text_input',None)
-        if chat and chat.isVisible():chat.raise_()
     def set_lighting_mode(self,mode):
         self.config['stage_options']={**lighting_options(self.config),'lightMode':mode}
         self.send_view();self.save_view()
@@ -597,9 +608,7 @@ class Window(QWebEngineView):
             self._stage_pad=None;self._stage_pad_sent=0.
             self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
         self.send_view()
-        # Keep the existing auxiliary windows; never recreate or reload them.
-        QTimer.singleShot(0,self.raise_auxiliary_windows)
-        QTimer.singleShot(150,self.raise_auxiliary_windows)
+        # The WM maintains transient panel ordering; no restacking on mode changes.
     def poll_stage_pad(self):
         if self.quitting:return
         if not self.walk_mode and not self.config.get('desktop_gamepad',True):
@@ -653,6 +662,10 @@ class Window(QWebEngineView):
                 if not isinstance(options,dict) or len(value)>16384:return
                 self.config['stage_options']={**options,**stroll_options(options)};self.save_timer.start(400)
             except (ValueError,TypeError):return
+        elif op=='board':
+            self.open_stage_board()
+        elif op=='chat':
+            self.open_text_input()
         elif op=='settings':
             self.menu(None)
         elif op=='image':
@@ -924,7 +937,7 @@ class Window(QWebEngineView):
 
 def main(argv=None):
     faulthandler.enable()
-    p=argparse.ArgumentParser();p.add_argument('--model',type=Path);p.add_argument('--no-download',action='store_true',help=argparse.SUPPRESS);p.add_argument('--port',type=int,default=None);p.add_argument('--no-monitor',action='store_true',help='disable PC audio monitoring for this run');p.add_argument('--safe-view',action='store_true',help='start with basic geometry and disable native X11 input shaping for diagnosis');p.add_argument('--glass-browser',action=argparse.BooleanOptionalAction,default=True,help='translucent browser surface (default: enabled; --no-glass-browser for opaque fallback)');p.add_argument('--free-window',action=argparse.BooleanOptionalAction,default=True,help='X11: bypass window manager placement constraints (default: enabled)');p.add_argument('--compact-window',action='store_true',help='use legacy compact avatar window');a=p.parse_args(argv)
+    p=argparse.ArgumentParser();p.add_argument('--model',type=Path);p.add_argument('--no-download',action='store_true',help=argparse.SUPPRESS);p.add_argument('--port',type=int,default=None);p.add_argument('--no-monitor',action='store_true',help='disable PC audio monitoring for this run');p.add_argument('--safe-view',action='store_true',help='start with basic geometry and disable native X11 input shaping for diagnosis');p.add_argument('--glass-browser',action=argparse.BooleanOptionalAction,default=True,help='translucent browser surface (default: enabled; --no-glass-browser for opaque fallback)');p.add_argument('--free-window',action=argparse.BooleanOptionalAction,default=True,help='X11: desktop-sized transparent avatar (default: enabled; --no-free-window selects compact placement)');p.add_argument('--compact-window',action='store_true',help='use legacy compact avatar window');a=p.parse_args(argv)
     if not (ROOT/'dist/index.html').exists():p.error('run npm install && npm run build first')
     auto_cfg=read_config()
     config=read_gui_config(CONFIG);app=QApplication([]);app.setApplicationName('FusionVRM');app.setWindowIcon(QIcon(str(ROOT/'assets/fusionvrm.png')));app.setApplicationVersion((ROOT/'VERSION').read_text().strip());app.setQuitOnLastWindowClosed(False);c=Controller(auto_cfg);profile=migrate(config);initial=a.model or (model_path(profile['vrm']) if profile['vrm'] else None)

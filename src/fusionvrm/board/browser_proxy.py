@@ -23,7 +23,7 @@ class BrowserProxy(QObject):
     def geometry(self): return self.owner.browser_geometry()
     def send(self,op,**kw):
         if self.process.state()==QProcess.ProcessState.NotRunning:
-            if op in ('hide','follow','quit','suppress','music_state','raise'): return
+            if op in ('hide','follow','quit','suppress','music_state','raise','parent'): return
             self.buffer=b''
             env=QProcessEnvironment.systemEnvironment()
             package_parent=str(Path(__file__).resolve().parents[2])
@@ -44,7 +44,11 @@ class BrowserProxy(QObject):
             if hasattr(self.owner,'media'):self.owner.media.set_board(None)
         if op in ('navigate','html','show','media'):self.desired_visible=True
         elif op=='hide':self.desired_visible=False
+        # Pass the parent's native ID, not an X11 stacking command.
+        kw['overlay_window']=int(self.owner.winId())
         self.process.write((json.dumps(dict(op=op,geometry=self.geometry(),suppressed=self.suppressed,**kw),ensure_ascii=True)+'\n').encode())
+    def sync_parent(self):
+        self.send('parent')
     def read(self):
         self.buffer+=bytes(self.process.readAllStandardOutput())
         while b'\n' in self.buffer:
@@ -151,9 +155,9 @@ class BrowserProxy(QObject):
     def set_suppressed(self,value):
         self.suppressed=bool(value)
         if self.process.state()!=QProcess.ProcessState.NotRunning:self.send('suppress')
-    def show_board(self):self.send('show')
+    def show_board(self, *, activate=False):self.send('show',activate=bool(activate))
     def raise_board(self):
-        if self.desired_visible and not self.suppressed:self.send('raise')
+        if self.desired_visible and not self.suppressed:self.show_board(activate=True)
     def hide_board(self):self.cancel_remote();self.send('hide')
     def reset_position(self):self.send('reset')
     def follow(self,delta):self.send('follow',delta=[delta.x(),delta.y()])

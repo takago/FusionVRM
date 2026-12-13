@@ -8,6 +8,7 @@ from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
 from fusionvrm.ui.chat_geometry import bubble_width
 from fusionvrm.ui.window_controls import CornerGrip, position_grips
+from fusionvrm.ui.x11_transient import publish_parent
 from fusionvrm.board.icons import vector_icon
 from fusionvrm.ui.chat_style import chat_palette, chat_stylesheet, normalize_opacity
 
@@ -181,8 +182,18 @@ class TextInput(QDialog):
     def resize_entry(self):
         height=max(55,min(160,round(self.entry.document().size().height()*self.entry.fontMetrics().lineSpacing()+14)))
         self.entry.setFixedHeight(height)
+    def sync_overlay_parent(self):
+        if QApplication.platformName()=='xcb' and self.isVisible():
+            publish_parent(int(self.winId()),int(self.window.winId()),'Chat')
+    def event(self,event):
+        result=super().event(event)
+        if event.type()==QEvent.Type.WinIdChange and hasattr(self,'window') and self.isVisible():
+            QTimer.singleShot(0,self.sync_overlay_parent)
+        return result
     def showEvent(self,event):
         super().showEvent(event)
+        # QWidget showEvent precedes native mapping; publish after it completes.
+        QTimer.singleShot(0,self.sync_overlay_parent)
         feedback=getattr(self.window,'_tray_feedback',None)
         if feedback is not None:self.set_tray_feedback(*feedback)
         self.timer.start();self.refresh();self.scroll_latest();self.entry.setFocus()

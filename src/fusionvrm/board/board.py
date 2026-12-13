@@ -1,8 +1,10 @@
 """Isolated browser surface. All Qt operations run on the GUI thread."""
 import re
+import sys
 from fusionvrm.board.settings import board_settings
 from fusionvrm.board.icons import vector_icon
 from fusionvrm.ui.window_controls import CornerGrip, position_grips
+from fusionvrm.ui.x11_transient import publish_parent
 from collections import deque
 from PySide6.QtCore import Qt, QUrl, QTimer, QEvent, QRect, QSize
 from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence
@@ -53,7 +55,13 @@ class BoardPage(QWebEnginePage):
 class MiniBrowser(QWidget):
     """Native floating browser. No screen capture or synthetic browser input."""
     def __init__(self, owner, glass=False):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        # Match Chat's non-modal dialog window type, while retaining this
+        # independent browser process and the native transient parent.
+        super().__init__(None, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        self._overlay_parent_id=0
+        self._watched_xid=0
+        self._parent_sync_pending=False
+        self._parent_events=None
         self.owner = owner
         self.glass = glass
         self.active = False
@@ -149,6 +157,8 @@ class MiniBrowser(QWidget):
         self.status = '未表示'
         self.revision = 0
         self.source_kind = 'empty'
+        # In the isolated board process, only explicit clicks inside this panel
+        # request keyboard focus. Automatic Board display does not steal focus.
         self.handle.installEventFilter(self)
         self.geometry_settings=board_settings()
         self.geometry_timer=QTimer(self);self.geometry_timer.setSingleShot(True);self.geometry_timer.setInterval(300);self.geometry_timer.timeout.connect(self.save_board_geometry)
@@ -156,6 +166,45 @@ class MiniBrowser(QWidget):
         saved=self.geometry_settings.value('geometry')
         if isinstance(saved,QRect) and saved.width()>=320 and saved.height()>=210 and any(screen.availableGeometry().intersected(saved).width()>=80 and screen.availableGeometry().intersected(saved).height()>=40 for screen in QApplication.screens()):
             self.setGeometry(saved);self._positioned=True
+
+    def set_overlay_parent(self, xid):
+        """Remember the actual avatar XID passed through the existing IPC."""
+        if QApplication.platformName()!='xcb':return
+        xid=int(xid)
+        if xid==self._overlay_parent_id:return
+        self._overlay_parent_id=xid
+        if self.isVisible():self.schedule_parent_sync()
+
+    def schedule_parent_sync(self):
+        # One queued call per event batch, not a repeating timer. Qt may
+        # overwrite the X11 hint during its own show/activation processing.
+        if self._parent_sync_pending or not self.isVisible():return
+        self._parent_sync_pending=True
+        QTimer.singleShot(0,self.sync_overlay_parent)
+
+    def sync_overlay_parent(self):
+        self._parent_sync_pending=False
+        if QApplication.platformName()=='xcb' and self.isVisible() and self._overlay_parent_id:
+            self._watched_xid=int(self.winId())
+            if self._parent_events is None:
+                from fusionvrm.ui.x11_parent_events import ParentHintEvents
+                self._parent_events=ParentHintEvents(self)
+                QApplication.instance().installNativeEventFilter(self._parent_events)
+            publish_parent(self._watched_xid,self._overlay_parent_id,'Board')
+
+    def event(self,event):
+        result=super().event(event)
+        if event.type()==QEvent.Type.WinIdChange and getattr(self,'_overlay_parent_id',0) and self.isVisible():
+            self.schedule_parent_sync()
+        return result
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.schedule_parent_sync()
+
+    def hideEvent(self,event):
+        self._watched_xid=0
+        super().hideEvent(event)
 
     def appearance(self, opacity, frame):
         opacity=max(0,min(100,int(opacity)))
@@ -239,33 +288,48 @@ class MiniBrowser(QWidget):
 
     def follow(self, delta):
         if self._positioned:
-            self.move(self.pos() + delta)
+            target=self.pos()+delta
+            # Keep the drag header reachable if avatar dragging would move it off-screen.
+            areas=[screen.availableGeometry() for screen in QApplication.screens()]
+            header=QRect(target.x(),target.y(),self.width(),min(30,self.height()))
+            if areas and not any(area.intersected(header).width()>=min(80,self.width()) and area.intersected(header).height()>=min(20,header.height()) for area in areas):
+                area=self.owner.screen().availableGeometry()
+                target.setX(max(area.left(),min(target.x(),area.right()-min(self.width(),area.width())+1)))
+                target.setY(max(area.top(),min(target.y(),area.bottom()-min(self.height(),area.height())+1)))
+            self.move(target)
 
     def set_suppressed(self,value):
         value=bool(value)
         if self.suppressed==value:return
         self.suppressed=value
         if value:
-            desired=self.desired_visible
-            self.hide_board()
-            self.desired_visible=desired
+            self.hide_board(preserve_desired=True,reason='suppressed')
         elif self.desired_visible:self.show_board()
 
-    def show_board(self):
+    def show_board(self, *, activate=False):
         self.desired_visible=True
         if self.suppressed:return
         if not self._positioned:
             self.reset_position()
         self.active = True
+        newly_visible=not self.isVisible()
         self.show()
+        # Defer until Qt completes mapping, just like Chat. Also recheck
+        # after an explicit activation of an already visible Board.
+        if newly_visible or activate:self.schedule_parent_sync()
         self.page().setVisible(True)
         self.page().setAudioMuted(self.source_kind=='media')
-        self.raise_()
+        if newly_visible or activate:self.raise_()
+        # Only an explicit user action requests focus. Content updates and
+        # tray restoration retain the non-activating presentation policy.
+        if activate:self.activateWindow()
         if self.source_kind=='media' and self.media_panel:self.media_panel.schedule_video()
         self.owner.board_layout(True)
 
-    def hide_board(self):
-        self.desired_visible=False
+    def hide_board(self,checked=False,*,preserve_desired=False,reason='user'):
+        # Qt clicked(bool) may supply checked; only explicit suppression preserves intent.
+        if self.active:print('Board: hide requested ('+reason+')',file=sys.stderr,flush=True)
+        if not preserve_desired:self.desired_visible=False
         self.save_board_geometry()
         self._drag_offset = None
         self.active = False
@@ -370,6 +434,9 @@ class MiniBrowser(QWidget):
         self.hide_board()
 
     def shutdown(self):
+        if self._parent_events is not None:
+            QApplication.instance().removeNativeEventFilter(self._parent_events)
+            self._parent_events=None
         self.handle.removeEventFilter(self)
         self.page().setAudioMuted(True)
         self.view.stop()

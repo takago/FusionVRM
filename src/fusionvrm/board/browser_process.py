@@ -25,6 +25,7 @@ class Commands(QObject):
     def __init__(self,app,relay=None):
         super().__init__(); self.app=app; self.owner=Owner(); self.board=None; self.relay=relay; self.load_request=None
         self.received.connect(self.run)
+        self.overlay_window=0
     def run(self,line):
         d={}
         try:
@@ -33,6 +34,8 @@ class Commands(QObject):
                 if self.board: self.board.hide_board(); self.board.view.stop()
                 self.app.quit(); return
             if 'geometry' in d: self.owner.geometry=d['geometry']
+            if 'overlay_window' in d:self.overlay_window=int(d['overlay_window']) if QApplication.platformName()=='xcb' else 0
+            if op=='parent' and self.board is None:return
             if op.startswith('board_get_'):
                 self.read_board(d); return
             if self.board is None:
@@ -49,6 +52,8 @@ class Commands(QObject):
                 print('browser: native surface created',file=sys.stderr,flush=True)
                 self.board.view.loadFinished.connect(self.loaded)
             b=self.board
+            b.set_overlay_parent(self.overlay_window)
+            if op=='parent':return
             if op=='music_state':
                 b.update_music_controls(d['music_id'],d['music_seq'],d['state']);return
             b.set_suppressed(d.get('suppressed',False))
@@ -76,10 +81,10 @@ class Commands(QObject):
                 if self.load_request is not None:send(request=self.load_request,report={'ok':False,'accepted':True,'error':'media replaced pending page'})
                 self.load_request=None;b.media(d['path'],d['kind'],d['media_id'],d.get('name'))
             elif op=='suppress':pass
-            elif op=='show': b.show_board()
+            elif op=='show': b.show_board(activate=d.get('activate') is True)
             elif op=='raise':
                 if b.active and b.desired_visible and not b.suppressed:b.raise_()
-            elif op=='hide': b.hide_board()
+            elif op=='hide': b.hide_board(reason='IPC')
             elif op=='appearance': b.appearance(d['opacity'],d['frame'])
             elif op=='reset': b.reset_position()
             elif op=='follow': b.follow(QPoint(*d['delta']))

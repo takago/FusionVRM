@@ -70,7 +70,7 @@ function stageCapture(){
 function stageAction(op,value){
     switch(op){case 'mask':lastMask=-100;break;case 'options':stageChange(value,true);break;
     case 'home':stageRecenter();break;case 'camera':stagePreset(value);break;case 'capture':interruptStroll();stageCapture();break;case 'folder':interruptStroll();bridge?.openGeneratedFolder();break;
-    case 'board':interruptStroll();bridge?.toggleBoard();break;case 'chat':interruptStroll();bridge?.openTextInput();break;
+    case 'board':case 'chat':interruptStroll();bridge?.stageAction(op,'');break;
     case 'exit':stageKeys.clear();bridge?.stageAction('exit','');break;case 'settings':case 'image':interruptStroll();bridge?.stageAction(op,'');break;}
 }
 function manualStop(immediate=true){if(manualWalking){if(immediate)endWalk();else walker?.brake();}}
