@@ -1,5 +1,6 @@
 import unittest, json, asyncio, base64
-from fusionvrm.realtime.realtime_client import DEFAULTS, endpoint, session_update, Transport
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS, endpoint, session_update
 class TestRealtime(unittest.TestCase):
     def test_endpoint(self):
         self.assertEqual(endpoint('wss://example.org/v1/realtime?model=old','a b'),'wss://example.org/v1/realtime?model=a+b')
@@ -21,7 +22,7 @@ class TestRealtime(unittest.TestCase):
         asyncio.run(run())
 
     def test_text_session_and_turn(self):
-        from fusionvrm.realtime.realtime_client import text_turn
+        from fusionvrm.realtime.protocol import text_turn
         session=session_update({**DEFAULTS,'text_test':True})['session']
         self.assertIsNone(session['audio']['input']['turn_detection'])
         self.assertEqual(session['output_modalities'],['text'])
@@ -35,7 +36,7 @@ class TestRealtime(unittest.TestCase):
         import os
         from unittest.mock import patch
         from websockets.exceptions import InvalidProxyStatus
-        from fusionvrm.realtime.realtime_client import connection_error
+        from fusionvrm.realtime.protocol import connection_error
         from websockets.asyncio.server import serve
         async def run():
             requests=[]

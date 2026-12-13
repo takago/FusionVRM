@@ -5,7 +5,8 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from fusionvrm.motion.autonomous import Autonomous, Segmenter, DEFAULTS
+from fusionvrm.motion.autonomous import Autonomous, Segmenter
+from fusionvrm.core.config_store import DEFAULTS
 
 class RealtimeAutonomyTest(unittest.TestCase):
     def test_switch_and_invalidation(self):

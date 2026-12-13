@@ -54,7 +54,8 @@ def test_camera_tool_is_temporary_and_repeated_call_is_not_executed():
     import asyncio,json
     from concurrent.futures import Future
     from websockets.asyncio.server import serve
-    from fusionvrm.realtime.realtime_client import Transport,DEFAULTS,text_turn
+    from fusionvrm.realtime.realtime_client import Transport
+    from fusionvrm.realtime.protocol import DEFAULTS, text_turn
     from fusionvrm.mcp.realtime_tools import LocalTools
 
     class Registry:
@@ -123,7 +124,8 @@ def test_camera_voice_turn_waits_for_deletion_and_preserves_manual_attachment():
     import asyncio,json
     from concurrent.futures import Future
     from websockets.asyncio.server import serve
-    from fusionvrm.realtime.realtime_client import Transport,DEFAULTS
+    from fusionvrm.realtime.realtime_client import Transport
+    from fusionvrm.realtime.protocol import DEFAULTS
     from fusionvrm.mcp.realtime_tools import LocalTools
     class Registry:
         async def list_tools(self):return []

@@ -2,7 +2,7 @@ import threading
 import unittest
 from unittest.mock import patch
 from fusionvrm.audio.calibration import (quick_candidates,evaluate,screening_samples,recommended,ranked_results,generate_phrases,PARAMS)
-from fusionvrm.realtime.realtime_client import DEFAULTS
+from fusionvrm.realtime.protocol import DEFAULTS
 from fusionvrm.realtime.realtime_preferences import preferences
 
 class Calibration224Tests(unittest.TestCase):

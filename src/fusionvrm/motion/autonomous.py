@@ -14,8 +14,8 @@ from collections import deque
 from pathlib import Path
 from urllib.request import Request
 from fusionvrm.network.backend_http import read_backend
-from fusionvrm.core.config_store import (DEFAULTS, REASONING_EFFORTS, read_config, motion_config,
-                          check_url, validate_reasoning_effort)
+from fusionvrm.core.config_store import check_url, validate_reasoning_effort
+from fusionvrm.core.config_store import motion_config as _motion_config
 from fusionvrm.motion.motion_policy import MotionPolicy
 
 from fusionvrm.core.paths import RESOURCES as ROOT
@@ -192,7 +192,7 @@ class Autonomous:
                     temp=temporary_motion_dir(prefix='fusionvrm-auto-')
                     try:
                         t=time.monotonic()
-                        r=self.ctl.text_motion.generate(prompt,duration,override=motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,autonomous=True)
+                        r=self.ctl.text_motion.generate(prompt,duration,override=_motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,autonomous=True)
                         self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
                     except Exception as exc:
                         self.log('生成失敗: '+str(exc)[:200])

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {HorizontalCameraFollow,transferSwayOffset} from '../renderer/camera_follow.js';
-import {orbitPoint,orbitOffset} from '../renderer/camera_orbit.js';
+import {orbitPoint,orbitOffset,zoomTarget} from '../renderer/camera_orbit.js';
 import {frameFor,interpolateFrame} from '../renderer/framing.js';
 import {stageProjection} from '../renderer/desktop_stage.js';
 import {perspectiveLens,subjectDepthOffset} from '../renderer/camera_lens.js';
@@ -64,7 +64,7 @@ function context(framing='full',activeHip=false){
     const position=new V(2,0,-3),hip={position:new V(.25,.9,-.6),parent:null};
     const camera={position:new V(),look:null,setViewOffset(){},clearViewOffset(){},lookAt(x,y,z){this.look=v(x,y,z);},updateMatrixWorld(){},getWorldDirection(out){const d=sub(this.look,this.position),n=Math.hypot(d.x,d.y,d.z);return out.set(d.x/n,d.y/n,d.z/n);}};
     const c={strolling:false,interruptStroll(){},strollSchedule:{reset(){}},desktopPadDirty:false,desktopPadLastMove:0,performance:{now:()=>1},light:{position:new V(),target:{position:new V(),updateMatrixWorld(){}}},saveDesktopPadCamera(){},vrm:{humanoid:{getNormalizedBoneNode(){return hip;}}},avatarRoot:{position,localToWorld(p){return p.add(position);},updateMatrixWorld(){}},motionHipRest:activeHip?new V(0,.9,0):null,hip,camera,THREE:{Vector3:V,MathUtils:{degToRad:x=>x*Math.PI/180}},
-        cameraFollow:new HorizontalCameraFollow(),cameraOrbitOffset:new V(.3,.1,-.4),hudReference:new V(),center:new V(.05,.85,.08),currentFrame:null,frameTransition:null,bounds:{min:{y:0},max:{y:1.7}},framingBottom:{hips:.85,chest:1.25},framing,frameHeight:1.7,scale:1,cameraZoom:1.3,cameraYaw:42,cameraPitch:-7,cameraSway:4,walkYawBias:0,walkMode:false,stageSettings:{follow:true},stageTarget:new V(),stageFollowPos:new V(),stageDesktopOffset:new V(),stageFrame:null,stageLayout:'initial',stageYaw:0,stagePitch:0,stageZoom:1,stageView:'free',stageViewport:null,stageKeys:new Set(),oldButtons:[],nativePad:null,stage:{configure(){},update(){}},stageBar:{show(on){c.stageShown=on;},view(){},position(){}},renderer:{domElement:{focus(){}}},stageShown:false,destination:{visible:false},touchPhysics:{cancel(){}},endWalk(){},idleReturnRevision:0,lastMask:0,innerWidth:3840,innerHeight:1080,desktopStage:true,anchorX:2900,anchorY:620,avatarHeight:680,projectionKey:'',time:0,frameFor,interpolateFrame,stageProjection,perspectiveLens,subjectDepthOffset,orbitPoint,orbitOffset,transferSwayOffset};
+        cameraFollow:new HorizontalCameraFollow(),cameraOrbitOffset:new V(.3,.1,-.4),hudReference:new V(),center:new V(.05,.85,.08),currentFrame:null,frameTransition:null,bounds:{min:{y:0},max:{y:1.7}},framingBottom:{hips:.85,chest:1.25},framing,frameHeight:1.7,scale:1,cameraZoom:1.3,cameraYaw:42,cameraPitch:-7,cameraSway:4,walkYawBias:0,walkMode:false,stageSettings:{follow:true},stageTarget:new V(),stageFollowPos:new V(),stageDesktopOffset:new V(),stageFrame:null,stageLayout:'initial',stageYaw:0,stagePitch:0,stageZoom:1,stageView:'free',stageViewport:null,stageKeys:new Set(),oldButtons:[],nativePad:null,stage:{configure(){},update(){}},stageBar:{show(on){c.stageShown=on;},view(){},position(){}},renderer:{domElement:{focus(){}}},stageShown:false,folderButton:{hidden:false},destination:{visible:false},touchPhysics:{cancel(){}},endWalk(){},idleReturnRevision:0,lastMask:0,innerWidth:3840,innerHeight:1080,desktopStage:true,anchorX:2900,anchorY:620,avatarHeight:680,projectionKey:'',time:0,frameFor,interpolateFrame,stageProjection,perspectiveLens,subjectDepthOffset,orbitPoint,orbitOffset,zoomTarget,transferSwayOffset};
     runInNewContext(code+'\nfit();',c);return c;
 }
 for(const framing of ['full','upper','bust'])for(const activeHip of [false,true])test(`actual renderer: ${framing}, active VRMA=${activeHip}, no projection jump`,()=>{
@@ -76,13 +76,13 @@ for(const framing of ['full','upper','bust'])for(const activeHip of [false,true]
     const relative=()=>[sub(c.camera.position,current()),sub(c.camera.look,current())];
     const before=relative();call('setWalkMode(true)');close(current(),v());
     relative().forEach((p,i)=>close(p,before[i]));assert.equal(c.cameraPitch,-7);assert.equal(c.cameraZoom,1.3);
-    assert.equal(c.stageShown,true);assert.equal(c.cameraSway,0);assert.equal(c.walkYawBias,4);
+    assert.equal(c.stageShown,true);assert.equal(c.folderButton.hidden,true);assert.equal(c.cameraSway,0);assert.equal(c.walkYawBias,4);
     c.avatarRoot.position.x+=1.7;c.avatarRoot.position.z-=2;call('fit()');relative().forEach((p,i)=>close(p,before[i]));
     c.stageSettings.follow=false;const eye={...c.camera.position},look={...c.camera.look};
     c.avatarRoot.position.x+=.5;call('fit()');close(c.camera.position,eye);close(c.camera.look,look);
     // Change stage camera drastically: returning to desktop now preserves it.
     c.stageYaw=180;c.stagePitch=89.9;c.stageZoom=.6;call('fit()');
-    const stageRelative=relative();call('setWalkMode(false)');relative().forEach((p,i)=>close(p,stageRelative[i]));assert.equal(c.stageShown,false);
+    const stageRelative=relative();call('setWalkMode(false)');relative().forEach((p,i)=>close(p,stageRelative[i]));assert.equal(c.stageShown,false);assert.equal(c.folderButton.hidden,false);
     assert.equal(c.cameraPitch,89.9);assert.equal(c.cameraZoom,.6);
     c.stageSettings.follow=true; c.avatarRoot.position.x+=.1;c.avatarRoot.position.z+=.2;call('fit()');relative().forEach((p,i)=>close(p,stageRelative[i]));
     for(let i=0;i<20;i++){call('setWalkMode(true);setWalkMode(false)');relative().forEach((p,i)=>close(p,stageRelative[i]));}
@@ -114,4 +114,67 @@ test('actual renderer: framing and zoom preserve portrait orbit radius across mo
         const fov=c.camera.fov;call('setWalkMode(true)');assert.ok(Math.abs(c.camera.fov-fov)<1e-9);assert.ok(Math.abs(distance()-base)<1e-9);
         call('setWalkMode(false)');assert.ok(Math.abs(c.camera.fov-fov)<1e-9);assert.ok(Math.abs(distance()-base)<1e-9);
     }
+});
+
+// A displaced character must stay at the same camera-space coordinates during
+// a stage orbit, even with follow disabled or after camera pan. Check the eye
+// as well as the look target (not just the angle variables).
+function cameraCoordinates(point,origin,yaw,pitch){
+    const a=yaw*Math.PI/180,b=pitch*Math.PI/180;
+    const d=sub(point,origin),cy=Math.cos(a),sy=Math.sin(a),cp=Math.cos(b),sp=Math.sin(b);
+    return v(d.x*cy-d.z*sy,-d.x*sy*sp+d.y*cp-d.z*cy*sp,d.x*sy*cp+d.y*sp+d.z*cy*cp);
+}
+for(const follow of [false,true])for(const activeHip of [false,true])test(`stage orbit: off-centre avatar, follow=${follow}, active VRMA=${activeHip}`,()=>{
+    const c=context('full',activeHip),call=s=>runInNewContext(s,c);
+    call('setWalkMode(true)');c.stageSettings.follow=follow;
+    // Simulate a displaced avatar and independent camera pan.
+    c.avatarRoot.position.x+=2;c.avatarRoot.position.z-=1.4;call('fit()');
+    c.stageTarget.x-=.8;c.stageTarget.y+=.3;c.stageTarget.z+=.6;call('fit()');
+    const pivot=()=>call('avatarPivot(frameTarget(currentFrame))');
+    const coordinates=origin=>cameraCoordinates(pivot(),origin,c.stageYaw,c.stagePitch);
+    const beforeEye=coordinates(c.camera.position),beforeLook=coordinates(c.camera.look);
+    for(const [yaw,pitch] of [[90,0],[180,30],[270,-50],[360,89.9],[42,-7]]){
+        call(`setStageOrbitAngles(${yaw},${pitch});fit()`);
+        close(coordinates(c.camera.look),beforeLook);
+        close(coordinates(c.camera.position),beforeEye);
+    }
+    const look={...c.camera.look};call('setStageOrbitAngles(stageYaw,stagePitch);fit()');close(c.camera.look,look);
+});
+
+test('stage orbit consumes pending follow movement exactly once',()=>{
+    const a=context(),b=context();
+    for(const c of [a,b]){runInNewContext('setWalkMode(true)',c);c.avatarRoot.position.x+=1.2;c.avatarRoot.position.z-=.6;}
+    runInNewContext('fit();setStageOrbitAngles(123,25);fit()',a);
+    runInNewContext('setStageOrbitAngles(123,25);fit()',b);
+    close(a.camera.look,b.camera.look);close(a.camera.position,b.camera.position);
+});
+
+test('stage mouse and common view-angle paths both use avatar orbit',()=>{
+    assert.match(src,/function setViewAngles\(yaw,pitch,zoom\)\{if\(walkMode\)\{setStageOrbitAngles\(yaw,pitch\)/);
+    assert.match(src,/else if\(walkMode\)\{cameraMove=null;middleTravel\+=.*?setStageOrbitAngles\(stageYaw-/);
+    const c=context();runInNewContext('setWalkMode(true)',c);
+    runInNewContext(fn('function setViewAngles(','function stagePreset(')+'\nsetViewAngles(90,30,1.5);fit()',c);
+    assert.equal(c.stageYaw,90);assert.equal(c.stagePitch,30);assert.equal(c.stageZoom,1.5);
+});
+
+// Project the actual framing pivot in the camera's image plane; the off-axis
+// viewport adds a constant independent of the focal length.
+function projectedPivot(c){
+    const p=runInNewContext('avatarPivot(frameTarget(currentFrame))',c);
+    const yaw=c.stageYaw*Math.PI/180,pitch=c.stagePitch*Math.PI/180;
+    const d=sub(p,c.camera.position),cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+    const z=-(d.x*sy*cp+d.y*sp+d.z*cy*cp),f=1/Math.tan(c.camera.fov*Math.PI/360);
+    return v(f*(d.x*cy-d.z*sy)/z,f*(-d.x*sy*sp+d.y*cp-d.z*cy*sp)/z,z);
+}
+for(const follow of [true,false])for(const activeHip of [false,true])test(`stage zoom anchors the avatar (follow=${follow}, VRMA=${activeHip})`,()=>{
+    const c=context('upper',activeHip),call=s=>runInNewContext(s,c);
+    call('setWalkMode(true)');c.stageSettings.follow=follow;
+    c.avatarRoot.position.x+=1.2;c.avatarRoot.position.z-=.6;
+    call('fit();setStageOrbitAngles(110,35);fit()');
+    // Also exercise a panned view rather than only a centered subject.
+    c.stageTarget.x+=.4;c.stageTarget.y-=.3;call('fit()');
+    const before=projectedPivot(c),original={...c.stageTarget},oldFov=c.camera.fov,oldZoom=c.stageZoom;
+    call('setStageZoom(2);fit()');close(projectedPivot(c),before);assert.ok(c.camera.fov<oldFov);
+    call('setStageZoom(.5);fit()');close(projectedPivot(c),before);assert.ok(c.camera.fov>oldFov);
+    c.oldZoom=oldZoom;call('setStageZoom(oldZoom);fit()');close(projectedPivot(c),before);close(c.stageTarget,original);
 });

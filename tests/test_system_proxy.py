@@ -44,7 +44,8 @@ class TestProxy(unittest.TestCase):
         with self.assertRaises(ValueError): self.resolve(Proxy(Types.HttpCachingProxy))
         self.assertIsNone(self.resolve(Proxy(Types.HttpCachingProxy),Proxy(Types.NoProxy))[0])
     def test_transport_uses_qt_selection(self):
-        from fusionvrm.realtime.realtime_client import Transport, DEFAULTS
+        from fusionvrm.realtime.realtime_client import Transport
+        from fusionvrm.realtime.protocol import DEFAULTS
         with patch('fusionvrm.realtime.realtime_client.resolve_proxy',return_value=(None,'Qt direct')) as resolve:
             t=Transport({**DEFAULTS,'url':self.url,'model':'test'},'key',lambda *a:None,lambda *a:None)
         self.assertIsNone(t.proxy);resolve.assert_called_once_with(t.url)

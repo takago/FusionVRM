@@ -6,7 +6,9 @@ import unittest
 from collections import deque
 from websockets.asyncio.server import serve
 from fusionvrm.audio.chat_capture import ChatCapture
-from fusionvrm.realtime.realtime_client import DEFAULTS, Outbox, Transport
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
+from fusionvrm.realtime.outbox import Outbox
 
 class CaptureTests(unittest.TestCase):
     def test_capture_worker_continuous_and_ready_gate(self):

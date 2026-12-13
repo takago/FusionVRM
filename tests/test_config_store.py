@@ -45,10 +45,3 @@ class ConfigStoreTests(unittest.TestCase):
             self.assertEqual(motion_config(cfg)['duration'], 4.0)
             self.assertEqual(cfg['mcp']['host'], '127.0.0.1')
             self.assertEqual(path.read_text(encoding='utf-8'), text)
-
-    def test_legacy_config_imports(self):
-        import fusionvrm.motion.autonomous as autonomous
-        import fusionvrm.realtime.realtime_preferences as realtime_preferences
-        self.assertIs(autonomous.read_config, read_config)
-        self.assertIs(autonomous.motion_config, motion_config)
-        self.assertIs(realtime_preferences.write_config, write_config)

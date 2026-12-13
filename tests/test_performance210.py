@@ -29,7 +29,7 @@ def test_mask_cache_retries_after_shape_reset_resize_and_native_failure():
     scale=Mock(side_effect=scaled_rects)
     apply=method('src/fusionvrm/ui/main.py','Window','apply_mask',{'json':json,'time':SimpleNamespace(monotonic=lambda:10),'scaled_rects':scale})
     shape=Mock();shape.apply.return_value=True
-    w=SimpleNamespace(shape=shape,view_cfg={'input_shape':True},quitting=False,isVisible=lambda:True,_width_adjusting=False,_mask_resume_at=0,desktop_stage=True,shape_key=None,winId=lambda:1,devicePixelRatioF=lambda:1,width=lambda:100,height=lambda:200)
+    w=SimpleNamespace(shape=shape,view_cfg={'input_shape':True},quitting=False,isVisible=lambda:True,_width_adjusting=False,_mask_resume_at=0,desktop_stage=True,walk_mode=False,shape_key=None,winId=lambda:1,devicePixelRatioF=lambda:1,width=lambda:100,height=lambda:200)
     raw=json.dumps({'width':10,'height':10,'rects':[[1,1,2,3]],'body_rects':[[1,1,2,3]]})
     apply(w,raw);apply(w,raw);assert scale.call_count==1;assert shape.apply.call_count==1
     assert w.body_mask==(10,10,[[1,1,2,3]])

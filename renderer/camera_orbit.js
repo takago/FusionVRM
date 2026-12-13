@@ -30,3 +30,18 @@ export function orbitOffset(target,offset,pivot,oldYaw,oldPitch,newYaw,newPitch)
     for(let i=0;i<3;i++)for(const k of ['x','y','z'])result[k]+=coordinates[i]*next[i][k];
     return result;
 }
+
+// Compensate the optical magnification with a translation in the camera's
+// image plane. Depth, view direction and portrait-lens distance stay fixed.
+// The avatar pivot retains its pixel position even with an off-axis projection.
+export function zoomTarget(target,pivot,yaw,pitch,oldZoom,newZoom){
+    const result={...target};
+    if(oldZoom===newZoom||!(oldZoom>0&&newZoom>0))return result;
+    const v={x:pivot.x-target.x,y:pivot.y-target.y,z:pivot.z-target.z};
+    const factor=1-oldZoom/newZoom;
+    for(const axis of basis(yaw,pitch).slice(0,2)){
+        const shift=dot(v,axis)*factor;
+        for(const k of ['x','y','z'])result[k]+=axis[k]*shift;
+    }
+    return result;
+}

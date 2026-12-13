@@ -3,7 +3,8 @@ import json
 import unittest
 from websockets.asyncio.server import serve
 from fusionvrm.realtime.events import EventQueue, notification_request
-from fusionvrm.realtime.realtime_client import DEFAULTS, Transport, session_update
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS, session_update
 
 class QueueTests(unittest.TestCase):
     def test_priority_expiry_dedup_bounds(self):

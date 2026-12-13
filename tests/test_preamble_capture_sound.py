@@ -1,7 +1,8 @@
 import asyncio,json,threading,unittest
 from websockets.asyncio.server import serve
 from fusionvrm.realtime.preamble import PlaybackGate
-from fusionvrm.realtime.realtime_client import Transport,DEFAULTS
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
 from fusionvrm.vision.capture_sound import capture_pcm
 
 class Audio:

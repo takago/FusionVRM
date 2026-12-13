@@ -23,6 +23,7 @@ def load_class(file, name, namespace):
 def music(tmp_path):
     import html
     import threading
+    from fusionvrm.media.music_display import display_options
     source = ROOT / 'ui/music_player.py'
     nodes = [n for n in ast.parse(source.read_text()).body if isinstance(n, (ast.ClassDef, ast.FunctionDef))]
     class QObject:
@@ -34,7 +35,7 @@ def music(tmp_path):
         def __new__(cls, owner): return player
     ns = dict(QObject=QObject, QMediaPlayer=PlayerFactory, QAudioOutput=lambda _: Mock(),
               QUrl=type('Url', (), {'fromLocalFile': staticmethod(str)}), html=html, json=json,
-              Path=Path, threading=threading, deque=deque)
+              Path=Path, threading=threading, deque=deque, display_options=display_options)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), ns)
     board, session = Mock(), Mock()
     owner = SimpleNamespace(board=board, ensure_board=lambda: board, ctl=Mock(), quitting=False, active_realtime=lambda:session)
@@ -50,13 +51,16 @@ def test_pause_resume_waits_for_chat(music):
     m,p,b,s,path = music
     assert m.playing.is_set() and m.current == path
     assert '&lt;script&gt;' in b.music_html.call_args.args[0]
+    assert 'main{background:transparent;' in b.music_html.call_args.args[0]
+    assert 'color:#fff' in b.music_html.call_args.args[0]
+    assert m.current_display=={'board_id':1,'display_css':''}
     m.board_control('track1','pause')
     p.pause.assert_called_once(); assert not s.mock_calls
     assert m.paused and not m.playing.is_set() and m.current == path
-    b.music_state.assert_called_with('track1','paused')
+    b.music_state.assert_called_with('track1','paused',board_id=1)
     m.board_control('track1','play');m.tick(busy=True)
     assert p.play.call_count == 1 and not m.playing.is_set()
-    b.music_state.assert_called_with('track1','waiting')
+    b.music_state.assert_called_with('track1','waiting',board_id=1)
     m.tick(busy=False)
     assert p.play.call_count == 2 and p.setSource.call_count == 1 and m.playing.is_set()
     assert not s.mock_calls
@@ -68,15 +72,15 @@ def test_stop_and_replay(music):
     m.board_control('track1','stop')
     assert not m.playing.is_set() and m.current is None and not m.queue
     p.stop.assert_called_once();assert not s.mock_calls
-    b.music_state.assert_called_with('track1','stopped')
+    b.music_state.assert_called_with('track1','stopped',board_id=1)
     m.board_control('track1','play');m.tick(busy=True)
-    b.music_state.assert_called_with('track1','waiting')
+    b.music_state.assert_called_with('track1','waiting',board_id=1)
     m.board_control('track1','stop');m.tick()
     assert p.play.call_count==1
     m.board_control('track1','play');m.tick()
     assert m.current==path and p.play.call_count==2
     m.status('end');assert not m.playing.is_set()
-    b.music_state.assert_called_with('track1','stopped')
+    b.music_state.assert_called_with('track1','stopped',board_id=1)
 
 
 def test_paused_stop_and_resume_cancel(music):
@@ -85,7 +89,7 @@ def test_paused_stop_and_resume_cancel(music):
     m.board_control('track1','pause');m.tick()
     assert m.paused and not m.resume_requested and p.play.call_count==1
     m.board_control('track1','stop');assert m.current is None and not m.playing.is_set()
-    b.music_state.assert_called_with('track1','stopped')
+    b.music_state.assert_called_with('track1','stopped',board_id=1)
 
 
 def test_proxy_rejects_stale_or_non_music_actions():
@@ -98,7 +102,7 @@ def test_proxy_rejects_stale_or_non_music_actions():
     def event(**kw):return dict(music_action='pause',music_id='track1',music_seq=4)|kw
     events=[event(music_seq=3),event(music_id='other'),event(music_action='unknown'),event()]
     proxy.process.readAllStandardOutput.return_value=('\n'.join(map(json.dumps,events))+'\n').encode()
-    ns['read'](proxy);owner.music_player.board_control.assert_called_once_with('track1','pause')
+    ns['read'](proxy);owner.music_player.board_control.assert_called_once_with('track1','pause',board_id=1)
     proxy.source_kind='url';ns['read'](proxy);assert owner.music_player.board_control.call_count==1
 
 
@@ -135,3 +139,87 @@ def test_normal_tts_lipsync_is_not_music_lipsync():
     ctl.dispatch.emit.assert_called_once_with({'op':'mouth','value':.5})
     ctl.dispatch.reset_mock();ns['set_local_lipsync'](ctl,False);ctl.dispatch.reset_mock()
     ns['monitor_mouth'](ctl,.8);ctl.dispatch.emit.assert_not_called()
+
+
+def test_music_relocates_and_restylizes_without_restarting(music):
+    m,p,b,s,path=music
+    m.enqueue({'id':'track1','result':str(path)},board_id=3,display_css='main{background:linear-gradient(red,blue)}')
+    assert m.current==path and p.play.call_count==1 and p.setSource.call_count==1
+    assert b.music_html.call_args.kwargs=={'board_id':3}
+    assert 'linear-gradient' in b.music_html.call_args.args[0]
+    m.board_control('track1','pause',board_id=1)
+    assert not m.paused
+    m.board_control('track1','pause',board_id=3)
+    assert m.paused
+    m.board_control('track1','play',board_id=3);m.tick()
+    assert not m.paused
+    m.finish();m.board_control('track1','play',board_id=3);m.tick()
+    assert m.current_display=={'board_id':3,'display_css':'main{background:linear-gradient(red,blue)}'}
+
+
+def test_queue_preserves_display_per_song(music):
+    m,p,b,s,path=music
+    other=path.parent.parent/'track2'/'song.flac';other.parent.mkdir();other.touch()
+    m.enqueue({'id':'track2','result':str(other)},board_id=5,display_css='pre{text-align:center}')
+    m.finish();m.tick()
+    assert m.current==other and b.music_html.call_args.kwargs=={'board_id':5}
+    assert 'text-align:center' in b.music_html.call_args.args[0]
+    m.board_control('track1','stop',board_id=1)
+    assert m.current==other
+
+
+def test_display_tool_options_stay_local():
+    from fusionvrm.media.tools import MediaTools
+    m=Mock();m.cfg={'enabled':False,'music_enabled':True,'music_timeout':30,'music_auto_play':True,'notify':True}
+    m.executor_names.return_value=[];m.submit_job.return_value={'id':'x'};m.status.return_value={'kind':'music','state':'completed'}
+    control=Mock();tools=MediaTools(m,Mock(),control)
+    args=dict(title='x',lyrics='x',direction='pop',autoplay=True,board_id=4,display_css='')
+    assert tools.execute('generate_music',args)['ok']
+    request=m.submit_job.call_args.args[0]
+    assert request['context']['board_id']==4 and request['context']['display_css']==''
+    assert 'board_id' not in request['arguments'] and 'display_css' not in request['arguments']
+    assert tools.execute('play_music',dict(task_id='x',board_id=5,display_css='pre{text-align:center}'))['ok']
+    control.assert_called_once_with(dict(action='play',id='x',board_id=5,display_css='pre{text-align:center}'))
+    for opts in (dict(board_id=6),dict(board_id=True),dict(display_css='arbitrary CSS')):
+        assert not tools.execute('generate_music',args|opts)['ok']
+        assert not tools.execute('play_music',dict(task_id='x')|opts)['ok']
+    assert m.submit_job.call_count==1 and control.call_count==1
+
+
+def test_proxy_routes_only_matching_layer_music_token():
+    source=ROOT/'board/browser_proxy.py'
+    cls=next(n for n in ast.parse(source.read_text()).body if isinstance(n,ast.ClassDef) and n.name=='BrowserProxy')
+    method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='read')
+    ns={'json':json};exec(compile(ast.Module(body=[method],type_ignores=[]),str(source),'exec'),ns)
+    owner=SimpleNamespace(quitting=False,music_player=Mock())
+    proxy=SimpleNamespace(buffer=b'',process=Mock(),layer_music={3:('song',10)},desired_board_ids={3,4},owner=owner)
+    event=dict(music_action='pause',music_id='song',music_seq=10,board_id=3)
+    events=[event|dict(board_id=4),event|dict(music_seq=9),event|dict(board_id=True),event]
+    proxy.process.readAllStandardOutput.return_value=('\n'.join(map(json.dumps,events))+'\n').encode()
+    ns['read'](proxy);owner.music_player.board_control.assert_called_once_with('song','pause',board_id=3)
+
+
+@pytest.mark.parametrize('css', ['</style><script>alert(1)</script>', '@import "https://example.org/a.css";', 'main{background:url(https://example.org/a)}', 'x'*8193, None, 'classic'])
+def test_invalid_lyric_css_rejected(css):
+    from fusionvrm.media.music_display import display_options
+    with pytest.raises(ValueError):display_options({'display_css':css})
+
+
+def test_css_schema_is_freeform():
+    from fusionvrm.media.music_display import DISPLAY_PROPERTIES,display_options
+    schema=DISPLAY_PROPERTIES['display_css']
+    assert 'enum' not in schema and schema['default']==''
+    css='@keyframes glow{0%{color:white}100%{color:pink}} pre{animation:glow 3s alternate infinite}'
+    assert display_options({'display_css':css})['display_css']==css
+
+
+def test_default_lyrics_use_responsive_columns_and_custom_css_can_override(music):
+    m, _, b, _, path = music
+    source = b.music_html.call_args.args[0]
+    assert 'column-width:18em;column-count:3;column-gap:2em;column-fill:balance' in source
+    assert '<main><h1>' in source and '</h1><pre>' in source
+    css = 'pre{column-count:1;column-width:auto}'
+    m.enqueue({'id':'track1','result':str(path)},display_css=css)
+    updated = b.music_html.call_args.args[0]
+    assert updated.index('column-count:3') < updated.index(css)
+    assert m.playing.is_set()

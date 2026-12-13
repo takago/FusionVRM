@@ -4,7 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from fusionvrm.mcp.realtime_tools import LocalTools, ToolTurns
-from fusionvrm.realtime.realtime_client import DEFAULTS, Transport
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
 
 
 class Registry:

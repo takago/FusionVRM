@@ -7,6 +7,7 @@ export function createWalkFrame(position,rotation){
     const inverse=orientation.clone().invert();
     return {
         toLocal(point){return point.clone().sub(origin).applyQuaternion(inverse);},
+        toLocalDirection(direction){return direction.applyQuaternion(inverse);},
         toWorld(point){return point.clone().applyQuaternion(orientation).add(origin);},
         toWorldRotation(q){return orientation.clone().multiply(q).normalize();}
     };

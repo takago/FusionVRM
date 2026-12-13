@@ -3,7 +3,8 @@ import json
 import unittest
 from types import SimpleNamespace
 from fusionvrm.mcp.realtime_tools import LocalTools, ToolTurns
-from fusionvrm.realtime.realtime_client import Transport, DEFAULTS, session_update, text_turn
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS, session_update, text_turn
 
 class Registry:
     def __init__(self):self.calls=[]

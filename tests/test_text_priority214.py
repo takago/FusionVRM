@@ -3,7 +3,9 @@ import asyncio
 import json
 import unittest
 from websockets.asyncio.server import serve
-from fusionvrm.realtime.realtime_client import DEFAULTS, Outbox, Transport
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
+from fusionvrm.realtime.outbox import Outbox
 
 
 class TextPriority(unittest.IsolatedAsyncioTestCase):

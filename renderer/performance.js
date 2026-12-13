@@ -29,23 +29,23 @@ export class FloorMaskCache {
 // Same row-wise pixel coverage as the previous mask, coalesced vertically.
 export function maskRuns(w,h,opaque,pad=false){
     const rects=[];
-    let previous=new Map();
+    let previous=new Map(),current=new Map();
     for(let y=0;y<h;y++){
-        const current=new Map();
+        current.clear();
         let start=-1;
         for(let x=0;x<=w;x++){
             const on=x<w&&opaque(x,y);
             if(on&&start<0)start=x;
             if(!on&&start>=0){
                 const a=Math.max(0,start-(pad?1:0)), b=Math.min(w,x+(pad?1:0));
-                const key=a+':'+b;
+                const key=a*(w+1)+b;
                 let rect=previous.get(key);
                 if(rect){rect[3]++;}
                 else{rect=[a,y,b-a,1];rects.push(rect);}
                 current.set(key,rect);start=-1;
             }
         }
-        previous=current;
+        [previous,current]=[current,previous];
     }
     return rects;
 }
@@ -59,4 +59,10 @@ export class Metrics {
         const result={seconds:elapsed,fps:this.frames/elapsed,simulation_hz:this.ticks/elapsed,render_ms:this.render/Math.max(1,this.frames),mask_ms:this.mask/Math.max(1,this.masks),mask_hz:this.masks/elapsed,floor_hits:this.floorHits,floor_misses:this.floorMisses,mask_bytes_s:this.bytes/elapsed};
         this.reset(now);return result;
     }
+}
+
+// Convert pointer coordinates once, rather than once per input rectangle.
+export function containsMaskPoint(mask,point,width,height){
+    const px=point.x*mask.w/width,py=point.y*mask.h/height;
+    return mask.rects.some(([x,y,w,h])=>px>=x&&px<x+w&&py>=y&&py<y+h);
 }

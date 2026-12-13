@@ -2,7 +2,8 @@ import asyncio,json,time
 import pytest
 from websockets.asyncio.server import serve
 from fusionvrm.character.touch_reactions import reaction,phrases,touch_request
-from fusionvrm.realtime.realtime_client import Transport,DEFAULTS
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
 
 
 def test_profiles():

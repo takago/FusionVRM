@@ -13,7 +13,7 @@ from fusionvrm.audio.input_test import InputTest,save_wav
 from fusionvrm.audio.realtime_audio import RATE,Resampler,pcm
 from fusionvrm.audio.voice_isolation import SAMPLE,save_sample
 from fusionvrm.network.system_proxy import resolve_proxy
-from fusionvrm.realtime.realtime_client import endpoint
+from fusionvrm.realtime.protocol import endpoint
 
 class NumberItem(QTableWidgetItem):
     def __lt__(self,other):

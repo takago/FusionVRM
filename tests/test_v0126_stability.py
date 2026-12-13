@@ -3,7 +3,8 @@ from unittest.mock import patch
 import queue
 import numpy as np
 from fusionvrm.audio.realtime_audio import AudioIO, pcm
-from fusionvrm.realtime.realtime_client import Outbox, RecentIds, session_update, DEFAULTS
+from fusionvrm.realtime.protocol import session_update, DEFAULTS
+from fusionvrm.realtime.outbox import Outbox, RecentIds
 
 class StabilityTests(unittest.TestCase):
     def test_playback_keeps_stereo_aligned(self):

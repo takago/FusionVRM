@@ -48,7 +48,8 @@ class TransportRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_websocket_retry_and_final_answer(self):
         import asyncio
         from websockets.asyncio.server import serve
-        from fusionvrm.realtime.realtime_client import Transport, DEFAULTS, text_turn
+        from fusionvrm.realtime.realtime_client import Transport
+        from fusionvrm.realtime.protocol import DEFAULTS, text_turn
         for recover in (True,False):
             registry=Registry(); events=[]; sent=[]
             async def handler(ws):

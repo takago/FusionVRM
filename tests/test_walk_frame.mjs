@@ -36,3 +36,7 @@ test('session frame does not drift when root transforms change',()=>{
     same(frame.toWorld(new V()),new V(2,0,3));
     close(frame.toWorldRotation(new Q(Math.PI/2)).yaw,Math.PI);
 });
+test('world direction conversion ignores the walk origin',()=>{
+    const frame=createWalkFrame(new V(9,0,-8),new Q(Math.PI/2));
+    same(frame.toLocalDirection(new V(1,0,0)),new V(0,0,1));
+});

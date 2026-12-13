@@ -4,7 +4,9 @@ import time
 import queue
 from PySide6.QtCore import Signal, QTimer, Qt
 from PySide6.QtWidgets import QWidget,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QLineEdit,QCheckBox,QMessageBox
-from fusionvrm.realtime.realtime_client import Transport, endpoint, text_turn, RecentIds
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import endpoint, text_turn
+from fusionvrm.realtime.outbox import RecentIds
 from fusionvrm.audio.realtime_audio import AudioIO
 from fusionvrm.realtime.realtime_character import RealtimeCharacter
 from fusionvrm.realtime.realtime_status import RealtimeStatus

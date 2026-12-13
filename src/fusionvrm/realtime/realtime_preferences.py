@@ -1,5 +1,4 @@
 """Local realtime preferences."""
-from fusionvrm.core.config_store import write_config  # compatibility for existing callers
 
 OLD_PROMPT = 'あなたは親しみやすいキャラクターです．自然な日本語で簡潔に会話してください．'
 DEFAULT_PROMPT = 'あなたの名前は「アイ」で親しみやすいキャラクターです．自然な日本語で簡潔に会話してください．回答の際は，感情を表す絵文字を使ってください．'

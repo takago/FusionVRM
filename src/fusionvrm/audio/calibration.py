@@ -205,7 +205,7 @@ def synthesize(base,key,model,voice,text):
 
 
 def gateway_trial(cfg, raw, stop, proxy=None, connect=None):
-    from fusionvrm.realtime.realtime_client import endpoint,session_update
+    from fusionvrm.realtime.protocol import endpoint, session_update
     if connect is None:
         from websockets.sync.client import connect
     if not raw:raise ValueError('送信音声なし')

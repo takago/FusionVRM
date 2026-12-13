@@ -21,7 +21,7 @@ def test_fullscreen_geometry_and_mode_switch_preserve_window_and_panels():
         showFullScreen=lambda:calls.append(('fullscreen',)),
         showNormal=lambda:calls.append(('normal',)),
         screen_rects=lambda:[(-1920,0,1920,1080),(0,0,2560,1440)],
-        stage_escape=Mock(), stage_pad_timer=Mock(), ctl=Mock(),
+        stage_escape=Mock(), stage_pad_timer=Mock(), sync_stage_pad_timer=Mock(), ctl=Mock(), footstep_sound=Mock(),
         activateWindow=Mock(), setFocus=Mock(), send_view=Mock(),
         schedule_view_geometry=Mock(), sync_mode_panels=Mock(), board=Mock(), text_input=Mock())
     w.text_input.isActiveWindow.return_value=True
@@ -40,6 +40,7 @@ def test_fullscreen_geometry_and_mode_switch_preserve_window_and_panels():
     assert w.send_view.call_count==2
     assert w.schedule_view_geometry.call_count==2
     assert w.sync_mode_panels.call_count==2
+    w.footstep_sound.stop.assert_called_once_with()
     assert not w.board.mock_calls
 
 

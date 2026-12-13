@@ -10,7 +10,7 @@ test('keyboard driving and run without a controller',()=>{
 test('analog deadzone and proportional speed',()=>{
     assert.equal(deadzone(.1,.18),0);assert.equal(deadzone(-1,.18),-1);assert.equal(deadzone(1,.18),1);
     const i=readStageInput(empty(),{axes:[.59,-.59,-1,.1],buttons:[false,true,false,false,false,false,false,true]},.18);
-    assert.ok(Math.abs(i.forward-.5)<1e-9);assert.ok(Math.abs(i.turn-.5)<1e-9);assert.equal(i.yaw,-1);assert.equal(i.pitch,0);assert.equal(i.run,true);assert.equal(i.zoom,1);
+    assert.equal(i.forward,0);assert.equal(i.turn,0);assert.ok(Math.abs(i.stick.x-Math.SQRT1_2)<1e-9);assert.ok(Math.abs(i.stick.y-Math.SQRT1_2)<1e-9);assert.equal(i.yaw,-1);assert.equal(i.pitch,0);assert.equal(i.run,true);assert.equal(i.zoom,1);
 });
 test('browser standard GamepadButton and Linux fallback have same control mapping',()=>{
     const buttons=Array.from({length:16},(_,i)=>[1,4,7,9,12].includes(i));const pad={axes:[1,0,0,0],buttons};
@@ -26,7 +26,7 @@ test('native pad works even if the transparent Qt window has no web focus',async
     assert.equal(selectStagePad(native,browser,true,800),browser);
     assert.equal(selectStagePad(native,browser,false,800),null);
     assert.equal(selectStagePad(native,browser,true,100,true),null);
-    assert.equal(readStageInput(empty(),selectStagePad(native,browser,false,100),.18).forward,1);
+    assert.equal(readStageInput(empty(),selectStagePad(native,browser,false,100),.18).stick.y,1);
 });
 
 test('active Web pad can replace neutral native pad; native wins if active',async()=>{
@@ -46,7 +46,7 @@ test('lateral walking adds a small forward speed rather than a stationary spin',
 test('shared mapping: analog triggers zoom, B runs and D-pad pans',()=>{
     const buttons=Array.from({length:16},(_,i)=>[1,12,15].includes(i));
     const i=readStageInput(empty(),{axes:[.5,-.8,.7,-.5],buttons,triggers:[.25,.75]});
-    assert.equal(i.run,true);assert.ok(Math.abs(i.zoom-.5/.98)<1e-9);assert.equal(i.panX,1);assert.equal(i.panY,1);assert.ok(i.yaw>0&&i.pitch<0&&i.forward>0);
+    assert.equal(i.run,true);assert.ok(Math.abs(i.zoom-.5/.98)<1e-9);assert.equal(i.panX,1);assert.equal(i.panY,1);assert.ok(i.yaw>0&&i.pitch<0&&i.stick.y>0);
     const browser=buttons.map((pressed,i)=>({pressed,value:i===6?.25:i===7?.75:+pressed}));
     assert.deepEqual(i,readStageInput(empty(),{axes:[.5,-.8,.7,-.5],buttons:browser}));
     const shoulder=readStageInput(empty(),{buttons:[false,false,false,false,true,true]});assert.equal(shoulder.zoom,0);assert.equal(shoulder.run,false);

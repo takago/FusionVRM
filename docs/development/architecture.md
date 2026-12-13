@@ -38,4 +38,10 @@ FusionVRM UI / Function Calling / MCP
 
 `asyncjob` はPython標準ライブラリ以外をimportせず，FusionVRM固有の結果やメディアの種別を認識しません．履歴保存は注入された `JsonHistory`，アダプタは `Prepared` と `Execution` の公開インターフェースで処理します．Qtのスレッドへの通知はFusionVRM側が担当します．`ui/main.py` のキュー接続を経由し，`ui/job_events.py` が完成・失敗・中止時の動作を選択します．[アダプタ追加手順](asyncjob-extension.md)も参照してください．[単体仕様](../../src/asyncjob/README.md)を参照してください．
 
+## v0.29.0 の分離境界
+
+- `ui/screen_layout.py`：Qtの画面構成変化を監視し，同一イベントループ内の通知をまとめます．ウィンドウの配置・全画面化自体は既存の `Window` が担当します．
+- `realtime/protocol.py`：セッション設定・プロトコルメッセージの生成．`realtime/outbox.py`：有界送信キューと既処理ID．`realtime/wakeup.py`：スレッド間の送信起床通知．WebSocket接続と応答調停は `realtime_client.py` に残します．
+- `renderer/input_mask_render.js`：ボディ用GPU描画パス，レンダーターゲット，読み出しバッファ．マスクの領域計算は `performance.js`，X11の入力領域設定は `character/input_shape.py` が担当します．
+
 [開発者向け目次](README.md)

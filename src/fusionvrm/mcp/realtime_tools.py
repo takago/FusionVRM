@@ -38,7 +38,7 @@ def normalize_result(result, name):
 
 # Deliberate allowlist: no profile switching, persistent settings or arbitrary tools.
 ALLOWED = frozenset(('get_state','board_show_url','board_show_html','board_show','board_hide',
-                     'board_get_state','board_get_text','board_get_html',
+                     'board_get_state','board_get_text','board_get_html','board_list','board_set_opacity','board_show_media',
                      'generate_motion','stop_motion',
                      'set_expression','reset_expression','look_at','show_message'))
 

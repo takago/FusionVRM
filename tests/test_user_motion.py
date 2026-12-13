@@ -2,7 +2,8 @@ import queue, threading, unittest
 from concurrent.futures import Future
 from types import SimpleNamespace
 from unittest.mock import patch
-from fusionvrm.motion.autonomous import Autonomous, DEFAULTS
+from fusionvrm.motion.autonomous import Autonomous
+from fusionvrm.core.config_store import DEFAULTS
 from fusionvrm.motion.user_motion import UserMotion, classify
 
 class UserMotionTest(unittest.TestCase):

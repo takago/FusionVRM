@@ -55,3 +55,11 @@ test('metrics are opt-in and aggregate without stale counters',()=>{
     const r=m.sample(11000);assert.equal(r.fps,30);assert.equal(r.simulation_hz,60);assert.equal(r.render_ms,2);assert.equal(r.mask_ms,5);assert.equal(r.floor_hits,79);assert.equal(r.mask_bytes_s,1000);
     assert.equal(m.sample(11001),null);assert.equal(m.frames,0);
 });
+
+test('mask hit coordinates respect scaling and half-open edges',async()=>{
+    const {containsMaskPoint}=await import('../renderer/performance.js');
+    const mask={w:10,h:10,rects:[[2,3,4,2]]};
+    assert.equal(containsMaskPoint(mask,{x:20,y:60},100,200),true);
+    assert.equal(containsMaskPoint(mask,{x:60,y:60},100,200),false);
+    assert.equal(containsMaskPoint(mask,{x:20,y:100},100,200),false);
+});

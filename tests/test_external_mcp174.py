@@ -1,7 +1,8 @@
 import json
 from pathlib import Path
 from fusionvrm.core.config_store import initialize_config, read_gui_config
-from fusionvrm.realtime.realtime_client import DEFAULTS, session_update, Transport
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS, session_update
 
 
 def test_retired_config_removed_without_touching_other_settings(tmp_path):

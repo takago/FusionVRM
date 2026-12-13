@@ -1,6 +1,7 @@
 import asyncio,json,unittest
 from websockets.asyncio.server import serve
-from fusionvrm.realtime.realtime_client import Transport,DEFAULTS
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
 
 class SlowTools:
     def __init__(self):self.started=asyncio.Event();self.cancelled=False

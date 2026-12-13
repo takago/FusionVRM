@@ -87,7 +87,7 @@ class JobEventDispatcher:
         ctx = event.get('context', {})
         state = row['state']
         if state == 'completed' and ctx.get('action') == 'play_music':
-            self.window.on_music_request({'action': 'play', 'id': row['id']})
+            self.window.on_music_request({'action': 'play', 'id': row['id'], **{k:ctx[k] for k in ('board_id','display_css') if k in ctx}})
         title = (event.get('result') or {}).get('title', '') if state == 'completed' else ''
         truncated = (event.get('result') or {}).get('truncated', False) if state == 'completed' else False
         text = ('楽曲生成が完了しました' + ('（途中まで）' if truncated else '')) if state == 'completed' else ('楽曲生成を中止しました' if state == 'cancelled' else '楽曲生成に失敗しました')
@@ -112,9 +112,9 @@ class JobEventDispatcher:
         imported = row['kind'].startswith('import_')
         token = row.get('remote_token')
         if token:
-            if not w.board or token != w.board.remote_token:
-                return
-            w.board.remote_completed(row, token)
+            if not w.board:return
+            if token == w.board.remote_token:w.board.remote_completed(row, token)
+            elif not (hasattr(w.board,'layer_remote_completed') and w.board.layer_remote_completed(row,token)):return
         elif state == 'completed' and self._can_show(imported):
             w.show_media(row['media_id'])
 

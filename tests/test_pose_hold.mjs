@@ -13,3 +13,10 @@ test('VRMA final pose survives release and finishes without return-to-rest trans
 test('held pose survives repeated idle frames and suppresses custom idle',()=>{const c=context();c.heldPose=27;c.idleMode='custom';c.auto=true;c.idleAction={isRunning(){return false},reset(){throw Error('unexpected idle start')}};for(let i=0;i<20;i++){c.pose=0;runInNewContext(idle,c);assert.equal(c.pose,27);}});
 
 test('short clip waits for active transition before holding pose',()=>{const c=context();c.action={isRunning(){return false}};c.poseTransition={};runInNewContext(hold+final,c);assert.equal(c.heldPose,null);assert.equal(c.finished,undefined);c.poseTransition=null;runInNewContext(hold+final,c);assert.equal(c.heldPose,27);});
+
+for(const idleMode of ['natural','custom','off'])test(`stroll arrival retains moveTo pose with idle mode ${idleMode}`,()=>{
+    const c=context();Object.assign(c,{strolling:true,idleMode,auto:true,time:4,stageSettings:{},horizontalAvatarPosition:()=>({x:2,z:1}),cameraFollow:{reset(){c.reset=true}},strollSchedule:{finish(){c.rest=true}},fit(){},walker:{dispose(){c.pose=0}}});
+    runInNewContext(hold+end+'endWalk()',c);
+    assert.equal(c.heldPose,27);assert.equal(c.pose,27);assert.equal(c.strolling,false);assert.ok(c.reset&&c.rest);
+    for(let i=0;i<20;i++){c.pose=0;runInNewContext(idle,c);assert.equal(c.pose,27);}
+});

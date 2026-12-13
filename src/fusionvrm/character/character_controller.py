@@ -26,7 +26,7 @@ class Bridge(QObject):
     camera_requested = Signal()
     board_requested = Signal()
     @Slot()
-    def toggleBoard(self): self.board_requested.emit()
+    def openBoardMenu(self): self.board_requested.emit()
     folder_requested = Signal()
     tasks_requested = Signal()
     @Slot()
@@ -156,40 +156,30 @@ class Controller(QObject):
             self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'stale or busy'}));return
         if not self.snapshot()['ready']:
             self.report(json.dumps({'event':'result','id':c.get('id'),'ok':False,'error':'renderer not ready'})); return
-        if c.get('op') in ('board_get_state','board_get_text','board_get_html'):
-            op=c['op']; ident=c.get('id')
+        if c.get('op') in ('board_get_state','board_get_text','board_get_html','board_list','board_set_opacity','board_show_url','board_show_html','board_show','board_hide','board_show_media'):
+            op=c['op'];ident=c.get('id')
+            from fusionvrm.board.ids import BOARD_IDS,board_id
             def complete(result):
-                if not isinstance(result,dict):result={'ok':False,'error':'board read timeout or browser stopped'}
-                self.report(json.dumps({**result,'event':'result','id':ident},ensure_ascii=True))
+                if not isinstance(result,dict):result={'ok':False,'error':'board request timeout or browser stopped'}
+                self.report(json.dumps({**({'board_id':number} if op!='board_list' else {}),**result,'event':'result','id':ident},ensure_ascii=True))
+            number=1
             try:
+                number=board_id(c.get('board_id',1))
                 board=self.view_window.board if self.view_window else None
+                if op in ('board_show_url','board_show_html','board_show','board_set_opacity','board_show_media'):
+                    board=self.view_window.ensure_board()
                 if board is None:
-                    complete({'ok':op=='board_get_state','visible':False,'status':'未表示'})
-                else:
-                    args={k:c[k] for k in ('offset','limit') if k in c}
-                    board.report(op,complete,**args)
-            except Exception:complete({'ok':False,'error':'board read failed'})
-            return
-        if c.get('op') in ('board_show_url','board_show_html','board_show','board_hide'):
-            try:
-                op=c['op']
-                board=self.view_window.board if op=='board_hide' else self.view_window.ensure_board()
-                if board is None:
-                    self.report(json.dumps(dict(event='result',id=c.get('id'),ok=True)));return
-                if op in ('board_show_url','board_show_html'):
-                    def complete(result):
-                        if not isinstance(result,dict):result={'ok':False,'error':'board load timeout or browser stopped'}
-                        self.report(json.dumps({**result,'event':'result','id':c.get('id')},ensure_ascii=True))
-                    if op=='board_show_url':
-                        from fusionvrm.board.board import validate_url
-                        validate_url(c['url']);board.report('navigate',complete,url=c['url'])
-                    else:board.report('html',complete,html=c['html'])
+                    if op=='board_list':complete({'ok':True,'boards':[dict(board_id=n,exists=False,visible=False,desired_visible=False,status='未表示',source_kind='empty') for n in BOARD_IDS]})
+                    else:complete({'ok':op in ('board_get_state','board_hide'),'exists':False,'visible':False,'status':'未表示'})
                     return
-                elif op=='board_show':board.show_board()
-                else:board.hide_board()
-                with self.lock:self.state['board_visible']=board.active
-                self.report(json.dumps(dict(event='result',id=c.get('id'),ok=True)))
-            except Exception as e:self.report(json.dumps(dict(event='result',id=c.get('id'),ok=False,error=str(e))))
+                ipc={'board_show_url':'navigate','board_show_html':'html','board_show':'show','board_hide':'hide','board_show_media':'media'}.get(op,op)
+                args={k:c[k] for k in ('offset','limit','html','url','opacity') if k in c}
+                if op=='board_show_media':
+                    if c['media_id'] in ('current_board','latest_image'):raise ValueError('use an explicit media ID')
+                    media_id,ref=self.view_window.media.resolve(c['media_id'])
+                    args.update(path=str(ref['path']),kind=ref['kind'],media_id=media_id,name=ref['name'])
+                board.report(ipc,complete,board_id=number,**args)
+            except Exception as e:complete({'ok':False,'error':str(e)})
             return
         if c.get('op')=='motion':
             with self.lock:self.state['motion_loading']=ident

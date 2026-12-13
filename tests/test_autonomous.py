@@ -2,7 +2,8 @@ import json, os, tempfile, threading, unittest, time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
-from fusionvrm.motion.autonomous import Segmenter, DEFAULTS, transcribe, interpret, read_config, validate_decision
+from fusionvrm.motion.autonomous import Segmenter, transcribe, interpret, validate_decision
+from fusionvrm.core.config_store import DEFAULTS, read_config
 
 class TestAutonomous(unittest.TestCase):
     def test_defaults(self):

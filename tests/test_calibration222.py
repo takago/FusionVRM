@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 from fusionvrm.audio.realtime_audio import AudioIO, RATE
 from fusionvrm.audio.calibration import play_guide, wizard_steps, GUIDES, GAIN_PHRASE
-from fusionvrm.realtime.realtime_client import DEFAULTS
+from fusionvrm.realtime.protocol import DEFAULTS
 
 class Calibration222Tests(unittest.TestCase):
     def test_playback_drains_before_close(self):

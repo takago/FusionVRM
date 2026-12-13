@@ -64,3 +64,15 @@ def scaled_rects(rects, source_width, source_height, width, height):
         c=math.ceil((x+w)*width/source_width); d=math.ceil((y+h)*height/source_height)
         out.append((a,b,c-a,d-b))
     return out
+
+
+def clip_rects(rects, bounds):
+    """Intersect input rectangles with one physical-pixel monitor rectangle."""
+    a, b, c, d = bounds
+    clipped = []
+    for x, y, w, h in rects:
+        left, top = max(x, a), max(y, b)
+        right, bottom = min(x+w, a+c), min(y+h, b+d)
+        if right > left and bottom > top:
+            clipped.append((left, top, right-left, bottom-top))
+    return clipped

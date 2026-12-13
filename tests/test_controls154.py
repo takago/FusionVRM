@@ -4,7 +4,9 @@ import queue
 import unittest
 from websockets.asyncio.server import serve
 from fusionvrm.realtime.events import EventQueue
-from fusionvrm.realtime.realtime_client import Outbox, Transport, DEFAULTS
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
+from fusionvrm.realtime.outbox import Outbox
 
 class ControlTests(unittest.TestCase):
     def test_discard_audio_preserves_control_order(self):

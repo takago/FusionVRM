@@ -5,7 +5,7 @@ from uuid import uuid4
 from copy import deepcopy
 from fusionvrm.core.paths import DATA_DIR as ROOT
 from fusionvrm.realtime.realtime_preferences import preferences
-from fusionvrm.realtime.realtime_client import DEFAULTS
+from fusionvrm.realtime.protocol import DEFAULTS
 
 
 def model_path(value):

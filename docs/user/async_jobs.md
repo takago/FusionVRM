@@ -14,13 +14,15 @@
 
 ## 再生と通知
 
+AIに「Board 3で桜色の歌詞を表示して歌って」と指定できます．`generate_music` と `play_music` は `board_id`（1〜5，既定1）と `display_css`（LLMが生成するCSSルール）を受け付けます．CSSの省略時は透明背景・白文字です．表示指定は生成後の自動再生にも引き継がれますが，YuE2 APIには送信しません．再生中の曲を別のBoardへ表示したり，CSSを変更したりしても音声は継続します．歌詞の時間同期ではありません．Boardを重ねる場合はHTML背景も透明にし，背景不透明度を0%に設定してください．
+
 保存先 `music/<job_id>/song.flac` と `song.json`（曲名・歌詞・曲調）を保持します．再生時にボードへ曲名・歌詞を表示します．通常の音声会話中は再生を待機し，楽曲再生中もマイク設定を変更せず，音声・テキスト会話を継続できます．AEC3とPC再生音参照を有効にし，出力先のモニターを選択してください．Function Callingの `stop_music`・`pause_music`・`resume_music` で音声やテキストから操作できます．再開は通常会話や通知の発話が終わってから行います．停止・自然終了後もボードの歌詞を保持し，▶で先頭から再生します．ボードを非表示にするだけでは再生を停止しません．歌声分離・リップシンク・歌唱ダンスは行いません．
 
 完了・失敗・音楽の中止は内部イベントを介して既存Realtime APIへ応答を要求します．外部通知HTTPサーバ・専用認証・設定・テストは削除しました．保留イベントはメモリ上だけで管理され，応答の競合を避けます．再生や保存はLLMの通知成功に依存しません．本家OpenAIへの接続互換性は実機未検証です．
 
 ## 開発者向け：共通インターフェース
 
-`asyncjob.AsyncJobManager` はFusionVRMパッケージの外にあり，標準ライブラリだけに依存します．GUI，OpenAI API，MCP，モデルや生成物の種類を認識しません．`fusionvrm.job_bridge.TaskManager` は継承せず，独立したエンジンを保持して公開APIで操作します．`job_adapters/` の画像・動画・音楽・モーション実行器が個別API，準備・変換・後処理を担当します．保存形式と参照素材管理はFusionVRM側で決定します．詳細は [asyncjob単体の仕様](../../src/asyncjob/README.md) を参照してください．従来のimportパスは互換エイリアスです．v0.24.1以降の新規コードは正規のimportパスを使用してください．[拡張手順](../development/asyncjob-extension.md)に各層の責務を記載しています．
+`asyncjob.AsyncJobManager` はFusionVRMパッケージの外にあり，標準ライブラリだけに依存します．GUI，OpenAI API，MCP，モデルや生成物の種類を認識しません．`fusionvrm.job_bridge.TaskManager` は継承せず，独立したエンジンを保持して公開APIで操作します．`job_adapters/` の画像・動画・音楽・モーション実行器が個別API，準備・変換・後処理を担当します．保存形式と参照素材管理はFusionVRM側で決定します．詳細は [asyncjob単体の仕様](../../src/asyncjob/README.md) を参照してください．v0.28.0では従来の互換importパスを削除しました．外部Pythonコードも正規のimportパスを使用してください．[拡張手順](../development/asyncjob-extension.md)に各層の責務を記載しています．
 
 ```python
 from asyncjob import AsyncJobManager

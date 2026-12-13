@@ -8,7 +8,7 @@ from fusionvrm.ui.x11_transient import publish_parent
 from collections import deque
 from PySide6.QtCore import Qt, QUrl, QTimer, QEvent, QRect, QSize
 from PySide6.QtGui import QColor, QDesktopServices, QShortcut, QKeySequence
-from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QHBoxLayout, QLabel, QWidget, QFrame, QMenu, QCheckBox, QSlider
+from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QHBoxLayout, QLabel, QWidget, QFrame, QMenu, QCheckBox, QSlider, QInputDialog, QMessageBox
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -54,7 +54,7 @@ class BoardPage(QWebEnginePage):
 
 class MiniBrowser(QWidget):
     """Native floating browser. No screen capture or synthetic browser input."""
-    def __init__(self, owner, glass=False):
+    def __init__(self, owner, glass=False, board_number=1):
         # Match Chat's non-modal dialog window type, while retaining this
         # independent browser process and the native transient parent.
         super().__init__(None, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
@@ -64,13 +64,21 @@ class MiniBrowser(QWidget):
         self._parent_events=None
         self.owner = owner
         self.glass = glass
+        self.board_number=board_number
+        self.original_html=None
+        self.new_board_callback=None
+        self.copy_board_callback=None
+        self.remove_board_callback=None
+        self.select_board_callback=None
+        self.manual_hide_callback=None
+        self.manual_edit_callback=None
         self.active = False
         self.suppressed = False
         self.desired_visible = False
         self._positioned = False
         self._drag_offset = None
         self._page_fullscreen = False
-        self.setWindowTitle('FusionVRM Board')
+        self.setWindowTitle(f'FusionVRM Board {board_number}')
         if glass:self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setMinimumSize(320, 210)
@@ -91,7 +99,22 @@ class MiniBrowser(QWidget):
         self.handle.setToolTip('左ドラッグで移動／ダブルクリックで位置リセット')
         self.handle.setCursor(Qt.CursorShape.SizeAllCursor)
         header.addWidget(self.handle, 1)
-        self.hide_button=QPushButton(panel);self.hide_button.setIcon(vector_icon("close"));self.hide_button.setIconSize(QSize(18,18));self.hide_button.setAccessibleName("ボードを非表示");self.hide_button.setFixedSize(28,24);self.hide_button.setToolTip("ボードを非表示");self.hide_button.clicked.connect(self.hide_board);header.addWidget(self.hide_button);self.hide_button.setStyleSheet("QPushButton { background: transparent; padding: 0; border: none; } QPushButton:hover { background: rgba(255,255,255,35); border-radius: 4px; }")
+        self.opacity_slider=QSlider(Qt.Orientation.Horizontal,panel)
+        self.opacity_slider.setRange(0,100);self.opacity_slider.setValue(0)
+        self.opacity_slider.setFixedWidth(70);self.opacity_slider.setAccessibleName('ボード背景の不透明度')
+        self.opacity_slider.setToolTip('ボード背景の不透明度（0–100%，文字・画像は変化しません）')
+        self.opacity_label=QLabel('0%',panel);self.opacity_label.setFixedWidth(36)
+        self.opacity_slider.valueChanged.connect(self.set_background_opacity)
+        header.addWidget(self.opacity_slider);header.addWidget(self.opacity_label)
+        self.add_button=QPushButton('＋',panel);self.add_button.setFixedSize(28,24)
+        self.add_button.setToolTip('新規ボードを追加');self.add_button.setAccessibleName('新規ボードを追加')
+        self.add_button.clicked.connect(lambda:self.new_board_callback(self) if self.new_board_callback else None)
+        header.addWidget(self.add_button)
+        self.layer_menu_button=QPushButton('⋮',panel);self.layer_menu_button.setFixedSize(28,24)
+        self.layer_menu_button.setToolTip('ボードメニュー');self.layer_menu_button.setAccessibleName('ボードメニュー')
+        self.layer_menu_button.clicked.connect(lambda:self.board_menu(self.handle.rect().bottomLeft()))
+        header.addWidget(self.layer_menu_button)
+        self.hide_button=QPushButton(panel);self.hide_button.setIcon(vector_icon("close"));self.hide_button.setIconSize(QSize(18,18));self.hide_button.setAccessibleName("ボードを非表示");self.hide_button.setFixedSize(28,24);self.hide_button.setToolTip("ボードを非表示");self.hide_button.clicked.connect(self.close_layer);header.addWidget(self.hide_button);self.hide_button.setStyleSheet("QPushButton { background: transparent; padding: 0; border: none; } QPushButton:hover { background: rgba(255,255,255,35); border-radius: 4px; }")
         content.addLayout(header)
         self.view = QWebEngineView(panel)
         if glass:self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -161,8 +184,9 @@ class MiniBrowser(QWidget):
         # request keyboard focus. Automatic Board display does not steal focus.
         self.handle.installEventFilter(self)
         self.geometry_settings=board_settings()
+        if board_number!=1:self.geometry_settings.beginGroup(f'layer_{board_number}')
         self.geometry_timer=QTimer(self);self.geometry_timer.setSingleShot(True);self.geometry_timer.setInterval(300);self.geometry_timer.timeout.connect(self.save_board_geometry)
-        self.appearance(self.geometry_settings.value('opacity',25,type=int),self.geometry_settings.value('frame',True,type=bool))
+        self.appearance(self.geometry_settings.value('opacity',0,type=int),self.geometry_settings.value('frame',True,type=bool))
         saved=self.geometry_settings.value('geometry')
         if isinstance(saved,QRect) and saved.width()>=320 and saved.height()>=210 and any(screen.availableGeometry().intersected(saved).width()>=80 and screen.availableGeometry().intersected(saved).height()>=40 for screen in QApplication.screens()):
             self.setGeometry(saved);self._positioned=True
@@ -210,19 +234,53 @@ class MiniBrowser(QWidget):
         opacity=max(0,min(100,int(opacity)))
         frame=bool(frame)
         self._opacity=opacity;self._frame=frame
+        blocked=self.opacity_slider.blockSignals(True)
+        try:self.opacity_slider.setValue(opacity)
+        finally:self.opacity_slider.blockSignals(blocked)
+        self.opacity_label.setText(f'{opacity}%')
         alpha=round(255*opacity/100) if self.glass else 255
         border='1px solid rgba(140,215,245,105)' if frame else 'none'
         self.panel.setStyleSheet(f'QFrame#glassPanel {{ background: rgba(24,43,58,{alpha}); border: {border}; border-radius: {9 if frame else 0}px; }} QLabel {{ color: #e5f4ff; }} QPushButton {{ color: #e5f4ff; background: transparent; border: 0; padding: 3px 9px; }}')
-        self.handle.setText('FusionVRM  ·  Board' if frame else '')
+        self.handle.setText(f'Board {self.board_number}')
         for grip in self.grips:grip.raise_()
         self.geometry_settings.setValue('opacity',opacity)
         self.geometry_settings.setValue('frame',frame)
         self.geometry_settings.sync()
 
+    def set_background_opacity(self,value):
+        self.appearance(value,self._frame)
+
+    def edit_layer_url(self):
+        url,ok=QInputDialog.getText(self,'Board URL','HTTP/HTTPS URL',text=self.page().url().toString() if self.source_kind=='url' else '')
+        if ok:
+            try:
+                if self.manual_edit_callback:self.manual_edit_callback(self.board_number)
+                self.navigate(url)
+            except ValueError as e:QMessageBox.warning(self,'Board',str(e))
+
+    def edit_layer_html(self):
+        html,ok=QInputDialog.getMultiLineText(self,'Board HTML','HTML',self.original_html or '<body style="background:transparent;color:white"> </body>')
+        if ok:
+            try:
+                if self.manual_edit_callback:self.manual_edit_callback(self.board_number)
+                self.html(html)
+            except ValueError as e:QMessageBox.warning(self,'Board',str(e))
+
     def position_grips(self):
         position_grips(self)
     def board_menu(self,pos):
-        menu=QMenu(self);menu.addAction('ボードを非表示',self.hide_board);menu.addAction('位置リセット',self.reset_position);menu.exec(self.handle.mapToGlobal(pos))
+        menu=QMenu(self)
+        if self.select_board_callback:
+            from fusionvrm.board.ids import BOARD_IDS
+            slots=menu.addMenu('Board IDを指定して表示')
+            for number in BOARD_IDS:slots.addAction(f'Board {number}',lambda checked=False,n=number:self.select_board_callback(n))
+        if self.new_board_callback:menu.addAction('新規ボード',lambda:self.new_board_callback(self))
+        if self.copy_board_callback:
+            copy=menu.addAction('このボードを複製',lambda:self.copy_board_callback(self))
+            copy.setEnabled((self.source_kind=='url' or (self.source_kind=='html' and self.original_html is not None)) and not self.music_id)
+        if self.board_number!=1:menu.addAction('URLを表示…',self.edit_layer_url);menu.addAction('HTMLを編集…',self.edit_layer_html)
+        if self.remove_board_callback:menu.addAction('このボードを削除',lambda:self.remove_board_callback(self))
+        menu.addAction('ボードを非表示',self.close_layer);menu.addAction('位置リセット',self.reset_position);menu.exec(self.handle.mapToGlobal(pos))
     def save_board_geometry(self):
         if self._positioned:
             self.geometry_settings.setValue('geometry',self.geometry());self.geometry_settings.sync()
@@ -308,7 +366,9 @@ class MiniBrowser(QWidget):
 
     def show_board(self, *, activate=False):
         self.desired_visible=True
-        if self.suppressed:return
+        if self.suppressed:
+            self.owner.board_layout(False)
+            return
         if not self._positioned:
             self.reset_position()
         self.active = True
@@ -369,7 +429,7 @@ class MiniBrowser(QWidget):
 
     def media(self,path,kind,ident,name=None):
         from fusionvrm.board.media_panel import MediaPanel
-        self.clear_music_controls();self.exit_fullscreen();self.revision+=1;self.source_kind='media';self.media_type=kind;self.media_id=ident
+        self.original_html=None;self.clear_music_controls();self.exit_fullscreen();self.revision+=1;self.source_kind='media';self.media_type=kind;self.media_id=ident
         self.view.stop();self.page().setAudioMuted(True);self.view.hide()
         if self.media_panel is None:
             self.media_panel=MediaPanel(self.panel,self.media_failed);self.content_layout.insertWidget(1,self.media_panel,1)
@@ -386,6 +446,7 @@ class MiniBrowser(QWidget):
         self.page().console_log.clear()
         self.revision += 1
         self.source_kind = 'url'
+        self.original_html=None
         self.appearance(self._opacity,self._frame)
         self.view.setUrl(u)
         self.show_board()
@@ -398,6 +459,7 @@ class MiniBrowser(QWidget):
         self.page().console_log.clear()
         self.revision += 1
         self.source_kind = 'html'
+        self.original_html=source
         self.appearance(self._opacity,self._frame)
         self.view.setHtml(source)
         self.show_board()
@@ -429,9 +491,13 @@ class MiniBrowser(QWidget):
             return True
         return False
 
+    def close_layer(self,checked=False):
+        if self.manual_hide_callback:self.manual_hide_callback(self.board_number)
+        self.hide_board()
+
     def closeEvent(self, event):
         event.ignore()
-        self.hide_board()
+        self.close_layer()
 
     def shutdown(self):
         if self._parent_events is not None:
@@ -464,7 +530,7 @@ class BrowserTest(QDialog):
         settings=board_settings()
         row=QHBoxLayout();root.addLayout(row)
         row.addWidget(QLabel('ボードの背景不透明度'))
-        opacity=QSlider(Qt.Orientation.Horizontal);opacity.setRange(0,100);opacity.setValue(settings.value('opacity',25,type=int));row.addWidget(opacity)
+        opacity=QSlider(Qt.Orientation.Horizontal);opacity.setRange(0,100);opacity.setValue(settings.value('opacity',0,type=int));row.addWidget(opacity)
         percent=QLabel(f'{opacity.value()}%');row.addWidget(percent)
         frame=QCheckBox('フレームを表示');frame.setChecked(settings.value('frame',True,type=bool));root.addWidget(frame)
         def appearance(*args):

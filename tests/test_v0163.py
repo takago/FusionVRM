@@ -3,7 +3,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 from websockets.asyncio.server import serve
-from fusionvrm.realtime.realtime_client import Transport,DEFAULTS
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
 
 ROOT=Path(__file__).resolve().parents[1]
 

@@ -5,7 +5,7 @@ from unittest.mock import patch
 import numpy as np
 from fusionvrm.audio.calibration import levels,fixed_gain,errors,candidates,gateway_trial,evaluate,recommended
 from fusionvrm.audio.realtime_audio import apply_gain,RATE
-from fusionvrm.realtime.realtime_client import DEFAULTS
+from fusionvrm.realtime.protocol import DEFAULTS
 
 class FakeSocket:
     def __init__(self,wrong=False):self.events=[];self.sent=[];self.wrong=wrong

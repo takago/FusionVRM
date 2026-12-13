@@ -10,7 +10,9 @@ from fusionvrm.audio.voice_isolation import VoiceIsolation, SAMPLE
 from PySide6.QtCore import QTimer, Signal, Qt
 from fusionvrm.audio.realtime_audio import AudioIO, devices as audio_devices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLineEdit,QCheckBox,QComboBox,QSpinBox,QDoubleSpinBox,QPushButton,QLabel,QHBoxLayout,QMessageBox)
-from fusionvrm.realtime.realtime_client import DEFAULTS,Transport,endpoint,RecentIds
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS, endpoint
+from fusionvrm.realtime.outbox import RecentIds
 from fusionvrm.realtime.realtime_preferences import preferences
 from fusionvrm.character.character_profiles import session_config, common_config
 from fusionvrm.realtime.realtime_character import RealtimeCharacter

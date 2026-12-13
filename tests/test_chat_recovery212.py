@@ -3,7 +3,8 @@ import asyncio
 import json
 import unittest
 from websockets.asyncio.server import serve
-from fusionvrm.realtime.realtime_client import DEFAULTS, Transport
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):

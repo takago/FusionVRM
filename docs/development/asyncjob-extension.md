@@ -45,7 +45,7 @@ job_bridge.TaskManager ──► asyncjob.AsyncJobManager
 - 参照素材の選択とジョブ登録・結果公開は共有RLockにより整合性を保つ．長時間の生成や大容量ファイルコピーはロック外で行う．
 - 中止・タイムアウトは協調的．外部サーバの実行停止を保証しない．古いモーションとボード要求は，置換グループ・モデル・リモートトークンの確認により除外する．
 - 既存設定キー，履歴ファイル，JobRequest/JobEvent v1.0，アプリのメニューと通常動作を維持する．
-- 旧 `fusionvrm.async_jobs` と `fusionvrm.media.tasks` は外部コード向けの薄い互換エイリアスとして残す．新しいアプリコード・テストでは `asyncjob`，`fusionvrm.job_adapters`，`fusionvrm.job_bridge` を使用する．
+- v0.28.0で旧 `fusionvrm.async_jobs` と `fusionvrm.media.tasks` を削除した．アプリコード・テスト・外部Pythonコードでは `asyncjob`，`fusionvrm.job_adapters`，`fusionvrm.job_bridge` を使用する．`session_temp` は `fusionvrm.media.workspace` から直接importする．
 - 自動モーション・姿勢復帰・設定画面の試験生成は従来の経路を維持する．本改修で無理に統合しない．
 
 ## テスト

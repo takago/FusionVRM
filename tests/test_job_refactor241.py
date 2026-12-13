@@ -154,3 +154,9 @@ def test_watch_cancellation_reaps_task():
             await watch(task, stop)
         assert task.done() and finished == [True]
     asyncio.run(run())
+
+
+def test_music_autoplay_carries_display_context(tmp_path):
+    w,row,event,router,outbox=window(tmp_path,'music',context={'action':'play_music','board_id':4,'display_css':'pre{color:pink}'})
+    router.dispatch(event)
+    w.on_music_request.assert_called_once_with({'action':'play','id':'test','board_id':4,'display_css':'pre{color:pink}'})

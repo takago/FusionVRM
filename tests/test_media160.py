@@ -19,7 +19,8 @@ from fusionvrm.media.tools import MediaTools
 from fusionvrm.realtime.events import CompletionOutbox
 from fusionvrm.realtime.events import EventQueue
 from fusionvrm.mcp.realtime_tools import LocalTools
-from fusionvrm.realtime.realtime_client import Transport, DEFAULTS, session_update
+from fusionvrm.realtime.realtime_client import Transport
+from fusionvrm.realtime.protocol import DEFAULTS, session_update
 
 
 def png(color='red'):
