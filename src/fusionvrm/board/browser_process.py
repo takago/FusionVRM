@@ -214,7 +214,10 @@ class Commands(QObject):
                 self.board.view.loadFinished.connect(self.loaded)
             b=self.board
             for layer in self.boards():layer.set_overlay_parent(self.overlay_window)
-            if op=='parent':return
+            if op=='parent':
+                if d.get('remap') is True and not self.suppressed:
+                    for layer in self.boards():layer.remap_after_mode_change()
+                return
             if op=='music_state':
                 target=b if number==1 else self.layers.get(number)
                 if target is not None:target.update_music_controls(d['music_id'],d['music_seq'],d['state'])

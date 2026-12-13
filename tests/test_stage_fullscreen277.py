@@ -159,5 +159,5 @@ def test_mode_rebind_only_once_and_restore_previously_visible_chat():
     sync(w,True);timer.singleShot.assert_called_once()
     timer.singleShot.call_args.args[1]()
     chat.show.assert_called_once_with();chat.sync_overlay_parent.assert_called_once_with()
-    w.board.sync_parent.assert_called_once_with();chat.raise_.assert_not_called();chat.activateWindow.assert_not_called()
+    w.board.sync_parent.assert_called_once_with(remap=True);chat.raise_.assert_not_called();chat.activateWindow.assert_not_called()
     chat.reset_mock();sync(w,False);timer.singleShot.call_args.args[1]();chat.show.assert_not_called()

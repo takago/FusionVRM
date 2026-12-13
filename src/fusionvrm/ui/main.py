@@ -709,15 +709,15 @@ class Window(QWebEngineView):
         self.sync_mode_panels(chat_visible)
     def sync_mode_panels(self,chat_visible):
         # Changing Qt window flags may temporarily unmap the parent. Keep
-        # panel contents and visibility intent; re-publish the parent once
-        # after Qt has completed the mode change, without raising either panel.
+        # panel contents and visibility intent; rebind and remap desired
+        # Boards once after Qt has requested the new native window state.
         def sync():
             if self.quitting or self._tray_hidden:return
             chat=getattr(self,'text_input',None)
             if chat is not None and chat_visible:
                 if not chat.isVisible():chat.show()
                 chat.sync_overlay_parent()
-            if self.board is not None:self.board.sync_parent()
+            if self.board is not None:self.board.sync_parent(remap=True)
         QTimer.singleShot(0,sync)
     def sync_stage_pad_timer(self):
         if self.walk_mode or self.config.get('desktop_gamepad',True):

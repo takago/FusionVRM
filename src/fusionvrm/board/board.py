@@ -199,6 +199,23 @@ class MiniBrowser(QWidget):
         self._overlay_parent_id=xid
         if self.isVisible():self.schedule_parent_sync()
 
+    def remap_after_mode_change(self):
+        """Re-map only requested panels after their parent changes window type.
+
+        A WM may retain a stale transient stacking relationship even when
+        QWidget.isVisible() is true and the parent's XID has not changed.
+        Do not use hide_board()/show_board(): those are content/visibility
+        operations, not a native window transition.
+        """
+        if not self.desired_visible or self.suppressed:return
+        self.hide()
+        # Install the actual parent before mapping, then repair any hint Qt
+        # replaces during show. Let the WM place the transient; no restacking.
+        if QApplication.platformName()=='xcb' and self._overlay_parent_id:
+            publish_parent(int(self.winId()),self._overlay_parent_id,'Board')
+        self.show()
+        self.schedule_parent_sync()
+
     def schedule_parent_sync(self):
         # One queued call per event batch, not a repeating timer. Qt may
         # overwrite the X11 hint during its own show/activation processing.

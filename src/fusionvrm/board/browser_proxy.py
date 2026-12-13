@@ -57,8 +57,9 @@ class BrowserProxy(QObject):
         # Pass the parent's native ID, not an X11 stacking command.
         kw['overlay_window']=int(self.owner.winId())
         self.process.write((json.dumps(dict(op=op,geometry=self.geometry(),suppressed=self.suppressed,**kw),ensure_ascii=True)+'\n').encode())
-    def sync_parent(self):
-        self.send('parent')
+    def sync_parent(self, *, remap=False):
+        if remap:self.send('parent',remap=True)
+        else:self.send('parent')
     def read(self):
         self.buffer+=bytes(self.process.readAllStandardOutput())
         while b'\n' in self.buffer:

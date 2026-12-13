@@ -107,5 +107,6 @@ def test_proxy_syncs_parent_on_native_handle_change():
     sync=compile_method('board/browser_proxy.py','sync_parent')
     proxy=SimpleNamespace(send=Mock())
     sync(proxy);proxy.send.assert_called_once_with('parent')
+    sync(proxy,remap=True);proxy.send.assert_called_with('parent',remap=True)
     code=(SRC/'ui/main.py').read_text()
     assert 'QEvent.Type.WinIdChange' in code and 'board.sync_parent' in code
