@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {STROLL_DEFAULTS,strollOptions,chooseStrollTarget,StrollSchedule} from '../renderer/stroll.js';
+import {STROLL_DEFAULTS,strollOptions,chooseStrollTarget,strollRemark,StrollSchedule} from '../renderer/stroll.js';
 const start={x:0,z:0},opts={...STROLL_DEFAULTS,stroll:true};
 test('stroll defaults off and limits are normalized',()=>{
     assert.deepEqual(strollOptions(),STROLL_DEFAULTS);
-    assert.deepEqual(strollOptions({stroll:true,strollSpeed:9,strollRadius:-2,strollRestMin:30,strollRestMax:2,strollLook:false}),{stroll:true,strollSpeed:1.2,strollRadius:.5,strollRestMin:2,strollRestMax:30,strollLook:false});
+    assert.deepEqual(strollOptions({stroll:true,strollSpeed:9,strollRadius:-2,strollRestMin:30,strollRestMax:2,strollLook:false,strollRemarks:false}),{stroll:true,strollSpeed:1.2,strollRadius:.5,strollRestMin:2,strollRestMax:30,strollLook:false,strollRemarks:false});
 });
 test('destination stays within the original circle, samples the path',()=>{
     const origin={x:2,z:-3};let seed=123;const rng=()=>((seed=(1664525*seed+1013904223)>>>0)/2**32);let current=origin;
@@ -38,4 +38,12 @@ for(const mode of [false,true])test(`actual stroll scheduler gives priority to c
     c.strollBlocked=true;run();assert.equal(c.strolling,false);assert.equal(calls.length,1);
     c.strollBlocked=false;c.walker={};c.time=30;run();assert.equal(calls.length,1);
     c.walker=null;c.heldPose={};c.currentBodyPose=()=>({posture:{standing:false}});c.time=40;run();assert.equal(calls.length,1);
+});
+
+test('remarks skip half the time and exclude the previous line',()=>{
+    assert.equal(strollRemark('',()=>.5),'');
+    const first=strollRemark('',()=>0);
+    assert.equal(first,'異常なし！');
+    assert.equal(strollRemark(first,()=>0),'ちょっと休憩');
+    assert.equal(strollOptions().strollRemarks,true);
 });

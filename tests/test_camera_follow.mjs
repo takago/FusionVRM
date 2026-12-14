@@ -76,9 +76,9 @@ for(const framing of ['full','upper','bust'])for(const activeHip of [false,true]
     const relative=()=>[sub(c.camera.position,current()),sub(c.camera.look,current())];
     const before=relative();call('setWalkMode(true)');close(current(),v());
     relative().forEach((p,i)=>close(p,before[i]));assert.equal(c.cameraPitch,-7);assert.equal(c.cameraZoom,1.3);
-    assert.equal(c.stageShown,true);assert.equal(c.folderButton.hidden,true);assert.equal(c.cameraSway,0);assert.equal(c.walkYawBias,4);
+    assert.equal(c.stageShown,true);assert.equal(c.folderButton.hidden,true);assert.equal(c.cameraSway,4);assert.equal(c.stageYaw,42);
     c.avatarRoot.position.x+=1.7;c.avatarRoot.position.z-=2;call('fit()');relative().forEach((p,i)=>close(p,before[i]));
-    c.stageSettings.follow=false;const eye={...c.camera.position},look={...c.camera.look};
+    c.cameraSway=0;call('fit()');c.stageSettings.follow=false;const eye={...c.camera.position},look={...c.camera.look};
     c.avatarRoot.position.x+=.5;call('fit()');close(c.camera.position,eye);close(c.camera.look,look);
     // Change stage camera drastically: returning to desktop now preserves it.
     c.stageYaw=180;c.stagePitch=89.9;c.stageZoom=.6;call('fit()');
@@ -131,7 +131,7 @@ for(const follow of [false,true])for(const activeHip of [false,true])test(`stage
     c.avatarRoot.position.x+=2;c.avatarRoot.position.z-=1.4;call('fit()');
     c.stageTarget.x-=.8;c.stageTarget.y+=.3;c.stageTarget.z+=.6;call('fit()');
     const pivot=()=>call('avatarPivot(frameTarget(currentFrame))');
-    const coordinates=origin=>cameraCoordinates(pivot(),origin,c.stageYaw,c.stagePitch);
+    const coordinates=origin=>cameraCoordinates(pivot(),origin,c.stageYaw+c.cameraSway,c.stagePitch);
     const beforeEye=coordinates(c.camera.position),beforeLook=coordinates(c.camera.look);
     for(const [yaw,pitch] of [[90,0],[180,30],[270,-50],[360,89.9],[42,-7]]){
         call(`setStageOrbitAngles(${yaw},${pitch});fit()`);
@@ -161,7 +161,7 @@ test('stage mouse and common view-angle paths both use avatar orbit',()=>{
 // viewport adds a constant independent of the focal length.
 function projectedPivot(c){
     const p=runInNewContext('avatarPivot(frameTarget(currentFrame))',c);
-    const yaw=c.stageYaw*Math.PI/180,pitch=c.stagePitch*Math.PI/180;
+    const yaw=(c.stageYaw+c.cameraSway)*Math.PI/180,pitch=c.stagePitch*Math.PI/180;
     const d=sub(p,c.camera.position),cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
     const z=-(d.x*sy*cp+d.y*sp+d.z*cy*cp),f=1/Math.tan(c.camera.fov*Math.PI/360);
     return v(f*(d.x*cy-d.z*sy)/z,f*(-d.x*sy*sp+d.y*cp-d.z*cy*sp)/z,z);
@@ -177,4 +177,16 @@ for(const follow of [true,false])for(const activeHip of [false,true])test(`stage
     call('setStageZoom(2);fit()');close(projectedPivot(c),before);assert.ok(c.camera.fov<oldFov);
     call('setStageZoom(.5);fit()');close(projectedPivot(c),before);assert.ok(c.camera.fov>oldFov);
     c.oldZoom=oldZoom;call('setStageZoom(oldZoom);fit()');close(projectedPivot(c),before);close(c.stageTarget,original);
+});
+
+test('stage toggles never bake a visual yaw into the manual orbit',()=>{
+    const c=context();
+    for(let i=0;i<20;i++){
+        c.cameraSway=5*Math.sin(i);
+        runInNewContext('setWalkMode(true)',c);
+        assert.equal(c.stageYaw,42);
+        c.cameraSway=4*Math.cos(i);
+        runInNewContext('setWalkMode(false)',c);
+        assert.equal(c.cameraYaw,42);
+    }
 });

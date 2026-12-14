@@ -1,11 +1,11 @@
 // Autonomous walking policy. Keep the scheduler independent of Three.js and
 // of the input devices so that a manual/AI action always takes priority.
-export const STROLL_DEFAULTS={stroll:false,strollSpeed:.5,strollRadius:3,strollRestMin:3,strollRestMax:15,strollLook:true};
+export const STROLL_DEFAULTS={stroll:false,strollSpeed:.5,strollRadius:3,strollRestMin:3,strollRestMax:15,strollLook:true,strollRemarks:true};
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 export function strollOptions(input={}){
     const number=(k,min,max)=>{const v=Number(input[k]??STROLL_DEFAULTS[k]);return Number.isFinite(v)?Math.max(min,Math.min(max,v)):STROLL_DEFAULTS[k];};
     const min=number('strollRestMin',1,60),max=number('strollRestMax',1,60);
-    return {stroll:input.stroll===true,strollSpeed:number('strollSpeed',.3,1.2),strollRadius:number('strollRadius',.5,8),strollRestMin:Math.min(min,max),strollRestMax:Math.max(min,max),strollLook:input.strollLook!==false};
+    return {stroll:input.stroll===true,strollSpeed:number('strollSpeed',.3,1.2),strollRadius:number('strollRadius',.5,8),strollRestMin:Math.min(min,max),strollRestMax:Math.max(min,max),strollLook:input.strollLook!==false,strollRemarks:input.strollRemarks!==false};
 }
 export function chooseStrollTarget(origin,current,radius,allowed=()=>true,random=Math.random){
     // Pick short legs in the circle, not a new circle around every endpoint.
@@ -18,6 +18,13 @@ export function chooseStrollTarget(origin,current,radius,allowed=()=>true,random
     }
     return null;
 }
+const remarks = ['異常なし！','ちょっと休憩','今日も平和だね','次はどこに行こうかな','よいしょっと','ここ，眺めがいいね','ひとやすみ，ひとやすみ','パトロール完了！'];
+export function strollRemark(previous, random=Math.random) {
+    if(random() >= .5)return '';
+    const choices=remarks.filter(text=>text!==previous);
+    return choices[Math.floor(random()*choices.length)];
+}
+
 export class StrollSchedule {
     constructor(random=Math.random){this.random=random;this.reset();}
     reset(){this.origin=null;this.due=null;this.walking=false;this.restStarted=null;}

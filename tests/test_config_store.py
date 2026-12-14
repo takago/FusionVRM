@@ -8,6 +8,27 @@ from fusionvrm.core.config_store import read_gui_config, write_config, read_conf
 
 
 class ConfigStoreTests(unittest.TestCase):
+    def test_ardy_defaults_and_saved_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            fresh = read_config(path)
+            example = json.loads((Path(__file__).parents[1] / 'src/fusionvrm/resources/config.example.json').read_text())
+            for cfg in (fresh, example):
+                settings = cfg['text_to_vrma']
+                self.assertEqual(settings['steps'], 4)
+                for key in ('low_latency', 'stream', 'pose_conditioning', 'idle_return'):
+                    self.assertIs(settings[key], True)
+            for saved, expected in [
+                ({}, (4, True, True)),
+                ({'steps': 10, 'low_latency': False, 'stream': False}, (10, False, False)),
+                ({'steps': 6, 'stream': False}, (6, True, False)),
+            ]:
+                raw = {'unified_config_version': 1, 'text_to_vrma': {'engine': 'ardy', **saved}}
+                write_config(path, raw)
+                active = motion_config(read_config(path))
+                self.assertEqual((active['steps'], active['low_latency'], active['stream']), expected)
+                self.assertEqual(read_gui_config(path), raw)
+
     def test_missing_gui_config(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'config.json'

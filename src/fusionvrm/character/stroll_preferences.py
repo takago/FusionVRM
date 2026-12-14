@@ -2,7 +2,7 @@
 import math
 
 DEFAULTS = dict(stroll=False, strollSpeed=.5, strollRadius=3.,
-                strollRestMin=3., strollRestMax=15., strollLook=True)
+                strollRestMin=3., strollRestMax=15., strollLook=True, strollRemarks=True)
 
 
 def stroll_options(raw=None):
@@ -19,6 +19,7 @@ def stroll_options(raw=None):
     result['strollRestMin'], result['strollRestMax'] = sorted((result['strollRestMin'], result['strollRestMax']))
     result['stroll'] = raw.get('stroll') is True
     result['strollLook'] = raw.get('strollLook') is not False
+    result['strollRemarks'] = raw.get('strollRemarks') is not False
     return result
 
 

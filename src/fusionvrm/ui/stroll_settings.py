@@ -14,7 +14,8 @@ class StrollSettings(QDialog):
         note.setWordWrap(True)
         form.addRow(note)
         self.fields = {}
-        for key, label in [('stroll', '自由散歩'), ('strollLook', '休憩中に周囲を見回す')]:
+        for key, label in [('stroll', '自由散歩'), ('strollLook', '休憩中に周囲を見回す'),
+                           ('strollRemarks', '休憩中に頭上にひとこと表示')]:
             box = QCheckBox(); box.setChecked(opts[key]); self.fields[key] = box
             form.addRow(label, box)
         for key, label, low, high, step, suffix in [

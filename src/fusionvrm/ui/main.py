@@ -29,6 +29,7 @@ from fusionvrm.core.paths import DATA_DIR
 from fusionvrm.character.view_preferences import initial_view, normalize_view
 from fusionvrm.character.performance import renderer_performance
 from fusionvrm.character.lighting_preferences import lighting_options
+from fusionvrm.character.sway_preferences import sway_options
 from fusionvrm.character.stroll_preferences import stroll_options, should_pause_stroll
 from fusionvrm.character.input_shape import InputShape, scaled_rects
 from fusionvrm.motion.autonomous import Autonomous
@@ -171,6 +172,7 @@ class Window(QWebEngineView):
         fr.addSeparator()
         a=fr.addAction('ステージモード（Stage Mode）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
         a=fr.addAction('自由散歩');a.setCheckable(True);a.setChecked(stroll_options(self.config.get('stage_options'))['stroll']);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_stroll_enabled)
+        fr.addAction('カメラの自動ヨー揺らぎ…',self.open_sway_settings)
         fr.addAction('散歩設定…',self.open_stroll_settings).setEnabled(self.desktop_stage)
         a=fr.addAction('デスクトップ：ジョイパッド操作');a.setCheckable(True);a.setChecked(self.config.get('desktop_gamepad',True));a.toggled.connect(lambda on:self.set_desktop_option('desktop_gamepad',on))
         lighting=fr.addMenu('共通：照明方式');lg=QActionGroup(lighting);lg.setExclusive(True)
@@ -656,12 +658,20 @@ class Window(QWebEngineView):
     def stage_area(self):
         screen=self.stage_screen()
         return (screen.geometry() if self.walk_mode else screen.availableGeometry()) if screen else self.geometry()
-    def send_view(self):
+    def send_view(self, *, recenter=False):
         area=self.stage_area()
-        self.ctl.submit('view',desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
+        self.ctl.submit('view',camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
     def set_stroll_enabled(self,on):
         self.config['stage_options']={**lighting_options(self.config),**stroll_options(self.config.get('stage_options')),'stroll':bool(on)}
         self.send_view();self.save_view();self.refresh_feedback()
+    def open_sway_settings(self):
+        from fusionvrm.ui.sway_settings import SwaySettings
+        dialog = SwaySettings(self, self.config.get('camera_sway'))
+        if dialog.exec():
+            self.config['camera_sway'] = dialog.options()
+            self.send_view()
+            self.save_view()
+
     def open_stroll_settings(self):
         from fusionvrm.ui.stroll_settings import StrollSettings
         d=StrollSettings(self,self.config.get('stage_options'))
@@ -924,17 +934,21 @@ class Window(QWebEngineView):
         elif phase == 'move' and self._drag_offset is not None:
             if self.desktop_stage:self.move_avatar(QPoint(x,y)-self._drag_offset)
             else:self.move(QPoint(x,y)-self._drag_offset)
-    def move_avatar(self,point):
+    def move_avatar(self,point, *, recenter=False):
         rects=self.screen_rects()
         if rects:point=QPoint(*visible_anchor(point.x(),point.y(),rects))
         delta=point-self.avatar_anchor;self.avatar_anchor=point
         if self.board is not None and not delta.isNull():self.board.follow(delta)
-        self.send_view();self.save_timer.start(400)
+        self.send_view(recenter=recenter);self.save_timer.start(400)
     def reset_position(self):
-        if self.desktop_stage:self.move_avatar((self.stage_area() if self.walk_mode else (QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else self.geometry())).center())
+        if self.desktop_stage:
+            screen=QApplication.primaryScreen()
+            area=self.stage_area() if self.walk_mode else (screen.availableGeometry() if screen else self.geometry())
+            self.move_avatar(area.center(),recenter=True)
         else:
             area=(self.screen() or QApplication.primaryScreen()).availableGeometry()
             self.move(area.center()-QPoint(self.width()//2,self.height()//2))
+            self.send_view(recenter=True)
     def browser_geometry(self):
         if not self.desktop_stage:return [self.x(),self.y(),self.width(),self.height()]
         width=round(self.avatar_height*.65*self.view_cfg['zoom'])

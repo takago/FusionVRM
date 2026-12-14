@@ -25,3 +25,14 @@ test('underrun holds without committing the root until final and drain',()=>{
     runInNewContext(hold+final,c);assert.equal(c.committed,undefined);assert.equal(c.finished,undefined);
     c.streamBuffer.drained=true;runInNewContext(hold+final,c);assert.equal(c.finished,true);
 });
+
+test('only a successful automatic arrival produces a remark',()=>{
+    for(const [strolling,arrived,enabled,blocked] of [[true,true,true,false],[false,true,true,false],[true,false,true,false],[true,true,false,false],[true,true,true,true]]){
+        const c=context();
+        Object.assign(c,{strolling,arrived,time:4,stageSettings:{strollRemarks:enabled},strollBlocked:blocked,
+            horizontalAvatarPosition:()=>({x:2,z:1}),cameraFollow:{reset(){}},strollSchedule:{finish(){}},
+            fit(){},walker:{dispose(){}},lastRemark:'',strollRemark:()=> '異常なし！',statusHUD:{showRemark(){return true}}});
+        runInNewContext(hold+end+'endWalk(arrived)',c);
+        assert.equal(c.lastRemark,strolling&&arrived&&enabled&&!blocked?'異常なし！':'');
+    }
+});

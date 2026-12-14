@@ -1,5 +1,11 @@
 {
   "unified_config_version": 1,
+  "camera_sway": {
+    "enabled": true,
+    "stage": false,
+    "degrees": 6.0,
+    "period": 10.0
+  },
   "autonomous": {
     "enabled": false,
     "emotion_enabled": false,
@@ -43,9 +49,9 @@
     "use_jev": false,
     "timeout": 120.0,
     "pose_conditioning": true,
-    "steps": 10,
-    "low_latency": false,
-    "stream": false,
+    "steps": 4,
+    "low_latency": true,
+    "stream": true,
     "idle_return": true,
     "idle_return_delay": 7.0,
     "idle_return_standing_prompt": "A person is standing in a relaxed posture.",

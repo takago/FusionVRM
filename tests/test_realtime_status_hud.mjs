@@ -73,3 +73,16 @@ test('camera activity is text, and does not displace listening or errors',()=>{
   view.set('error');view.update(anchor,.016);assert.equal(label.textContent,'応答エラー');
   view.activity('');view.set('think',4);view.update(anchor,.016);assert.equal(label.textContent,'えーと');
 });
+
+test('rest remarks expire and yield to conversation, notifications and movement',()=>{
+    let now=0;
+    const v=createRealtimeStatus(()=>0,()=>now),hud=document.body.children.at(-1),label=hud.children[0].children[0];
+    const draw=(rest=true)=>v.update({x:400,y:200,headPixels:60},.016,rest);
+    assert.ok(v.showRemark('ちょっと休憩'));draw();assert.equal(label.textContent,'ちょっと休憩');
+    now=2500;draw();assert.ok(!hud.classList.contains('visible'));
+    v.showRemark('休憩');draw(false);draw();assert.ok(!hud.classList.contains('visible'));
+    v.showRemark('休憩');v.set('listen');draw();assert.equal(label.textContent,'聴いています');
+    v.set('');draw();assert.ok(!hud.classList.contains('visible'));
+    v.notice('通知');assert.equal(v.showRemark('休憩'),false);draw();assert.equal(label.textContent,'通知');
+    v.notice('');v.message('優先');assert.equal(v.showRemark('休憩'),false);draw();assert.equal(label.textContent,'優先');
+});
