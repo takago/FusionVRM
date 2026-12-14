@@ -38,9 +38,11 @@ class MotionTest(QDialog):
         self.modes['single'].setChecked(True)
         self.prompt=QPlainTextEdit();self.prompt.setMaximumHeight(85);layout.addWidget(self.prompt)
         self.duration_row=QWidget();row=QHBoxLayout(self.duration_row);row.setContentsMargins(0,0,0,0)
-        self.duration=QDoubleSpinBox();self.duration.setRange(1,10);self.duration.setSingleStep(.5);self.duration.setValue(float(c.get('duration',3)));self.duration.setSuffix(' 秒');self.duration_label=QLabel('動作時間');row.addWidget(self.duration_label);row.addWidget(self.duration);row.addStretch();layout.addWidget(self.duration_row)
+        self.duration=QDoubleSpinBox();self.duration.setRange(1,10);self.duration.setSingleStep(.5);self.duration.setValue(float(c.get('duration',3)));self.duration.setSuffix(' 秒');self.duration_label=QLabel('モーションの長さ');row.addWidget(self.duration_label);row.addWidget(self.duration);row.addStretch();layout.addWidget(self.duration_row)
+        self.chunk_row=QWidget();row=QHBoxLayout(self.chunk_row);row.setContentsMargins(0,0,0,0)
+        self.chunk_duration=QDoubleSpinBox();self.chunk_duration.setRange(1,10);self.chunk_duration.setDecimals(3);self.chunk_duration.setSingleStep(.5);self.chunk_duration.setValue(float(self.ctl.continuous_motion.cfg.get('continuous_chunk_duration',8)));self.chunk_duration.setSuffix(' 秒');self.chunk_duration.setToolTip('一度に生成するモーションの長さの目安です．このテストだけに適用します．');row.addWidget(QLabel('1回あたりの生成区間'));row.addWidget(self.chunk_duration);row.addStretch();layout.addWidget(self.chunk_row)
         self.repeat_row=QWidget();row=QHBoxLayout(self.repeat_row);row.setContentsMargins(0,0,0,0)
-        self.repeat_duration=QDoubleSpinBox();self.repeat_duration.setRange(0,3600);self.repeat_duration.setDecimals(0);self.repeat_duration.setValue(30);self.repeat_duration.setSpecialValueText('停止まで');self.repeat_duration.setSuffix(' 秒');row.addWidget(QLabel('合計動作時間'));row.addWidget(self.repeat_duration);row.addStretch();layout.addWidget(self.repeat_row)
+        self.repeat_duration=QDoubleSpinBox();self.repeat_duration.setRange(0,3600);self.repeat_duration.setDecimals(0);self.repeat_duration.setValue(30);self.repeat_duration.setSpecialValueText('停止まで');self.repeat_duration.setSuffix(' 秒');row.addWidget(QLabel('合計再生時間'));row.addWidget(self.repeat_duration);row.addStretch();layout.addWidget(self.repeat_row)
         self.mode_help=QLabel();self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
         row=QHBoxLayout();self.generate_button=QPushButton('生成して再生');self.generate_button.clicked.connect(self.generate);row.addWidget(self.generate_button,1);self.stop_button=QPushButton('停止');self.stop_button.clicked.connect(self.stop);row.addWidget(self.stop_button);layout.addLayout(row)
         row=QHBoxLayout();self.replay_button=QPushButton('前回のVRMAを再生');self.replay_button.clicked.connect(self.replay);row.addWidget(self.replay_button);self.save_button=QPushButton('前回のVRMAを保存…');self.save_button.clicked.connect(self.save_result);row.addWidget(self.save_button);layout.addLayout(row)
@@ -60,10 +62,11 @@ class MotionTest(QDialog):
         self.prompt.setEnabled(enabled)
         self.generate_button.setEnabled(enabled and (mode=='single' or (ardy if mode=='sequence' else repeat_available)))
         self.duration_row.setVisible(mode!='repeat' and ardy);self.duration.setEnabled(enabled)
+        self.chunk_row.setVisible(mode=='repeat');self.chunk_duration.setEnabled(enabled)
         self.repeat_row.setVisible(mode=='repeat');self.repeat_duration.setEnabled(enabled)
-        self.duration_label.setText('未指定時の区間時間' if mode=='sequence' else '動作時間')
+        self.duration_label.setText('各動作の既定の長さ' if mode=='sequence' else 'モーションの長さ')
         self.prompt.setPlaceholderText({'single':'例：笑顔で右手を振って挨拶する','sequence':'例：3秒歩いて，右手を2秒振り，最後にお辞儀する','repeat':'例：楽しそうにダンスする'}[mode])
-        self.mode_help.setText({'single':'1回の生成で1つのVRMAを作ります．','sequence':'動作指示を区間に分け，1回の要求で1本のVRMAを作ります．','repeat':'再生中に次のVRMAを生成します．合計時間0秒は停止まで継続します．'}[mode])
+        self.mode_help.setText({'single':'1回の生成で1つのVRMAを作ります．長さはモーションの再生時間の要求値です．','sequence':'動作指示を区間に分け，1本のVRMAを作ります．時間指定がない各動作には上の長さを使います．','repeat':'再生中に次のVRMAを生成します．区間時間はこのテスト専用です．合計再生時間は要求値の合計で，0秒は停止まで継続します．生成待ち時間は含みません．'}[mode])
         self.replay_button.setVisible(mode!='repeat');self.save_button.setVisible(mode!='repeat')
         self.replay_button.setEnabled(enabled and self.last_result is not None)
         self.save_button.setEnabled(enabled and self.last_result is not None)
@@ -74,7 +77,7 @@ class MotionTest(QDialog):
         prompt=self.prompt.toPlainText().strip()
         if not prompt or self.gen_busy:return
         try:
-            self.repeat_token=self.ctl.continuous_motion.start(prompt,self.repeat_duration.value() or None)
+            self.repeat_token=self.ctl.continuous_motion.start(prompt,self.repeat_duration.value() or None,chunk_duration=self.chunk_duration.value())
             self.future=None;self.waiting=False;self.plan_label.clear();self.gen_status.setText('継続生成を開始しました．停止ボタンで終了できます．');self.update_generation()
         except ValueError as exc:self.gen_status.setText(str(exc))
     def generate(self):
@@ -115,7 +118,7 @@ class MotionTest(QDialog):
             Path(previous['path']).unlink(missing_ok=True)
         if result['saved']:self.refresh()
         duration=result.get('duration');length=f'{duration:g} 秒（要求値）' if duration is not None else 'サーバ既定'
-        self.gen_status.setText(f"生成時間: {result['elapsed']:.2f} 秒 / 動作時間: {length} / {'保存済み' if result['saved'] else '一時プレビュー'}\n表情: {', '.join(result['expressions']) or 'なし'}")
+        self.gen_status.setText(f"生成処理時間: {result['elapsed']:.2f} 秒 / モーションの長さ: {length} / {'保存済み' if result['saved'] else '一時プレビュー'}\n表情: {', '.join(result['expressions']) or 'なし'}")
         if result.get('pose_conditioned'):self.gen_status.setText(self.gen_status.text()+'\n開始姿勢: 現在のボーン姿勢をAPIに送信')
         self.update_generation()
         try:

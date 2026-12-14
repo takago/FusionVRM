@@ -111,6 +111,7 @@ class Session:
     prompt: str
     total: float | None
     owner: str
+    chunk_duration: float
     cancel: threading.Event = field(default_factory=threading.Event)
     done: threading.Event = field(default_factory=threading.Event)
     name: str | None = None
@@ -142,12 +143,15 @@ class ContinuousMotion:
     def valid_stop(self,token):
         with self.lock:return self.active is None and self.stop_token==token
 
-    def start(self,prompt,total_duration=None,*,owner='explicit'):
+    def start(self,prompt,total_duration=None,*,owner='explicit',chunk_duration=None):
         validate_repeat(prompt,total_duration)
+        if chunk_duration is None:chunk_duration=float(self.cfg.get('continuous_chunk_duration',8))
+        if type(chunk_duration) not in (int,float) or not math.isfinite(chunk_duration) or not 1<=chunk_duration<=10:
+            raise ValueError('1回あたりの生成区間は1～10秒です')
         if not self.enabled():raise ValueError('連続生成には姿勢指定対応のARDYが必要です')
         state=self.ctl.snapshot()
         if not state.get('ready') or not state.get('model'):raise ValueError('VRMモデルが未ロードです')
-        s=Session(uuid.uuid4().hex,prompt.strip(),total_duration,owner)
+        s=Session(uuid.uuid4().hex,prompt.strip(),total_duration,owner,float(chunk_duration))
         with self.lock:
             if self.closed:raise ValueError('終了処理中です')
             if owner=='music' and self.active is not None:return None
@@ -260,7 +264,7 @@ class ContinuousMotion:
         try:
             settings=tm.settings();settings['planner']='none'
             pose=self.ctl.get_body_pose()['pose'];self.check(s)
-            remaining=s.total;chunk=float(self.cfg.get('continuous_chunk_duration',8))
+            remaining=s.total;chunk=s.chunk_duration
             self.log(f"連続モーション開始: {s.owner} / {s.prompt[:200]}")
             duration=chunk_length(remaining,chunk)
             clip=self.generate(s,settings,duration,pose)

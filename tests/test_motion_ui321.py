@@ -17,7 +17,7 @@ def methods(file,cls,names):
 
 def test_generation_modes_show_only_relevant_fields():
     ns=methods('ui/motion_test.py','MotionTest',{'update_generation'})
-    d=SimpleNamespace(**{name:Mock() for name in ('prompt','generate_button','duration_row','duration','repeat_row','repeat_duration','duration_label','mode_help','replay_button','save_button','loop','speed')})
+    d=SimpleNamespace(**{name:Mock() for name in ('prompt','generate_button','duration_row','duration','repeat_row','repeat_duration','chunk_row','chunk_duration','duration_label','mode_help','replay_button','save_button','loop','speed')})
     d.ctl=SimpleNamespace(text_motion=Mock(),continuous_motion=Mock())
     d.ctl.text_motion.settings.return_value={'engine':'ardy'};d.ctl.continuous_motion.enabled.return_value=True
     d.modes={mode:Mock() for mode in ('single','sequence','repeat')};d.gen_busy=False;d.repeat_token=None;d.last_result={}
@@ -26,9 +26,13 @@ def test_generation_modes_show_only_relevant_fields():
         ns['update_generation'](d)
         d.duration_row.setVisible.assert_called_with(mode!='repeat')
         d.repeat_row.setVisible.assert_called_with(mode=='repeat')
+        d.chunk_row.setVisible.assert_called_with(mode=='repeat')
+        d.duration_label.setText.assert_called_with('各動作の既定の長さ' if mode=='sequence' else 'モーションの長さ')
+        d.chunk_duration.setEnabled.assert_called_with(True)
         d.loop.setVisible.assert_called_with(mode!='repeat')
         d.generate_button.setEnabled.assert_called_with(True)
     d.repeat_token='active';ns['update_generation'](d);d.generate_button.setEnabled.assert_called_with(False)
+    d.chunk_duration.setEnabled.assert_called_with(False)
     d.repeat_token=None;d.ctl.continuous_motion.enabled.return_value=False;ns['update_generation'](d);d.generate_button.setEnabled.assert_called_with(False)
     d.modes['repeat'].setEnabled.assert_called_with(False)
 
@@ -40,3 +44,14 @@ def test_board_music_state_does_not_emit_user_action():
     b.motion_switch.setChecked.assert_not_called()
     f(b,'track',9,'playing',True,True);b.motion_switch.setChecked.assert_called_with(True);b.motion_switch.setEnabled.assert_called_with(True)
     f(b,'track',9,'paused',True,False);b.motion_switch.setChecked.assert_called_with(False);b.motion_switch.setEnabled.assert_called_with(False)
+
+
+def test_repeat_passes_local_chunk_and_total():
+    ns=methods('ui/motion_test.py','MotionTest',{'start_repeat'})
+    d=SimpleNamespace(prompt=Mock(),gen_busy=False,ctl=SimpleNamespace(continuous_motion=Mock()),repeat_duration=Mock(),chunk_duration=Mock(),plan_label=Mock(),gen_status=Mock(),update_generation=Mock())
+    d.prompt.toPlainText.return_value='dance';d.repeat_duration.value.return_value=30;d.chunk_duration.value.return_value=4.5
+    ns['start_repeat'](d)
+    d.ctl.continuous_motion.start.assert_called_once_with('dance',30,chunk_duration=4.5)
+    d.repeat_duration.value.return_value=0
+    ns['start_repeat'](d)
+    d.ctl.continuous_motion.start.assert_called_with('dance',None,chunk_duration=4.5)

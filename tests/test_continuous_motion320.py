@@ -197,3 +197,26 @@ def test_music_switch_during_playback():
     ns['set_music_playback'](c,False);ns['set_music_motion'](c,True);assert motion.start.call_count==1
     ns['set_music_playback'](c,True);assert motion.start.call_count==2
     motion.enabled.return_value=False;ns['set_music_motion'](c,True);assert ns['music_motion_options'](c)==(False,False)
+
+
+def test_session_chunk_override_does_not_change_default(ctl):
+    m=ctl.continuous_motion
+    m.start('dance',12,chunk_duration=4)
+    eventually(lambda:len(ctl.jobs)==2 and len(ctl.plays)==1)
+    assert [job[0] for job in ctl.jobs]==[4,4]
+    ctl.finish();eventually(lambda:len(ctl.plays)==2 and len(ctl.jobs)==3)
+    assert [job[0] for job in ctl.jobs]==[4,4,4]
+    ctl.finish();eventually(lambda:len(ctl.plays)==3)
+    ctl.finish();eventually(lambda:not m.running())
+    assert m.cfg['continuous_chunk_duration']==6
+    m.start('sing',6,owner='music')
+    eventually(lambda:len(ctl.jobs)==4 and len(ctl.plays)==4)
+    assert ctl.jobs[-1][0]==6
+    ctl.finish();eventually(lambda:not m.running())
+
+
+@pytest.mark.parametrize('value',[0,10.01,float('nan'),float('inf'),True,'4'])
+def test_invalid_chunk_override(ctl,value):
+    with pytest.raises(ValueError,match='1回あたりの生成区間'):
+        ctl.continuous_motion.start('dance',30,chunk_duration=value)
+    assert not ctl.continuous_motion.running()
