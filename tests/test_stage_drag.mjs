@@ -23,11 +23,11 @@ function setup(walkMode=true,follow=true,yaw=42,pitch=26,sway=5){
     const c={THREE,walkMode,stageSettings:{follow},camera,stageTarget,stageYaw:yaw,stagePitch:pitch,fit,radians,
         cameraMove:{},currentFrame:{},frameTarget:()=>pivot,avatarPivot:()=>pivot.clone(),innerWidth:1600,innerHeight:1000,
         canvas:{addEventListener:(k,v)=>events[k]=v,focus(){},setPointerCapture(){},hasPointerCapture:()=>false},
-        vrm:{},bridge:{},interruptStroll(){},touchDwell:{update(){}},touchPhysics:{cancel(){}},performance,
+        vrm:{},bridge:{},stageAction:op=>log.push(op),stageBar:{view(){}},setStageOrbitAngles:()=>log.push('rotate'),interruptStroll(){},touchDwell:{update(){}},touchPhysics:{cancel(){}},performance,
         containsMaskPoint,maskRows:{w:160,h:100,rects:[[10,10,10,10]]},dragMessage:k=>log.push(k),
         floorHit:()=>({}),startWalk:()=>log.push('walk'),stageChange:s=>c.stageSettings=s};
     runInNewContext(handlers,c);
-    const send=(type,x,y,button=0)=>events[type]({type,button,buttons:button===1?4:1,shiftKey:button===1,pointerId:1,
+    const send=(type,x,y,button=0)=>events[type]({type,button,buttons:button===1?4:button===2?2:1,shiftKey:button===1,pointerId:1,
         clientX:x,clientY:y,screenX:x,screenY:y,preventDefault(){}});
     return {c,log,send,project:()=>pivot.clone().project(camera)};
 }
@@ -53,4 +53,21 @@ test('desktop drag stays native, Shift-middle stage drag still disables follow',
     assert.deepEqual(log,['start','move','end']);
     const stage=setup();stage.send('pointerdown',150,150,1);stage.send('pointermove',240,200,1);
     assert.equal(stage.c.stageSettings.follow,false);
+});
+
+test('stage right click opens settings only on the avatar and tolerates 5px jitter',()=>{
+    const {send,log}=setup();
+    send('pointerdown',150,150,2);send('pointermove',153,154,2);send('pointerup',153,154,2);
+    send('pointerdown',350,350,2);send('pointerup',350,350,2);
+    send('pointerdown',150,150,2);send('pointercancel',150,150,2);
+    send('pointerdown',150,150,2);send('pointerup',156,150,2);
+    assert.deepEqual(log,['settings']);
+});
+test('right drags rotate even if they return to the initial position',()=>{
+    for(const x of [150,350]){
+        const {send,log}=setup();
+        send('pointerdown',x,150,2);send('pointermove',x+6,150,2);
+        send('pointermove',x,150,2);send('pointerup',x,150,2);
+        assert.deepEqual(log,['rotate','rotate']);
+    }
 });

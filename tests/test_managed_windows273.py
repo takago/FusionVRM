@@ -146,19 +146,9 @@ def test_native_managed_transient_and_input_shape():
         assert not set_transient_for(0,avatar)
         raise_w(d1,avatar);sync(d1,0);time.sleep(.3)
         assert wait_for(lambda:all(stacking().index(w)>stacking().index(avatar) for w in (board,chat)))
-        # Switch to an ordinary independent Board, as the Qt flags do.
+        assert ensure_transient_for(board,0) is None
         unmap(d2,board);sync(d2,0);assert wait_for(lambda:board not in stacking())
-        assert ensure_transient_for(board,0) is True
-        assert ensure_transient_for(board,0) is False
-        setp(d2,board,'_NET_WM_STATE','ATOM',[])
-        setp(d2,board,'_NET_WM_WINDOW_TYPE','ATOM',[atom(d2,b'_NET_WM_WINDOW_TYPE_NORMAL',0)])
-        mapw(d2,board);sync(d2,0);assert wait_for(lambda:board in stacking())
-        assert wait_for(lambda:stacking().index(board)<stacking().index(avatar))
-        # Restore the original transient Board and check the opposite ordering.
-        unmap(d2,board);sync(d2,0);assert wait_for(lambda:board not in stacking())
-        setp(d2,board,'_NET_WM_STATE','ATOM',[atom(d2,b'_NET_WM_STATE_ABOVE',0)])
-        setp(d2,board,'_NET_WM_WINDOW_TYPE','ATOM',[atom(d2,b'_NET_WM_WINDOW_TYPE_DIALOG',0)])
-        assert ensure_transient_for(board,avatar) is True
+        assert ensure_transient_for(board,avatar) is False
         mapw(d2,board);sync(d2,0);assert wait_for(lambda:board in stacking())
         assert wait_for(lambda:stacking().index(board)>stacking().index(avatar))
         # Isolate input-shape testing: WM placement of the Board is independent.

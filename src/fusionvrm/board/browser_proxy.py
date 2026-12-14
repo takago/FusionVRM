@@ -56,7 +56,6 @@ class BrowserProxy(QObject):
         elif number==1 and op=='hide':self.desired_visible=False
         # Pass the parent's native ID, not an X11 stacking command.
         kw['overlay_window']=int(self.owner.winId())
-        kw['avatar_front']=bool(getattr(self.owner,'config',{}).get('board_avatar_front',False))
         self.process.write((json.dumps(dict(op=op,geometry=self.geometry(),suppressed=self.suppressed,**kw),ensure_ascii=True)+'\n').encode())
     def sync_parent(self, *, remap=False):
         if remap:self.send('parent',remap=True)

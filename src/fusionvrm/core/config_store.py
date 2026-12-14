@@ -43,8 +43,11 @@ DEFAULTS = {
 }
 
 def remove_retired_settings(raw):
-    changed = 'chrono' in raw
-    raw.pop('chrono', None)
+    changed = False
+    for key in ('chrono', 'board_avatar_front'):
+        if key in raw:
+            raw.pop(key)
+            changed = True
     rt = raw.get('realtime', {})
     for key in list(rt):
         if key.startswith('proactive'):

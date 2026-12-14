@@ -37,7 +37,6 @@ class Commands(QObject):
         super().__init__(); self.app=app; self.owner=Owner(self.group_changed); self.board=None; self.layers={}; self.restore_layers=[]; self.suppressed=False; self.relay=relay; self.load_request=None; self.layer_requests={}
         self.received.connect(self.run)
         self.overlay_window=0
-        self.avatar_front=False
     def boards(self):
         return ([self.board] if self.board is not None else [])+list(self.layers.values())
 
@@ -87,7 +86,7 @@ class Commands(QObject):
         self.layers[number]=b;self.wire_layer(b);b.remove_board_callback=self.remove_layer
         b.view.loadStarted.connect(lambda b=b:self.layer_started(b))
         b.view.loadFinished.connect(lambda ok,b=b:self.layer_loaded(b,ok))
-        b.set_overlay_parent(self.overlay_window);b.set_avatar_front(self.avatar_front);b.set_suppressed(self.suppressed)
+        b.set_overlay_parent(self.overlay_window);b.set_suppressed(self.suppressed)
         if not b._positioned and source is not None:
             b.resize(source.size());b.move(source.pos());b._positioned=True;b.follow(QPoint(32*(number-1),32*(number-1)))
         if show:b.show_board(activate=True)
@@ -198,7 +197,6 @@ class Commands(QObject):
                 self.app.quit(); return
             if 'geometry' in d: self.owner.geometry=d['geometry']
             if 'overlay_window' in d:self.overlay_window=int(d['overlay_window']) if QApplication.platformName()=='xcb' else 0
-            if 'avatar_front' in d:self.avatar_front=d['avatar_front'] is True
             if op=='parent' and self.board is None:return
             self.suppressed=bool(d.get('suppressed',self.suppressed))
             if op=='board_list':
@@ -217,7 +215,6 @@ class Commands(QObject):
             b=self.board
             for layer in self.boards():
                 layer.set_overlay_parent(self.overlay_window)
-                if 'avatar_front' in d:layer.set_avatar_front(self.avatar_front)
             if op=='parent':
                 if d.get('remap') is True and not self.suppressed:
                     for layer in self.boards():layer.remap_after_mode_change()

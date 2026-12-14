@@ -665,6 +665,7 @@ function panStagePixels(dx,dy,onBody){
     stageTarget.add(delta);
     fit();
 }
+let rightBody=false;
 let floorClick=false;let dragPointer=null,dragButton=null,lastX=0,lastY=0,lastMiddleClick=0,middleTravel=0,leftTravel=0,leftBody=false;
 canvas.tabIndex=0;
 const editable=e=>e.target?.matches?.('input,textarea,select,[contenteditable=true]');
@@ -685,8 +686,10 @@ canvas.addEventListener('pointerdown',e=>{
     touchDwell.update(touchDwell.region,performance.now(),false);touchPhysics.cancel();dragPointer=e.pointerId;
     canvas.setPointerCapture(e.pointerId);
     dragButton=e.button;lastX=e.screenX;lastY=e.screenY;middleTravel=0;leftTravel=0;
+    const onBody=!!(maskRows&&containsMaskPoint(maskRows,{x:e.clientX,y:e.clientY},innerWidth,innerHeight));
+    rightBody=dragButton===2&&onBody;
     if(dragButton===0){
-        leftBody=!!(maskRows&&containsMaskPoint(maskRows,{x:e.clientX,y:e.clientY},innerWidth,innerHeight));
+        leftBody=onBody;
         floorClick=walkMode&&!leftBody;if(!walkMode)dragMessage('start',e);
     }
     e.preventDefault();
@@ -695,6 +698,8 @@ canvas.addEventListener('pointermove',e=>{
     if(e.pointerId!==dragPointer)return;
     if(!(e.buttons&(dragButton===1?4:dragButton===2?2:1))){finishDrag(e);return;}
     const dx=e.screenX-lastX,dy=e.screenY-lastY;
+    // Keep the press point until the drag threshold is crossed.
+    if(dragButton===2 && middleTravel===0 && Math.hypot(dx,dy)<=5)return;
     if(dragButton===0){
         leftTravel+=Math.hypot(dx,dy);
         if(walkMode && leftBody && vrm)panStagePixels(dx,dy,true);
@@ -712,6 +717,8 @@ canvas.addEventListener('pointermove',e=>{
 });
 function finishDrag(e){
     if(e.pointerId!==dragPointer)return;
+    const openMenu=walkMode && rightBody && e.type==='pointerup' && e.button===2 &&
+        middleTravel===0 && Math.hypot(e.screenX-lastX,e.screenY-lastY)<=5;
     if(dragButton!==0||(walkMode&&leftBody))lastMouseCamera=performance.now();
     dragPointer=null;
     if(dragButton===0){
@@ -723,6 +730,7 @@ function finishDrag(e){
     }
     dragButton=null;
     if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);
+    if(openMenu)stageAction('settings');
 }
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,finishDrag);
 window.addEventListener('blur',()=>{

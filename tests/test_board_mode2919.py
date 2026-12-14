@@ -37,9 +37,6 @@ def test_mode_parent_ipc_visits_existing_slots_only_even_for_same_xid():
     for b in boards:assert b.remap_after_mode_change.call_count==2
     run(g,json.dumps(dict(op='parent',overlay_window=42,remap=True,suppressed=True)))
     for b in boards:assert b.remap_after_mode_change.call_count==2
-    run(g,json.dumps(dict(op='parent',overlay_window=42,avatar_front=True)))
-    for b in boards:b.set_avatar_front.assert_called_once_with(True)
-    assert g.avatar_front
     g.board=None
     run(g,json.dumps(dict(op='parent',overlay_window=43,remap=True,suppressed=False)))
     for b in boards:assert b.remap_after_mode_change.call_count==2

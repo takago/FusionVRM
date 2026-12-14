@@ -21,12 +21,11 @@ class PropertyReply(C.Structure):
 def ensure_transient_for(child, parent):
     """Return True if changed, False if already correct, None on X11 failure.
 
-    Parent 0 removes the hint entirely (independent Board).
     Reading before writing is essential: our own PropertyNotify must never
     trigger another write of the same property.
     """
     child, parent = int(child), int(parent)
-    if not (0 < child <= 0xffffffff and 0 <= parent <= 0xffffffff) or child == parent:
+    if not (0 < child <= 0xffffffff and 0 < parent <= 0xffffffff) or child == parent:
         return None
     x = C.CDLL(ctypes.util.find_library('xcb') or 'libxcb.so.1')
     libc = C.CDLL(None)
@@ -41,7 +40,6 @@ def ensure_transient_for(child, parent):
     has_error = bind(x, 'xcb_connection_has_error', [P], I)
     disconnect = bind(x, 'xcb_disconnect', [P], None)
     change = bind(x, 'xcb_change_property_checked', [P, B, W, W, W, B, W, P], Cookie)
-    delete = bind(x, 'xcb_delete_property_checked', [P, W, W], Cookie)
     check = bind(x, 'xcb_request_check', [P, Cookie], P)
     get = bind(x, 'xcb_get_property', [P, B, W, W, W, W, W], Cookie)
     reply = bind(x, 'xcb_get_property_reply', [P, Cookie, C.POINTER(P)], C.POINTER(PropertyReply))
@@ -62,16 +60,14 @@ def ensure_transient_for(child, parent):
             return None
         try:
             r = current.contents
-            if parent == 0 and r.type == 0:
-                return False
-            if (parent != 0 and r.type == 33 and r.format == 32 and r.value_len == 1
+            if (r.type == 33 and r.format == 32 and r.value_len == 1
                     and r.bytes_after == 0
                     and C.cast(value_ptr(current), C.POINTER(W)).contents.value == parent):
                 return False
         finally:
             free(C.cast(current, P))
         value = W(parent)
-        error = check(conn, delete(conn, child, 68) if parent == 0 else change(conn, 0, child, 68, 33, 32, 1, C.byref(value)))
+        error = check(conn, change(conn, 0, child, 68, 33, 32, 1, C.byref(value)))
         if error:
             free(error)
             return None

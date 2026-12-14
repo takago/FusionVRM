@@ -348,25 +348,11 @@ class Window(QWebEngineView):
             actions[number]=action
         menu.addSeparator()
         group=menu.addAction('一括表示切替',self.toggle_board)
-        menu.addSeparator()
-        order=menu.addMenu('VRMとボードの前後関係')
-        order_group=QActionGroup(order);order_group.setExclusive(True)
-        order_actions={}
-        for front,label in ((False,'Boardを前面に表示'),(True,'VRMを前面に表示')):
-            item=order.addAction(label);item.setCheckable(True);order_group.addAction(item)
-            item.triggered.connect(lambda checked=False,v=front:self.set_board_avatar_front(v))
-            order_actions[front]=item
         def sync():
-            order_actions[bool(self.config.get('board_avatar_front',False))].setChecked(True)
             desired=self.board.desired_board_ids if self.board else set()
             for number,action in actions.items():action.setChecked(number in desired)
             group.setText('表示中のボードを一括非表示' if desired else '直前のボードを再表示（初回はBoard 1）')
         menu.aboutToShow.connect(sync);sync()
-    def set_board_avatar_front(self, enabled):
-        self.config['board_avatar_front']=bool(enabled)
-        self.save_view()
-        if self.board:self.board.sync_parent()
-
     def open_board_menu(self):
         if self.quitting:return
         menu=QMenu(self);self.populate_board_menu(menu)
@@ -729,7 +715,7 @@ class Window(QWebEngineView):
             self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
         self.sync_stage_pad_timer()
         self.send_view()
-        # The WM maintains transient panel ordering; no restacking on mode changes.
+        # Rebind existing panels after the native fullscreen transition.
         self.schedule_view_geometry()
         self.sync_mode_panels(chat_visible)
     def sync_mode_panels(self,chat_visible):

@@ -66,3 +66,12 @@ class ConfigStoreTests(unittest.TestCase):
             self.assertEqual(motion_config(cfg)['duration'], 4.0)
             self.assertEqual(cfg['mcp']['host'], '127.0.0.1')
             self.assertEqual(path.read_text(encoding='utf-8'), text)
+
+
+def test_retire_board_order_only():
+    from fusionvrm.core.config_store import remove_retired_settings
+    for value in (True,False):
+        data={'board_avatar_front':value,'view':{'zoom':1.2},'stage_options':{'follow':True}}
+        assert remove_retired_settings(data)
+        assert data=={'view':{'zoom':1.2},'stage_options':{'follow':True}}
+        assert not remove_retired_settings(data)

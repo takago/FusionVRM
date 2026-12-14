@@ -2,9 +2,9 @@
   "inputs": {
     "tools/renderer_manifest.py": "4faf0401d70809e9c47d227ca53661755c8e1d0af6443a80404ee74824874fad",
     "index.html": "b628b6c5d3991aed3167a5aa672b5484ed62ba59737fd43d6d34d00eaf2a2978",
-    "package.json": "d5c15cdb6f8662fff70b6658715343012d45a43b81696db85b886cf27eeebc2d",
-    "package-lock.json": "177ec0642a807a5ad95085e913375db84fd727ff9093be00cf5d7a4ca7b57203",
-    "renderer/avatar.js": "b34d8f3d0a0f20f0f733f82f074b749442551f1d2909d6ff9548a7dbc432c5dc",
+    "package.json": "68a58bc45e9a4bcfd40316f56691e0a69b559d3526b78c520b3a29b1b8bb88e9",
+    "package-lock.json": "26ae72d9fc3a694a288ba17538c90760e5868f0f1c3067b55f5c725f14969ca5",
+    "renderer/avatar.js": "ecf31ad513b85d70be9813489f637abc5fd099d8d4e264cc88abd1a23bb237bf",
     "renderer/camera_follow.js": "104d2aa847dca3caf0c1d223c0db5e1348e56f1f2ab15dad3fb88dc9a02f0b31",
     "renderer/camera_lens.js": "536dbddeaf89401d2aaa1aec5d3453ee23ebbd0fc20de3eb50f355b169ee2ea1",
     "renderer/camera_orbit.js": "020c04ffc1fc60909df238d7091c0ad979e2b0a187dc01e284f7c6791c662f2b",
@@ -23,7 +23,7 @@
     "renderer/realtime_status.js": "ae965c8418d7eaa249c3ce070de87b746687073cc5c25a7ba66f9b7f9d5dd186",
     "renderer/receive_controls.js": "1376407316d6fbc1fff4055476bfdcecc3910b78c9821810bb67d4e6c98acbab",
     "renderer/stage-lighting.js": "ee0f22fe7b60c183ac422ab30acbc9a75f99787ae045da21518207a77ce1cdd2",
-    "renderer/stage.js": "ac6d9edfe8ebbfc40136fe3ff999f829e4546aca347a0010017af4455b8878df",
+    "renderer/stage.js": "5e04d17778d3314b67095e10c2083c974f8788b189e65ffcb76524551475a960",
     "renderer/stage_effects.js": "e09a2960b7758f930eacb3759d506651835f24e6e736c2f9cd2193792c074307",
     "renderer/stage_input.js": "22a83af31879f65ac5d3f37dae7c67b25f11ed2c57205cfa3d992a69f70cbd12",
     "renderer/stick_target.js": "91037dfe8e5ca5bf1367d45e805b98922cfdc509309adea58f092902ee2a69a9",
@@ -38,8 +38,8 @@
     "renderer/walk-state.js": "58e0e10c2237f8e73ff8cc981f2cf9bea66a4351c0d4a1dc25dad2a858fc94e9"
   },
   "outputs": {
-    "assets/index-7cuOE3FN.js": "749fa4b42da405d3b6074f07472852661ff7010fbc6ddd9ce2be640b6a10d6f0",
-    "index.html": "bd645de0a5849baa18df906b198e862343ec4c97a67e18a13564bf53d1b7e364",
+    "assets/index-07N7AY37.js": "575f0fc4a25df01738c8b9b431d88b6a38ba02ef83ab1ba9fd7c38d0450f424c",
+    "index.html": "42e389fe5efe524e8c8190ac7828fcd25822802c1aae39be090a9a193c9e9655",
     "licenses/@hono__node-server-2.1.11/LICENSE": "6895190430d809c4c57a7582ecc2f99acbc2ea39a5dfad20262a41d5b3e91733",
     "licenses/@modelcontextprotocol__sdk-1.32.2/LICENSE": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
     "licenses/@pixiv__three-vrm-3.5.4/LICENSE": "279ec82987aec7e72ecb9850bb704a87e352d577bc7581454c30f3551a88ea92",
