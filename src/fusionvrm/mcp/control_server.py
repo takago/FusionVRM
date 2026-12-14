@@ -34,6 +34,16 @@ def create_mcp(c, *, realtime=False):
     @m.tool()
     def get_state()->dict: return {**c.snapshot(), "audio_mode":c.audio_mode}
     @m.tool()
+    async def get_current_pose()->dict[str, object]:
+        """Read your own VRM pose in one frame now. Left/right are the avatar's own. Joint angles in degrees (180 is straight). No action, history or camera. Do not infer movement or intent."""
+        try:
+            state=await asyncio.wait_for(c.call('get_current_pose'),3)
+        except asyncio.TimeoutError:
+            state=None
+        if not state or not state.get('ok') or not state.get('description'):
+            return {'ok':False,'error':'pose_unavailable','message':'現在の姿勢を取得できません．'}
+        return {k:v for k,v in state.items() if k not in ('event','id')}
+    @m.tool()
     async def show_message(text:str, duration:float=5.0, style:Literal['normal','summary','comic']='normal')->dict:
         """Show a short overhead message (1–40 characters, 1–15 seconds). normal: reaction or notification; summary: key point; comic: playful sound effect such as ガーン！. Optional visual expression, not speech. Replaces previous message."""
         return await c.call('show_message',**validate_message(text,duration,style))

@@ -23,6 +23,8 @@ def session_update(cfg, tools=None, controlled_audio=None):
     if cfg['voice'].strip():session['audio']['output']={'voice':cfg['voice'].strip()}
     if tools:
         session['instructions'] += '\nツール実行結果がエラーで retryable=true かつ retry_remaining>0 の場合は，message とツール定義を参照し，引数を修正して再試行してください．成功済みの呼び出しは繰り返さないでください．board_busy の場合は時間をおいて再試行します．retryable=false または再試行上限の場合は再実行せず，成功したと装わず「すみません，うまく処理できませんでした」などと短く自然に伝えてください．回復できた場合は通常の回答に戻ってください．音声会話では必ず音声回答を返し，頭上表示だけで終わらせないでください．内部エラーや秘密情報は読み上げないでください．'
+        if any(tool.get('name')=='get_current_pose' for tool in tools):
+            session['instructions'] += '\n自分の現在の姿勢や手足の位置を聞かれたら get_current_pose を一度呼び，取得した瞬間の姿勢を自分自身の左右で簡潔に答えてください．過去の結果やカメラを使わず，動きや意図を推測しないでください．姿勢の質問だけでモーションを生成しないでください．'
         if any(tool.get('name')=='generate_motion' for tool in tools):
             session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．停止・待機姿勢への復帰には stop_motion を使ってください．身体動作は事前の声かけを挟まずにツールを呼び出してください．status=queued は受付のみで，再生の開始や完了は未確認です．成功時は受付，生成，待ち時間，再生予定，完了などの進捗を実況せず，依頼に合う自然な一言だけを一度返してください．例えば手を振る依頼には「やっほー！」，お辞儀の依頼には「よろしくね！」などです．一緒に質問された場合はその回答を優先してください．自動ポーリングや再送をしないでください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
         if any(tool.get('name')=='board_show_url' for tool in tools):
