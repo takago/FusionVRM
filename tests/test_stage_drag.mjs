@@ -71,3 +71,15 @@ test('right drags rotate even if they return to the initial position',()=>{
         assert.deepEqual(log,['rotate','rotate']);
     }
 });
+
+test('mode switch cancels a captured stage drag before the next desktop drag',()=>{
+    const {c,send,log}=setup();
+    c.canvas.hasPointerCapture=()=>true;
+    c.canvas.releasePointerCapture=id=>log.push(id);
+    send('pointerdown',150,150,2);
+    c.cancelDrag();
+    c.walkMode=false;
+    send('pointerup',150,150,2);
+    send('pointerdown',150,150);send('pointermove',180,160);send('pointerup',180,160);
+    assert.deepEqual(log,[1,'start','move','end',1]);
+});

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compare ARDY get-up generation with and without a target pose."""
-import argparse, json, math
+import argparse, base64, json, math
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -27,6 +27,28 @@ def request(url,body,args):
     except HTTPError as e:
         raise RuntimeError(f'HTTP {e.code}: {e.read().decode(errors="replace")}') from e
 
+def decode_stream(raw):
+    spec = {'tracks': {}, 'hips': []}
+    for line in raw.splitlines():
+        if not line.startswith(b'data:'):
+            continue
+        if line[5:].strip() == b'[DONE]':
+            break
+        event = json.loads(line[5:])
+        if event['type'] == 'meta':
+            spec['poseConstraints'] = event['poseConstraints']
+            spec['fps'] = event['fps']
+        elif event['type'] == 'chunk':
+            spec['hips'].extend(event['hips'])
+            for bone, keys in event['tracks'].items():
+                spec['tracks'].setdefault(bone, []).extend(keys)
+        elif event['type'] == 'final':
+            return spec, base64.b64decode(event['vrma_base64'], validate=True)
+        elif event['type'] == 'error':
+            raise RuntimeError(event['error'])
+    raise RuntimeError('Missing final VRMA')
+
+
 def verify(spec,p,index):
     errors=[]
     for bone in BONES:
@@ -39,7 +61,7 @@ def verify(spec,p,index):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--url',default='http://127.0.0.1:8787/v1')
+    ap.add_argument('--url',default='http://127.0.0.1:28003/v1')
     ap.add_argument('--token'); ap.add_argument('--duration',type=float,default=6)
     ap.add_argument('--timeout',type=float,default=300)
     ap.add_argument('--case',choices=['A','B','C','all'],default='all')
@@ -51,20 +73,19 @@ def main():
         if args.case not in ('all',name): continue
         print(f'Case {name}',flush=True)
         initial=pose(tilt); final=pose()
-        body={'engine':'ardy','planner':'none','use_jev':False,'format':'json','prompt':prompt,'duration':args.duration,'initialPose':initial}
+        body={'model':'ardy','stream':True,'response_format':'vrma','input':prompt,'duration':args.duration,'initialPose':initial}
         if target: body['targetPose']=final
         base=args.output_dir/name
         base.with_suffix('.request.json').write_text(json.dumps(body,indent=2))
         try:
-            spec=json.loads(request(args.url.rstrip('/')+'/motions',body,args))['spec']
+            spec,data=decode_stream(request(args.url.rstrip('/')+'/motions/generations',body,args))
             base.with_suffix('.json').write_text(json.dumps(spec,indent=2))
             print('  constraints:',spec.get('poseConstraints'),flush=True)
-            if spec.get('poseConstraints',{}).get('method')!='ardy-fullbody+endpoint-correction': raise RuntimeError('pose-conditioned engine response missing')
+            if spec.get('poseConstraints') != {'initial':True, 'target':target, 'method':'ardy-fullbody'}: raise RuntimeError('pose-conditioned engine response missing')
             ok=verify(spec,initial,0)
             if target: ok=verify(spec,final,-1) and ok
             else:
                 print('  final hips:',spec['hips'][-1]['p'],'rotation:',spec['tracks']['hips'][-1]['r'],flush=True)
-            data=request(args.url.rstrip('/')+'/vrma',spec,args)
             if data[:4]!=b'glTF': raise RuntimeError('invalid VRMA')
             base.with_suffix('.vrma').write_bytes(data)
             print('  saved:',base.with_suffix('.vrma'),flush=True)

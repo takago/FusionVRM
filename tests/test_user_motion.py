@@ -9,7 +9,7 @@ from fusionvrm.motion.user_motion import UserMotion, classify
 class UserMotionTest(unittest.TestCase):
     def lane(self):
         lane=UserMotion.__new__(UserMotion)
-        cfg={**DEFAULTS,'autonomous':{**DEFAULTS['autonomous'],'motion_enabled':True},'llm':{**DEFAULTS['llm'],'model':'test'},'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True}}
+        cfg={**DEFAULTS,'autonomous':{**DEFAULTS['autonomous'],'motion_enabled':True},'llm':{**DEFAULTS['llm'],'model':'test'},'motion_api':{**DEFAULTS['motion_api'],'enabled':True}}
         lane.auto=SimpleNamespace(realtime=True,enabled=True,closed=False,cfg=cfg,replace=Autonomous.replace,realtime_boundary=lambda:None)
         lane.lock=threading.RLock();lane.seq=0;lane.phase='idle';lane.active=None;lane.input_seq=0;lane.classifying=False
         lane.jobs=queue.Queue(1);lane.commands=queue.Queue(1);lane.calls=[]

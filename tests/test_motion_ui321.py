@@ -18,12 +18,14 @@ def methods(file,cls,names):
 def test_generation_modes_show_only_relevant_fields():
     ns=methods('ui/motion_test.py','MotionTest',{'update_generation'})
     d=SimpleNamespace(**{name:Mock() for name in ('prompt','generate_button','duration_row','duration','repeat_row','repeat_duration','chunk_row','chunk_duration','duration_label','mode_help','replay_button','save_button','loop','speed')})
+    d.gateway=True;d.describing=False;d.describe_button=Mock();d.caption=Mock()
     d.ctl=SimpleNamespace(text_motion=Mock(),continuous_motion=Mock())
     d.ctl.text_motion.settings.return_value={'engine':'ardy'};d.ctl.continuous_motion.enabled.return_value=True
     d.modes={mode:Mock() for mode in ('single','sequence','repeat')};d.gen_busy=False;d.repeat_token=None;d.last_result={}
     for mode in d.modes:
         d.generation_mode=lambda:mode
         ns['update_generation'](d)
+        d.describe_button.setVisible.assert_called_with(mode!='repeat')
         d.duration_row.setVisible.assert_called_with(mode!='repeat')
         d.repeat_row.setVisible.assert_called_with(mode=='repeat')
         d.chunk_row.setVisible.assert_called_with(mode=='repeat')

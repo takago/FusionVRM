@@ -37,16 +37,11 @@
     "reasoning_effort": "auto",
     "timeout": 30.0
   },
-  "text_to_vrma": {
+  "motion_api": {
     "enabled": false,
     "api_key": "",
-    "url": "http://127.0.0.1:8787/v1/motions",
-    "engine": "openai",
-    "model": "",
-    "refine": false,
-    "planner": "none",
+    "url": "http://127.0.0.1:28003/v1/motions/generations",
     "duration": 3.0,
-    "use_jev": false,
     "timeout": 120.0,
     "pose_conditioning": true,
     "steps": 4,

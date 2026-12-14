@@ -19,7 +19,7 @@ def test_target_http(tmp_path):
     tm=TextMotion(tmp_path/'config.json',tmp_path/'motions');tm.update(engine='ardy')
     target=standing_target()
     assert all(math.isclose(sum(v*v for v in q),1) for q in target['rotations'].values())
-    with patch('fusionvrm.motion.text_motion.read_backend',return_value=glb()) as read:
+    with patch('fusionvrm.motion.motion_api.read_backend',return_value=glb()) as read:
         tm.generate('get up',6,initial_pose=target,target_pose=target)
         body=json.loads(read.call_args.args[0].data)
         assert body['initialPose']==target and body['targetPose']==target and body['duration']==6

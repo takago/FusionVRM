@@ -11,10 +11,10 @@ from test_text_motion import glb
 
 
 def fake_controller():
-    tm=SimpleNamespace(busy=threading.Lock(),priority_pending=Mock(return_value=False),settings=Mock(return_value={'engine':'ardy','planner':'codex'}),generate=Mock())
+    tm=SimpleNamespace(busy=threading.Lock(),priority_pending=Mock(return_value=False),settings=Mock(return_value={'stream':True}),generate=Mock())
     state={'ready':True,'model':'test.vrm','motion':None,'motion_loading':None}
     c=SimpleNamespace(snapshot=lambda:state,text_motion=tm,manual_until=0,autonomous=None, get_body_pose=Mock(return_value={'pose':{'test':True},'eligible':True,'idleReturnRevision':3,'posture':{'standing':True}}),submit=Mock())
-    cfg={'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True,'engine':'ardy'}}
+    cfg={'motion_api':{**DEFAULTS['motion_api'],'enabled':True,'engine':'ardy'}}
     clock=[0.]
     idle=IdleReturn(c,cfg,clock=lambda:clock[0]);return c,state,clock,idle
 
@@ -32,8 +32,8 @@ def test_timer_waits_then_consumes_one_shot():
 def test_config_disabled():
     c,state,clock,idle=fake_controller();idle.cfg['idle_return']=False;idle.arm();assert idle.due is None
     idle.cfg['idle_return']=True;idle.cfg['pose_conditioning']=False;idle.arm();assert idle.due is None
-    idle.cfg['pose_conditioning']=True;idle.cfg['engine']='openai';idle.arm();assert idle.due is None
-    assert validate_config({})['text_to_vrma']['idle_return_delay']==7
+    idle.cfg['pose_conditioning']=True;idle.cfg['enabled']=False;idle.arm();assert idle.due is None
+    assert validate_config({})['motion_api']['idle_return_delay']==7
 
 
 def args_duration(mock):
@@ -51,7 +51,7 @@ def test_generation_passes_pose_and_discards_stale(tmp_path):
     c.submit.side_effect=submit
     idle.run(token)
     kw=c.text_motion.generate.call_args.kwargs
-    assert kw['initial_pose']=={'test':True} and kw['override']['planner']=='none' and kw['idle_return']
+    assert kw['initial_pose']=={'test':True} and 'planner' not in kw['override'] and kw['idle_return']
     assert 'target_pose' not in kw
     assert c.text_motion.generate.call_args.args[0]=='A person is standing in a relaxed posture.'
     assert args_duration(c.text_motion.generate)==3.0
@@ -71,25 +71,25 @@ def test_renderer_ineligible_skips_generation():
 def test_http_pose_payload(tmp_path):
     c=TextMotion(tmp_path/'config.json',tmp_path/'motions');c.update(engine='ardy')
     c.pose_provider=Mock(return_value={'pose':{'rotations':{},'hipsOffset':[0,0,0]}})
-    with patch('fusionvrm.motion.text_motion.read_backend',return_value=glb()) as read:
+    with patch('fusionvrm.motion.motion_api.read_backend',return_value=glb()) as read:
         r=c.generate('wave');payload=json.loads(read.call_args.args[0].data)
         assert payload['initialPose']==c.pose_provider.return_value['pose'];assert 'targetPose' not in payload and r['pose_conditioned']
         c.generate('wave',initial_pose=False);assert 'initialPose' not in json.loads(read.call_args.args[0].data)
         c.update(pose_conditioning=False);c.generate('wave');assert 'initialPose' not in json.loads(read.call_args.args[0].data)
-        c.update(engine='openai',pose_conditioning=True);c.generate('wave');assert 'initialPose' not in json.loads(read.call_args.args[0].data)
+        c.update(pose_conditioning=True);c.generate('wave');assert 'initialPose' in json.loads(read.call_args.args[0].data)
 
 
 def test_explicit_waits_for_return_request(tmp_path):
     c=TextMotion(tmp_path/'config.json',tmp_path/'motions');c.update(engine='ardy',timeout=2)
     entered=threading.Event();release=threading.Event();errors=[];requests=[]
     def read(req,**kw):
-        requests.append(json.loads(req.data)['prompt'])
+        requests.append(json.loads(req.data)['input'])
         if len(requests)==1:entered.set();assert release.wait(1)
         return glb()
     def gen(prompt,**kw):
         try:c.generate(prompt,**kw)
         except Exception as exc:errors.append(exc)
-    with patch('fusionvrm.motion.text_motion.read_backend',side_effect=read):
+    with patch('fusionvrm.motion.motion_api.read_backend',side_effect=read):
         a=threading.Thread(target=gen,args=('return',),kwargs={'autonomous':True,'idle_return':True});a.start();assert entered.wait(1)
         b=threading.Thread(target=gen,args=('user',));b.start();release.set();a.join(3);b.join(3)
     assert not errors and requests==['return','user'] and not c.busy.locked()

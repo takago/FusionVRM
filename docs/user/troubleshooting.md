@@ -8,7 +8,7 @@
 | PC音声に反応しない | 音声連動モード，`pactl info`，`pactl list short sources` |
 | VADモデルがない | `fusionvrm --download-vad` または音声連動設定の取得ボタン |
 | 口が動かない | リップシンクテスト，VRMの `aa` 表情 |
-| AIモーションが動かない | `~/.config/fusionvrm/config.json` のLLM・STT・Text-to-VRMA設定とログ |
+| AIモーションが動かない | `~/.config/fusionvrm/config.json` のLLM・STT・VRM-Motion-API設定とログ |
 | 描画・起動エラー | `npm run build`，QtのX11依存ライブラリ，X11セッション |
 
 音声処理なしで切り分けるには `fusionvrm --no-monitor` を使用できます．
@@ -35,7 +35,7 @@ v0.27.3以降はX11でもウィンドウマネージャの標準機能で最前�
 
 Realtime接続時にターミナルへ `Realtime proxy:` と接続方式が表示されます．Qtが直接接続と判断した場合は `直接接続 (Qtシステムプロキシ)` と表示されます．LinuxのQtビルドによってはGUIのプロキシ設定を参照できないため，必要に応じてシステムの除外設定や `no_proxy` を確認してください．
 
-## AIモーションのLLM・STT・Text-to-VRMAの接続エラー
+## AIモーションのLLM・STT・VRM-Motion-APIの接続エラー
 
 v0.10.10から，これらのHTTP APIもRealtimeと同じプロキシ判定を利用します．Linuxの `gsettings` の除外設定に一致する接続先には，環境変数のプロキシが設定されていても直接接続します．エラーには接続方式を付記します．`UNEXPECTED_EOF_WHILE_READING` が続く場合は，接続先のTLS設定・サーバログも確認してください．SSL証明書の検証を無効化したり，プロキシ拒否後に直接接続を再試行したりしません．HTTP APIはHTTPプロキシ（HTTPS接続先へのCONNECTを含む）に対応し，SOCKSやTLSで接続するHTTPSプロキシは明示的にエラーとします．Silero VADのダウンロード処理は変更していません．ボードのプロキシ除外はv0.12.5でChromiumの起動時にも明示する方式に変更しました．[ボード表示](board.md)を参照してください．
 

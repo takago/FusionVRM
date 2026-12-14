@@ -143,8 +143,8 @@ def test_chunk_bounds_and_config():
             assert abs(remaining)<1e-6
     for invalid in (0,3601,float('nan'),True):
         with pytest.raises(ValueError):validate_repeat('dance',invalid)
-    assert validate_config({})['text_to_vrma']['music_motion'] is False
-    with pytest.raises(ValueError):validate_config({'text_to_vrma':{'continuous_chunk_duration':11}})
+    assert validate_config({})['motion_api']['music_motion'] is False
+    with pytest.raises(ValueError):validate_config({'motion_api':{'continuous_chunk_duration':11}})
 
 
 def test_buffered_transport_no_renderer_commands():
@@ -152,7 +152,7 @@ def test_buffered_transport_no_renderer_commands():
     class Response:
         async def aiter_bytes(self):
             for event in (dict(type='meta',fps=20,numFrames=1),dict(type='chunk',index=0,startFrame=0,hips=[{'t':0,'p':[0,0,0]}],tracks={'hips':[{'r':[0,0,0]}]}),dict(type='final',vrma_base64=base64.b64encode(b'complete').decode())):
-                yield (json.dumps(event)+'\n').encode()
+                yield ('data: '+json.dumps(event)+'\n\n').encode()
     async def run():
         stream=BufferedMotionStream(lambda:None);stream.request_started=time.monotonic()
         assert await stream.consume(Response())==b'complete';assert not stream.started

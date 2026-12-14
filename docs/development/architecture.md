@@ -8,7 +8,7 @@ FusionVRM固有の実装は `src/fusionvrm/` 以下に配置します．v0.24.0�
 | `character/` | Qtブリッジ，キャラクタープロファイル，描画領域 |
 | `realtime/` | WebSocket，キャラクター連携，ステータス，設定，内部作業イベントの応答調停 |
 | `audio/` | PCM，PortAudio，VAD，AEC3，リップシンク |
-| `motion/` | LLMによる判断，Text-to-VRMA，動作選択 |
+| `motion/` | LLMによる判断，VRM-Motion-API，動作選択 |
 | `board/` | ボード，ブラウザサブプロセス，読み取り，プロキシ |
 | `network/` | HTTP・システムプロキシ |
 | `mcp/` | MCP・Function Callingの共通ツール実行と診断 |

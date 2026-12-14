@@ -13,10 +13,6 @@ MAX_FILE = 64 * 1024 * 1024
 MAX_RECORD = 4 * ((MAX_FILE + 2) // 3) + 4096
 
 
-class LegacyPoseStream(RuntimeError):
-    """v0.30.0 server rejected the combination before starting generation."""
-
-
 class MotionStream:
     """One renderer session. Only the first chunk starts a new body command."""
 
@@ -61,6 +57,13 @@ class MotionStream:
                 del pending[:end + 1]
                 if not line.strip():
                     continue
+                if line.startswith(b':'):
+                    continue
+                if not line.startswith(b'data:'):
+                    raise ValueError('Unexpected VRM-Motion-API event')
+                line = line[5:].strip()
+                if line == b'[DONE]':
+                    raise ValueError('Missing final VRMA')
                 event = json.loads(line)
                 kind = event['type']
                 if kind == 'error':
@@ -106,32 +109,14 @@ class MotionStream:
             selected = 'http://' + selected
         if selected and urlsplit(selected).scheme != 'http':
             raise ValueError('Unsupported HTTP proxy')
-        headers = {**headers, 'Accept': 'application/x-ndjson'}
+        headers = {**headers, 'Accept': 'text/event-stream'}
         async with httpx.AsyncClient(proxy=selected, trust_env=False, timeout=timeout, follow_redirects=False) as client:
             async with client.stream('POST', url, headers=headers, json={**payload, 'stream': True}) as response:
                 expected = {key: key+'Pose' in payload for key in ('initial','target')}
-                if response.status_code == 400 and any(expected.values()):
-                    # Only retry a known pre-generation rejection. Never retry a partial stream.
-                    detail = bytearray()
-                    async for block in response.aiter_bytes():
-                        detail.extend(block)
-                        if len(detail) > 8192:
-                            raise RuntimeError('Text-To-VRMA HTTP 400')
-                    try:
-                        if json.loads(detail)['error']['code'] == 'invalid_ardy_options':
-                            raise LegacyPoseStream()
-                    except (ValueError, TypeError, KeyError):
-                        pass
                 if response.status_code != 200:
-                    raise RuntimeError(f'Text-To-VRMA HTTP {response.status_code}')
-                if response.headers.get('content-type','').split(';')[0].strip() != 'application/x-ndjson':
-                    # Older servers may ignore stream and return a complete GLB.
-                    data = bytearray()
-                    async for block in response.aiter_bytes():
-                        data.extend(block)
-                        if len(data) > MAX_FILE:
-                            raise ValueError('VRMA too large')
-                    return bytes(data)
+                    raise RuntimeError(f'VRM-Motion-API HTTP {response.status_code}')
+                if response.headers.get('content-type','').partition(';')[0].strip().lower() != 'text/event-stream':
+                    raise ValueError('VRM-Motion-API のSSE応答を取得できませんでした．')
                 return await self.consume(response, expected if any(expected.values()) else None)
 
     async def receive(self, url, headers, payload, timeout):

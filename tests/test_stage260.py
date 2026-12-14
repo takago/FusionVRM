@@ -17,11 +17,11 @@ SEGMENTS=[{'text':'Walk forward','duration':3},{'text':'Wave right hand','durati
 def test_sequence_http(tmp_path,continuous):
     client=TextMotion(tmp_path/'config.json',tmp_path/'motions',connection={'engine':'ardy'},api_key='test')
     client.pose_provider=lambda:{'pose':{'hipsOffset':[0,0,0]}}
-    with patch('fusionvrm.motion.text_motion.read_backend',return_value=glb()) as send:
+    with patch('fusionvrm.motion.motion_api.read_backend',return_value=glb()) as send:
         result=client.generate(segments=SEGMENTS,continuous=continuous,save=False,preview_dir=tmp_path/'preview')
     req=send.call_args.args[0]; payload=json.loads(req.data)
     assert req.get_header('Authorization')=='Bearer test'
-    expected={'engine':'ardy','format':'vrma','use_jev':False,'planner':'none','segments':SEGMENTS,'continuous':continuous}
+    expected={'model':'ardy','response_format':'vrma','steps':4,'input':'Walk forward → Wave right hand → Bow','segments':SEGMENTS,'continuous':continuous}
     # The server rejects initialPose on independent segments.
     if continuous:expected['initialPose']={'hipsOffset':[0,0,0]}
     assert payload==expected
@@ -41,8 +41,8 @@ def test_sequence_arguments(tmp_path):
     validate_args({'prompt':'wave','duration':2})
     with pytest.raises(JobError):validate_args({'segments':SEGMENTS,'duration':2})
     with pytest.raises(JobError):validate_args({'segments':SEGMENTS,'continuous':'true'})
-    c=TextMotion(tmp_path/'config.json',tmp_path/'motions',connection={'engine':'openai'})
-    with pytest.raises(ValueError,match='ARDY'):c.generate(segments=SEGMENTS)
+    c=TextMotion(tmp_path/'config.json',tmp_path/'motions',connection={})
+    with pytest.raises(ValueError):c.generate(segments=[SEGMENTS[0]]*13)
 
 
 def test_spoken_sequence_contract():

@@ -32,10 +32,11 @@ def test_stream_adapter(tmp_path,pose):
             request=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append(request)
             self.send_response(200)
-            self.send_header('Content-Type','application/x-ndjson')
+            self.send_header('Content-Type','text/event-stream; charset=utf-8')
             self.end_headers()
             def write(**v):
-                self.wfile.write(json.dumps(v).encode()+b'\n')
+                record=json.dumps(v).encode()
+                self.wfile.write(b'data: '+record+b'\n\n')
                 self.wfile.flush()
             write(type='meta',fps=20,numFrames=2,poseConstraints={'initial':pose,'target':False})
             for i in range(2):
@@ -45,7 +46,7 @@ def test_stream_adapter(tmp_path,pose):
     with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         tm=TextMotion(root=tmp_path/'motions',connection=dict(engine='ardy',steps=4,stream=True,low_latency=True,
-            endpoint=f'http://127.0.0.1:{server.server_port}/v1/motions'))
+            endpoint=f'http://127.0.0.1:{server.server_port}/v1/motions/generations'))
         if pose:tm.pose_provider=lambda:{'pose':{'current':True}}
         tm.stream_submit=submit
         m=TaskManager(tmp_path);m.register_motion(tm)
@@ -62,6 +63,8 @@ def test_stream_adapter(tmp_path,pose):
             assert Path(row['result']).read_bytes()==glb()
             assert [x[0] for x in commands]==['motion','stream_append','stream_end']
             assert len({x[1]['stream_id'] for x in commands})==1
+            assert requests[0]['input']=='wave' and requests[0]['model']=='ardy'
+            assert not {'engine','planner','prompt','use_jev','format'} & requests[0].keys()
             assert ('initialPose' in requests[0]) == pose
             assert requests[0]['steps']==4 and requests[0]['low_latency'] and requests[0]['stream']
         finally:
@@ -71,7 +74,7 @@ def test_stream_adapter(tmp_path,pose):
 def test_no_stream_for_idle_return_or_independent(tmp_path):
     tm=TextMotion(root=tmp_path,connection=dict(engine='ardy',stream=True))
     tm.pose_provider=lambda: {'pose':{'test':True}}
-    with patch('fusionvrm.motion.text_motion.read_backend',return_value=glb()) as read:
+    with patch('fusionvrm.motion.motion_api.read_backend',return_value=glb()) as read:
         tm.generate('wave',initial_pose={'test':True},idle_return=True,playback=MotionStream(None))
         tm.generate(segments=[dict(text='wave',duration=2)],continuous=False,playback=MotionStream(None))
         assert 'initialPose' not in json.loads(read.call_args.args[0].data)
@@ -93,22 +96,19 @@ def test_cancel_during_network_wait():
     assert cancelled[-1]=='closed'
 
 
-def test_old_server_retries_once_with_same_pose(tmp_path):
-    from fusionvrm.motion.stream import LegacyPoseStream
-    tm=TextMotion(root=tmp_path,connection=dict(engine='ardy',stream=True))
+def test_stream_failure_does_not_retry(tmp_path):
+    tm=TextMotion(root=tmp_path,connection=dict(stream=True))
     live=MotionStream(None)
-    with patch.object(live,'receive',side_effect=LegacyPoseStream()), patch('fusionvrm.motion.text_motion.read_backend',return_value=glb()) as read:
-        result=tm.generate('wave',initial_pose={'test':True},target_pose={'end':True},playback=live)
-        assert not result.get('streamed') and read.call_count==1
-        payload=json.loads(read.call_args.args[0].data)
-        assert payload['initialPose']=={'test':True} and payload['targetPose']=={'end':True}
-        assert 'stream' not in payload
+    with patch.object(live,'receive',side_effect=RuntimeError('HTTP 400')), patch('fusionvrm.motion.motion_api.read_backend') as read:
+        with pytest.raises(RuntimeError,match='HTTP 400'):
+            tm.generate('wave',initial_pose={'test':True},playback=live)
+        read.assert_not_called()
 
 
 def test_missing_pose_confirmation_never_starts():
     class Response:
         async def aiter_bytes(self):
-            yield b'{"type":"meta","fps":20,"numFrames":40}\n'
+            yield b'data: {"type":"meta","fps":20,"numFrames":40}\n'
     live=MotionStream(None)
     live.request_started=time.monotonic()
     with pytest.raises(ValueError,match='pose confirmation'):

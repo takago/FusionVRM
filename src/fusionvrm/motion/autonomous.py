@@ -72,12 +72,10 @@ def motion_frequency_prompt(level):
     }[level]
 
 def select_motion(d,cfg):
-    m=cfg['text_to_vrma'];prompt=d['motion_description']
+    m=cfg['motion_api'];prompt=d['motion_description']
     if not m['enabled'] or not prompt:return None
-    if m['engine']=='ardy':
-        if d['expression']!='neutral':prompt+=' Facial expression: '+d['expression']+'.'
-        return 'generate',prompt,d.get('duration') or float(m['duration'])
-    return 'generate',prompt,None
+    if d['expression']!='neutral':prompt+=' Facial expression: '+d['expression']+'.'
+    return 'generate',prompt,d.get('duration') or float(m['duration'])
 
 class Segmenter:
     """Bounded rolling PCM window with pre-roll; latest partial/final only."""
@@ -157,7 +155,7 @@ class Autonomous:
                 t=time.monotonic();text=pcm if isinstance(pcm,str) else transcribe(pcm,self.cfg['stt']);self.log(('Realtime: ' if isinstance(pcm,str) else f'STT {time.monotonic()-t:.2f}s: ')+text)
                 if not text or not self.valid(epoch,stamp) or (epoch==self.last_epoch and text==self.last_text):continue
                 t=time.monotonic();prompt=self.prompt
-                if self.cfg['autonomous']['motion_enabled'] and self.cfg['text_to_vrma']['enabled'] and self.cfg['text_to_vrma']['engine']=='ardy':
+                if self.cfg['autonomous']['motion_enabled'] and self.cfg['motion_api']['enabled']:
                     prompt+='\nARDYモード: 身体動作が必要なら motion_description に感情と具体的な控えめな動作を英語で記述してください．duration は1〜10秒（通常2〜4秒）です．'
                 if self.cfg['autonomous']['motion_enabled']:
                     prompt+='\n動作頻度の追加指示（通常指示より優先）: '+motion_frequency_prompt(self.cfg['autonomous']['motion_frequency'])
@@ -187,7 +185,7 @@ class Autonomous:
             with self.lock:self.motion_busy=True
             temp=None
             try:
-                a=self.cfg['autonomous'];m=self.cfg['text_to_vrma']
+                a=self.cfg['autonomous'];m=self.cfg['motion_api']
                 r=None
                 policy=getattr(self,'policy',None) or MotionPolicy()
                 if policy.generate_allowed(self.cfg):

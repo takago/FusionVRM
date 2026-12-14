@@ -90,6 +90,7 @@ class Window(QWebEngineView):
             except Exception as e: print('X11 input shape unavailable:',e,flush=True)
         # Only enable a desktop-sized window when native input shaping is available.
         self.avatar_height=self.height()
+        self._projection_offset=QPoint()
         self.avatar_anchor=QPoint(self.x()+self.width()//2,self.y()+self.height()//2)
         if desktop_stage and not safe_view and free_window and self.shape:
             try:
@@ -180,7 +181,7 @@ class Window(QWebEngineView):
         for title,mode in [('カメラ水平追従','camera'),('固定照明','fixed'),('真上照明','overhead')]:
             a=lighting.addAction(title);a.setCheckable(True);lg.addAction(a);a.setChecked(current_light==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_lighting_mode(v))
         fr.addAction('グリッドの原点へ歩いて戻る',lambda:self.ctl.submit('walk_home')).setEnabled(self.desktop_stage)
-        fr.addAction('3D空間内の位置をリセット（即時）',lambda:self.ctl.submit('reset_world_position')).setEnabled(self.desktop_stage)
+        fr.addAction('3D空間内の位置をリセット（即時）',self.reset_world_position).setEnabled(self.desktop_stage)
         fr.addAction('画面中央に表示位置を戻す',self.reset_position)
         fr.addAction('姿勢をリセット（Aポーズ）',lambda:self.ctl.submit('reset_body_pose'))
         cm=m.addMenu('キャラクター');cg=QActionGroup(cm);cg.setExclusive(True)
@@ -191,7 +192,7 @@ class Window(QWebEngineView):
         chat=getattr(self,'text_input',None)
         a=m.addAction('チャット表示');a.setCheckable(True);a.setChecked(bool(chat and chat.isVisible()));a.triggered.connect(self.toggle_stage_chat)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('Text-to-VRMA設定…',lambda:self.open_backend_settings('motion'));settings.addAction('姿勢復元設定…',self.open_pose_recovery_settings)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('VRM-Motion-API設定…',lambda:self.open_backend_settings('motion'));settings.addAction('姿勢復元設定…',self.open_pose_recovery_settings)
         video_settings=board_settings()
         autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
         def save_autoplay(on):
@@ -646,7 +647,8 @@ class Window(QWebEngineView):
         return (screen.geometry() if self.walk_mode else screen.availableGeometry()) if screen else self.geometry()
     def send_view(self, *, recenter=False):
         area=self.stage_area()
-        self.ctl.submit('view',camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=self.avatar_anchor.x()-self.x(),anchor_y=self.avatar_anchor.y()-self.y(),avatar_height=self.avatar_height)
+        projection=self.avatar_anchor+self._projection_offset
+        self.ctl.submit('view',camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=projection.x()-self.x(),anchor_y=projection.y()-self.y(),avatar_height=self.avatar_height)
     def set_stroll_enabled(self,on):
         self.config['stage_options']={**lighting_options(self.config),**stroll_options(self.config.get('stage_options')),'stroll':bool(on)}
         self.send_view();self.save_view();self.refresh_feedback()
@@ -679,6 +681,9 @@ class Window(QWebEngineView):
         chat=getattr(self,'text_input',None)
         chat_visible=bool(chat and chat.isVisible())
         chat_active=bool(chat_visible and chat.isActiveWindow())
+        self._drag_offset=None
+        self.body_mask=None
+        self._mask_raw=None
         self.walk_mode=enabled
         if not enabled:self.footstep_sound.stop()
         self.shape_key=None
@@ -768,6 +773,11 @@ class Window(QWebEngineView):
             enabled=value=='stage'
             if enabled and not self.config.get('desktop_gamepad',True):return
             if enabled!=self.walk_mode:self.set_walk_mode(enabled)
+            return
+        if op=='reset_projection':
+            if not self._projection_offset.isNull():
+                self._projection_offset=QPoint()
+                self.send_view()
             return
         if op=='desktop_camera':
             if not self.walk_mode and not self.config.get('desktop_gamepad',True):return
@@ -872,6 +882,7 @@ class Window(QWebEngineView):
                 d = json.loads(raw)
                 if not isinstance(d, dict):
                     raise ValueError('invalid input mask')
+                if d.get('walk_mode', self.walk_mode) != self.walk_mode:return
                 self.body_mask = (d['width'], d['height'], d['body_rects']) if 'body_rects' in d else None
                 self._mask_raw, self._mask_data = raw, d
         except (ValueError,TypeError,KeyError):
@@ -912,15 +923,33 @@ class Window(QWebEngineView):
         if phase == 'end':
             self._finish_drag()
             return
+        if self.walk_mode:return
         if phase == 'start':
             self._finish_drag()
             if 'wayland' in QApplication.platformName().lower():
                 handle=self.windowHandle()
                 if handle is not None:handle.startSystemMove()
                 return
-            self._drag_offset=QPoint(x,y)-(self.avatar_anchor if self.desktop_stage else self.frameGeometry().topLeft())
+            origin=self.avatar_anchor if self.desktop_stage else self.frameGeometry().topLeft()
+            if self.desktop_stage and self.body_mask:
+                # Stage panning can put the visible body far from the optical
+                # axis. Clamp the body, keeping the projection unchanged.
+                w,h,rects=self.body_mask
+                if rects and w>0 and h>0:
+                    cx=(min(r[0] for r in rects)+max(r[0]+r[2] for r in rects))/2
+                    cy=(min(r[1] for r in rects)+max(r[1]+r[3] for r in rects))/2
+                    origin=QPoint(self.x()+round(cx*self.width()/w),self.y()+round(cy*self.height()/h))
+            self._drag_origin=origin
+            self._drag_offset=QPoint(x,y)-origin
         elif phase == 'move' and self._drag_offset is not None:
-            if self.desktop_stage:self.move_avatar(QPoint(x,y)-self._drag_offset)
+            if self.desktop_stage:
+                point=QPoint(x,y)-self._drag_offset
+                if self._drag_origin is not None:
+                    if point==self._drag_origin:return
+                    self._projection_offset+=self.avatar_anchor-self._drag_origin
+                    self.avatar_anchor=self._drag_origin
+                    self._drag_origin=None
+                self.move_avatar(point)
             else:self.move(QPoint(x,y)-self._drag_offset)
     def move_avatar(self,point, *, recenter=False):
         rects=self.screen_rects()
@@ -928,7 +957,12 @@ class Window(QWebEngineView):
         delta=point-self.avatar_anchor;self.avatar_anchor=point
         if self.board is not None and not delta.isNull():self.board.follow(delta)
         self.send_view(recenter=recenter);self.save_timer.start(400)
+    def reset_world_position(self):
+        self._projection_offset=QPoint()
+        self.ctl.submit('reset_world_position')
+        self.send_view()
     def reset_position(self):
+        self._projection_offset=QPoint()
         if self.desktop_stage:
             screen=QApplication.primaryScreen()
             area=self.stage_area() if self.walk_mode else (screen.availableGeometry() if screen else self.geometry())
@@ -1008,6 +1042,7 @@ class Window(QWebEngineView):
             if not ok:
                 QMessageBox.warning(self,'FusionVRM','VRMの読み込みに失敗しました．');resume();return
             if profiles is not None:self.config['characters']=profiles
+            self._projection_offset=QPoint()
             self.config['active_character']=ident;self.ctl.initial=path
             v=target['view'];self.view_cfg.update(framing=v['framing'],zoom=v['zoom'])
             if self.desktop_stage:self.avatar_height=stage_height(v['height'],self.height())

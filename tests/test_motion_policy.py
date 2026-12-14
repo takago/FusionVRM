@@ -7,11 +7,11 @@ from test_text_motion import glb
 
 class PolicyTests(unittest.TestCase):
     def test_always_generate_even_with_legacy_setting(self):
-        cfg={'autonomous':{'generate_motion':False},'text_to_vrma':{'enabled':True}}
+        cfg={'autonomous':{'generate_motion':False},'motion_api':{'enabled':True}}
         p=MotionPolicy()
         self.assertTrue(p.generate_allowed(cfg))
         self.assertTrue(p.generate_allowed(cfg))
-        cfg['text_to_vrma']['enabled']=False
+        cfg['motion_api']['enabled']=False
         self.assertFalse(p.generate_allowed(cfg))
     def test_preview_save(self):
         with tempfile.TemporaryDirectory() as d:

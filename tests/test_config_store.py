@@ -14,7 +14,9 @@ class ConfigStoreTests(unittest.TestCase):
             fresh = read_config(path)
             example = json.loads((Path(__file__).parents[1] / 'src/fusionvrm/resources/config.example.json').read_text())
             for cfg in (fresh, example):
-                settings = cfg['text_to_vrma']
+                settings = cfg['motion_api']
+                self.assertNotIn('engine',settings)
+                self.assertEqual(settings['url'], 'http://127.0.0.1:28003/v1/motions/generations')
                 self.assertEqual(settings['steps'], 4)
                 for key in ('low_latency', 'stream', 'pose_conditioning', 'idle_return'):
                     self.assertIs(settings[key], True)
@@ -23,7 +25,7 @@ class ConfigStoreTests(unittest.TestCase):
                 ({'steps': 10, 'low_latency': False, 'stream': False}, (10, False, False)),
                 ({'steps': 6, 'stream': False}, (6, True, False)),
             ]:
-                raw = {'unified_config_version': 1, 'text_to_vrma': {'engine': 'ardy', **saved}}
+                raw = {'unified_config_version': 1, 'motion_api': saved}
                 write_config(path, raw)
                 active = motion_config(read_config(path))
                 self.assertEqual((active['steps'], active['low_latency'], active['stream']), expected)
@@ -56,7 +58,7 @@ class ConfigStoreTests(unittest.TestCase):
             self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_toml_is_read_only_and_defaults_preserved(self):
-        text = '[llm]\nmodel = "local-model"\nreasoning_effort = "low"\n[text_to_vrma]\nengine = "ardy"\nduration = 4.0\n'
+        text = '[llm]\nmodel = "local-model"\nreasoning_effort = "low"\n[motion_api]\nengine = "ardy"\nduration = 4.0\n'
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'config.toml'
             path.write_text(text, encoding='utf-8')
@@ -75,3 +77,19 @@ def test_retire_board_order_only():
         assert remove_retired_settings(data)
         assert data=={'view':{'zoom':1.2},'stage_options':{'follow':True}}
         assert not remove_retired_settings(data)
+
+
+def test_motion_api_migration(tmp_path):
+    path=tmp_path/'config.json'
+    old=dict(enabled=True,api_key='direct',url='http://old:8787/v1/motions',steps=6)
+    write_config(path,dict(unified_config_version=1,text_to_vrma=old))
+    motion=read_config(path)['motion_api']
+    assert not motion['enabled'] and not motion['api_key'] and motion['steps']==6
+    assert read_gui_config(tmp_path/'config.json.pre-motion-api.bak')['text_to_vrma']==old
+    assert 'text_to_vrma' not in read_gui_config(path)
+    assert read_config(path)['motion_api']==motion
+    other=tmp_path/'other.json'
+    old.update(url='https://example.org/prefix/v1/motions/generations',api_key='gateway')
+    write_config(other,dict(unified_config_version=1,text_to_vrma=old))
+    migrated=read_config(other)['motion_api']
+    assert all(migrated[k]==v for k,v in old.items())

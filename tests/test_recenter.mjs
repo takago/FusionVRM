@@ -12,7 +12,7 @@ const code=fn('stageRecenter')+'\n'+fn('horizontalAvatarPosition')+'\nswitch(c.o
 for(const walkMode of [false,true])for(const follow of [false,true]){
     test('center displaced avatar including VRMA hips, stage='+walkMode+', follow='+follow,()=>{
         const root=new Vector3(8,0,-4),hip=new Vector3(1,.9,2);
-        const ctx={c:{op:'view',walk_mode:walkMode,stage:true,anchor_x:640,anchor_y:360,recenter:true},
+        const ctx={bridge:{stageAction:op=>assert.equal(op,"reset_projection")},c:{op:'view',walk_mode:walkMode,stage:true,anchor_x:640,anchor_y:360,recenter:true},
             walkMode,desktopPadDirty:true,configurePerformance(){},setWalkMode(){},interruptStroll(){},
             avatarRoot:{position:root},motionHipRest:new Vector3(0,.9,0),
             vrm:{humanoid:{getNormalizedBoneNode:()=>({position:hip})}},

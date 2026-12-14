@@ -1,4 +1,4 @@
-"""Text-to-VRMA adapter. No renderer calls from the worker."""
+"""VRM-Motion-API adapter. No renderer calls from the worker."""
 from fusionvrm.motion.stream import MotionStream
 import math
 import shutil
@@ -28,7 +28,7 @@ def execute_motion(manager,tm,j):
     playback=None
     ok=False;tm.begin_priority()
     try:
-        cfg=tm.settings();duration=args.get('duration') if cfg['engine']=='ardy' else None
+        cfg=tm.settings();duration=args.get('duration')
         # A busy autonomous request is allowed to finish; explicit motion has priority.
         while True:
             j.check();cfg['timeout']=max(1,min(float(cfg['timeout']),j.deadline-time.monotonic()))

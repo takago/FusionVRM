@@ -86,13 +86,13 @@ class UserMotion:
             try:
                 if stop is not None and not stop.result(timeout=10).get('ok'):continue
                 if action=='reset' or not self.valid(token):continue
-                m=self.auto.cfg['text_to_vrma']
+                m=self.auto.cfg['motion_api']
                 policy=self.auto.policy;r=None
                 if policy.generate_allowed(self.auto.cfg):
                     temp=temporary_motion_dir(prefix='fusionvrm-user-')
                     options={}
                     if isinstance(prompt,list):
-                        if m['engine']=='ardy':options={'segments':prompt,'continuous':True};duration=None
+                        options={'segments':prompt,'continuous':True};duration=None
                         prompt='; then '.join(s['text'] for s in prompt)[:4000]
                     def check():
                         if not self.valid(token):raise RuntimeError('Motion superseded')
@@ -102,12 +102,12 @@ class UserMotion:
                     self.auto.log('ユーザ動作生成開始: '+prompt)
                     while self.valid(token):
                         try:
-                            r=self.ctl.text_motion.generate(prompt,duration if m['engine']=='ardy' else None,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,**options)
+                            r=self.ctl.text_motion.generate(prompt,duration,override=motion_config(self.auto.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,**options)
                             self.auto.log('ユーザ動作生成完了: '+prompt);break
                         except Exception as exc:
                             if str(exc)=='Motion generation already in progress':time.sleep(.05);continue
                             self.auto.log('ユーザ動作生成失敗: '+str(exc)[:200]);break
-                else:self.auto.log('Text-to-VRMA が無効なため動作を生成できません')
+                else:self.auto.log('VRM-Motion-API が無効なため動作を生成できません')
                 if r is None:continue
                 if not self.valid(token):continue
                 with self.lock:

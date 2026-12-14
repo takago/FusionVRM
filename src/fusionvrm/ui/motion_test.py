@@ -12,6 +12,7 @@ from fusionvrm.motion.stream import MotionStream
 class MotionTest(QDialog):
     generation_done=Signal(object, str)
     plan_ready=Signal(object)
+    description_ready=Signal(str)
 
     def __init__(self,ctl,parent=None):
         super().__init__(parent); self.ctl=ctl; self.setWindowTitle('モーションテスト'); self.resize(610,570)
@@ -30,7 +31,8 @@ class MotionTest(QDialog):
         self.status=QLabel('');self.status.setWordWrap(True);layout.addWidget(self.status)
         self.auto.toggled.connect(lambda v:self.ctl.submit('auto',value=v));self.speed.valueChanged.connect(lambda v:self.ctl.submit('speed',value=v));self.timer=QTimer(self);self.timer.setInterval(100);self.timer.timeout.connect(self.poll);self.refresh();self.timer.start();self.update_generation()
     def setup_generation(self,layout):
-        c=self.ctl.text_motion.settings(); layout.addWidget(QLabel('Text-to-VRMA / 生成エンジン: '+c['engine']))
+        c=self.ctl.text_motion.settings()
+        layout.addWidget(QLabel('VRM-Motion-API'))
         self.preview_dir=temporary_motion_dir(prefix='vrm-body-preview-');self.last_result=None;self.preview_allowed=True
         self.mode_group=QButtonGroup(self); self.modes={}
         for i,(mode,label) in enumerate((('single','単発生成 — 1つの動作'),('sequence','シーケンス生成 — 複数の動作を1本にまとめる（ARDY）'),('repeat','継続生成 — 新しい動作を繰り返し生成（ARDY）'))):
@@ -46,22 +48,56 @@ class MotionTest(QDialog):
         self.mode_help=QLabel();self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
         row=QHBoxLayout();self.generate_button=QPushButton('生成して再生');self.generate_button.clicked.connect(self.generate);row.addWidget(self.generate_button,1);self.stop_button=QPushButton('停止');self.stop_button.clicked.connect(self.stop);row.addWidget(self.stop_button);layout.addLayout(row)
         row=QHBoxLayout();self.replay_button=QPushButton('前回のVRMAを再生');self.replay_button.clicked.connect(self.replay);row.addWidget(self.replay_button);self.save_button=QPushButton('前回のVRMAを保存…');self.save_button.clicked.connect(self.save_result);row.addWidget(self.save_button);layout.addLayout(row)
+        self.describe_button = QPushButton('前回のVRMAを解析（M2T）')
+        self.describe_button.clicked.connect(self.describe_previous)
+        layout.addWidget(self.describe_button)
+        self.caption = QPlainTextEdit()
+        self.caption.setReadOnly(True)
+        self.caption.setMaximumHeight(80)
+        self.caption.hide()
+        layout.addWidget(self.caption)
+        self.describing = False
+        self.description_ready.connect(self.show_description)
         self.gen_status=QLabel('生成待ち');self.gen_status.setWordWrap(True);layout.addWidget(self.gen_status)
         self.plan_label=QLabel('');self.plan_label.setTextFormat(Qt.TextFormat.PlainText);self.plan_label.setWordWrap(True);layout.addWidget(self.plan_label)
         self.gen_busy=False;self.plan_ready.connect(self.show_plan);self.generation_done.connect(self.generated)
         self.mode_group.idToggled.connect(lambda _id,checked:self.update_generation() if checked else None)
         self.update_generation()
+    def describe_previous(self):
+        if not self.last_result or self.describing or self.gen_busy:
+            return
+        path = self.last_result['path']
+        self.describing = True
+        self.update_generation()
+        self.caption.setPlainText('解析中…')
+        self.caption.show()
+        def work():
+            try:
+                text = self.ctl.text_motion.describe(path)
+            except Exception as exc:
+                text = '解析失敗: ' + str(exc)
+            self.description_ready.emit(text)
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot(str)
+    def show_description(self, text):
+        self.describing = False
+        self.caption.setPlainText(text)
+        self.update_generation()
+
     def generation_mode(self):
         return next((mode for mode,button in self.modes.items() if button.isChecked()),'single')
     def update_generation(self):
-        enabled=not self.gen_busy and not self.repeat_token
-        ardy=self.ctl.text_motion.settings()['engine']=='ardy'
+        enabled=not self.gen_busy and not self.repeat_token and not self.describing
         repeat_available=self.ctl.continuous_motion.enabled()
         mode=self.generation_mode()
-        for key,button in self.modes.items():button.setEnabled(enabled and (key=='single' or (ardy if key=='sequence' else repeat_available)))
+        for key,button in self.modes.items():button.setEnabled(enabled and (key!='repeat' or repeat_available))
+        self.describe_button.setVisible(mode != 'repeat')
+        self.describe_button.setEnabled(enabled and self.last_result is not None)
+        self.caption.setVisible(mode != 'repeat' and bool(self.caption.toPlainText()))
         self.prompt.setEnabled(enabled)
-        self.generate_button.setEnabled(enabled and (mode=='single' or (ardy if mode=='sequence' else repeat_available)))
-        self.duration_row.setVisible(mode!='repeat' and ardy);self.duration.setEnabled(enabled)
+        self.generate_button.setEnabled(enabled and (mode!='repeat' or repeat_available))
+        self.duration_row.setVisible(mode!='repeat');self.duration.setEnabled(enabled)
         self.chunk_row.setVisible(mode=='repeat');self.chunk_duration.setEnabled(enabled)
         self.repeat_row.setVisible(mode=='repeat');self.repeat_duration.setEnabled(enabled)
         self.duration_label.setText('各動作の既定の長さ' if mode=='sequence' else 'モーションの長さ')
@@ -85,7 +121,7 @@ class MotionTest(QDialog):
         if not prompt or self.gen_busy:return
         if self.generation_mode()=='repeat':self.start_repeat();return
         self.ctl.continuous_motion.cancel(stop=True);self.repeat_token=None
-        duration=self.duration.value() if self.ctl.text_motion.settings()['engine']=='ardy' else None
+        duration=self.duration.value()
         sequence=self.generation_mode()=='sequence'
         cfg=dict(getattr(getattr(self.ctl,'autonomous',None),'cfg',{}).get('llm',{}))
         save=False;directory=self.preview_dir.name;loop_requested=self.loop.isChecked()
@@ -113,6 +149,7 @@ class MotionTest(QDialog):
     def generated(self,result,error):
         self.gen_busy=False
         if error:self.ctl.text_motion.end_priority();self.gen_status.setText('生成失敗: '+error);self.update_generation();return
+        self.caption.clear()
         previous=self.last_result;self.last_result=result
         if previous and not previous['saved']:
             Path(previous['path']).unlink(missing_ok=True)

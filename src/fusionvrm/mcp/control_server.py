@@ -89,7 +89,7 @@ def create_mcp(c, *, realtime=False):
         return await c.call('board_show_media',board_id=board_id,media_id=media_id)
     @m.tool()
     async def generate_motion(prompt:str="",play:bool=True,duration:float|None=None,save:bool=False,segments:list[MotionSegment]|None=None,continuous:bool=True,repeat:bool=False,total_duration:float|None=None)->dict:
-        """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play as soon as motion data is available. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only. For a sequence of distinct actions on ARDY, provide segments [{text: English action, duration: seconds}] with continuous=true and omit top-level duration. Single actions still use prompt. For sustained dancing/exercise use repeat=true with prompt and optional total_duration (1–3600 seconds; omit to continue until stop_motion). Do not combine repeat with segments, duration or save; music playback automatically generates singing gestures when enabled."""
+        """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play as soon as motion data is available. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. For a sequence of up to 12 distinct actions, provide segments [{text: English action, duration: seconds}] with continuous=true and omit top-level duration. Single actions still use prompt. For sustained dancing/exercise use repeat=true with prompt and optional total_duration (1–3600 seconds; omit to continue until stop_motion). Do not combine repeat with segments, duration or save; music playback automatically generates singing gestures when enabled."""
         controller=getattr(c,'continuous_motion',None)
         if repeat or total_duration is not None:
             if not repeat or segments is not None or duration is not None or save or not play or not continuous:
@@ -100,7 +100,6 @@ def create_mcp(c, *, realtime=False):
                 return {'ok':True,'status':'queued','session_id':token,'message':'連続動作を受け付けました．'}
             except ValueError as e:return {'ok':False,'error':'invalid_repeat','message':str(e),'retryable':False}
         sequence={'segments':segments,'continuous':continuous} if segments is not None else {}
-        if segments is not None and c.text_motion.settings()['engine']!='ardy':return {'ok':False,'error':'unsupported_engine','message':'segments require ARDY','retryable':False}
         jobs=getattr(c,'async_jobs',None)
         if jobs is not None and 'motion' in jobs.executor_names():
             from asyncjob import JobError

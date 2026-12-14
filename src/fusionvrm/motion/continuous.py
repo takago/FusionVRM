@@ -96,7 +96,7 @@ def chunk_length(remaining, chunk):
 
 
 class BufferedMotionStream(MotionStream):
-    """Use cancellable NDJSON transport without sending partial poses to the renderer."""
+    """Use cancellable SSE transport without sending partial poses to the renderer."""
     def __init__(self,check):super().__init__(None,check)
     async def send(self,op,**data):self.check()
     def abort(self):self.started=False
@@ -126,7 +126,7 @@ class ContinuousMotion:
         threading.Thread(target=self.work,daemon=True,name='continuous-motion').start()
 
     def enabled(self):
-        return self.cfg.get('enabled') and self.cfg.get('engine')=='ardy' and self.cfg.get('pose_conditioning',True)
+        return self.cfg.get('enabled') and self.cfg.get('pose_conditioning',True)
 
     def running(self):
         with self.lock:return self.active is not None
@@ -262,7 +262,7 @@ class ContinuousMotion:
         tm=self.ctl.text_motion;clip=None;prepared=None;handed=False
         tm.begin_priority()
         try:
-            settings=tm.settings();settings['planner']='none'
+            settings=tm.settings()
             pose=self.ctl.get_body_pose()['pose'];self.check(s)
             remaining=s.total;chunk=s.chunk_duration
             self.log(f"連続モーション開始: {s.owner} / {s.prompt[:200]}")

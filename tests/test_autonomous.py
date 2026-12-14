@@ -13,9 +13,9 @@ class TestAutonomous(unittest.TestCase):
     def test_config_keys(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'config.toml'
-            p.write_text('[stt]\napi_key="a"\n[llm]\napi_key="b"\n[text_to_vrma]\napi_key="c"\n')
+            p.write_text('[stt]\napi_key="a"\n[llm]\napi_key="b"\n[motion_api]\napi_key="c"\n')
             cfg=read_config(p)
-            self.assertEqual([cfg[k]['api_key'] for k in ('stt','llm','text_to_vrma')],['a','b','c'])
+            self.assertEqual([cfg[k]['api_key'] for k in ('stt','llm','motion_api')],['a','b','c'])
             p.write_text('[stt]\napi_key=42\n')
             with self.assertRaises(ValueError):read_config(p)
     def test_reasoning_effort_config(self):
@@ -71,7 +71,7 @@ class TestAutonomous(unittest.TestCase):
 
     def test_ardy_selection_and_duration(self):
         from fusionvrm.motion.autonomous import select_motion
-        cfg={**DEFAULTS,'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True,'engine':'ardy'}}
+        cfg={**DEFAULTS,'motion_api':{**DEFAULTS['motion_api'],'enabled':True,'engine':'ardy'}}
         d=validate_decision({'motion_description':'A person nods.','expression':'happy','duration':99},['happy','neutral'])
         kind,prompt,duration=select_motion(d,cfg)
         self.assertEqual(kind,'generate');self.assertIn('nods',prompt);self.assertIn('happy',prompt);self.assertEqual(duration,10)
@@ -79,7 +79,7 @@ class TestAutonomous(unittest.TestCase):
         self.assertEqual(select_motion(d,cfg),('generate','A person smiles.',2.5))
         d=validate_decision({'duration':'nan'},['neutral']);self.assertIsNone(select_motion(d,cfg))
         d=validate_decision({'motion_description':'A person waves.','duration':False},['neutral']);self.assertEqual(select_motion(d,cfg)[2],3.)
-        cfg['text_to_vrma']['enabled']=False
+        cfg['motion_api']['enabled']=False
         self.assertIsNone(select_motion(d,cfg))
 
     def test_disposable_motion_lifecycle(self):
@@ -90,7 +90,7 @@ class TestAutonomous(unittest.TestCase):
         for stale in (False,True):
             with self.subTest(stale=stale):
                 a=Autonomous.__new__(Autonomous);a.closed=False;a.lock=threading.RLock();a.motion_busy=False
-                a.cfg={**DEFAULTS,'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True,'engine':'ardy'}}
+                a.cfg={**DEFAULTS,'motion_api':{**DEFAULTS['motion_api'],'enabled':True,'engine':'ardy'}}
                 a.motions=queue.Queue();a.motions.put((1,0.,'wave',2.));a.log=lambda _:None
                 files=[];submitted=[]
                 a.valid=lambda *_:not (stale and files)
@@ -111,7 +111,7 @@ class TestAutonomous(unittest.TestCase):
         from unittest.mock import Mock
         from fusionvrm.motion.autonomous import Autonomous
         a=Autonomous.__new__(Autonomous);a.closed=False;a.lock=threading.RLock();a.motion_busy=False
-        a.cfg={**DEFAULTS,'autonomous':{**DEFAULTS['autonomous'],'generate_motion':False},'text_to_vrma':{**DEFAULTS['text_to_vrma'],'enabled':True}}
+        a.cfg={**DEFAULTS,'autonomous':{**DEFAULTS['autonomous'],'generate_motion':False},'motion_api':{**DEFAULTS['motion_api'],'enabled':True}}
         a.motions=queue.Queue();a.motions.put((1,0.,'wave',None));a.log=Mock();a.valid=lambda *_:True
         def fail(*args,**kwargs):
             a.closed=True

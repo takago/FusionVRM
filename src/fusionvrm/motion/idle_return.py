@@ -20,11 +20,11 @@ def standing_target():
 
 class IdleReturn:
     def __init__(self, ctl, cfg, clock=time.monotonic):
-        self.ctl=ctl;self.cfg=cfg['text_to_vrma'];self.clock=clock
+        self.ctl=ctl;self.cfg=cfg['motion_api'];self.clock=clock
         self.lock=threading.RLock();self.seq=0;self.due=None;self.running=False
 
     def enabled(self):
-        return self.cfg.get('enabled') and self.cfg.get('engine')=='ardy' and self.cfg.get('pose_conditioning',True) and self.cfg.get('idle_return',True)
+        return self.cfg.get('enabled') and self.cfg.get('pose_conditioning',True) and self.cfg.get('idle_return',True)
 
     def invalidate(self):
         with self.lock:self.seq+=1;self.due=None
@@ -86,13 +86,13 @@ class IdleReturn:
                 return
             if not self.valid(token):return
             temp=temporary_motion_dir(prefix='fusionvrm-idle-return-')
-            settings=self.ctl.text_motion.settings();settings['planner']='none'
+            settings=self.ctl.text_motion.settings()
             posture=state.get('posture')
             if not isinstance(posture,dict) or not isinstance(posture.get('standing'),bool):
                 self.log('自動復帰モーション見送り: 立位判定不可');return
             kind='standing' if posture['standing'] else 'other'
             from fusionvrm.core.config_store import DEFAULTS
-            defaults=DEFAULTS['text_to_vrma']
+            defaults=DEFAULTS['motion_api']
             with self.lock:
                 if token!=self.seq:return
                 prompt=self.cfg.get('idle_return_'+kind+'_prompt',defaults['idle_return_'+kind+'_prompt'])

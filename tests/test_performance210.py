@@ -45,3 +45,38 @@ def test_mouth_silence_only_is_deduplicated():
     c=SimpleNamespace(autonomous=None,snapshot=lambda:{'ready':True},bridge=SimpleNamespace(command=SimpleNamespace(emit=Mock())))
     for value in [0,0,.4,.4,0,0,.2,0]:send(c,{'op':'mouth','value':value})
     assert [json.loads(a.args[0])['value'] for a in c.bridge.command.emit.call_args_list]==[0,.4,.4,0,.2,0]
+
+
+def test_late_stage_mask_cannot_replace_desktop_body():
+    apply=method('src/fusionvrm/ui/main.py','Window','apply_mask',{'json':json})
+    w=SimpleNamespace(walk_mode=False,shape=None)
+    mask=dict(width=100,height=100,body_rects=[[10,10,20,20]],walk_mode=False)
+    apply(w,json.dumps(mask))
+    apply(w,json.dumps(dict(mask,walk_mode=True,body_rects=[])))
+    assert w.body_mask==(100,100,mask['body_rects'])
+
+
+@pytest.mark.parametrize('dx,dy',[(500,300),(-500,-300)])
+def test_drag_after_stage_pan_clamps_visible_body_not_projection(dx,dy):
+    QPoint=pytest.importorskip('PySide6.QtCore').QPoint
+    from fusionvrm.character.view_geometry import visible_anchor
+    qt=SimpleNamespace(platformName=lambda:'xcb')
+    def load(name):
+        return method('src/fusionvrm/ui/main.py','Window',name,dict(QPoint=QPoint,QApplication=qt,visible_anchor=visible_anchor))
+    w=SimpleNamespace(walk_mode=False,desktop_stage=True,avatar_anchor=QPoint(900 if dx>0 else 100,700 if dy>0 else 100),
+        _projection_offset=QPoint(),body_mask=(100,80,[[40,30,20,20]]),x=lambda:0,y=lambda:0,
+        width=lambda:1000,height=lambda:800,screen_rects=lambda:[(0,0,1000,800)],
+        save_timer=Mock(),board=Mock(),send_view=Mock())
+    w._finish_drag=lambda:load('_finish_drag')(w)
+    w.move_avatar=lambda p:load('move_avatar')(w,p)
+    drag=load('handle_drag')
+    initial=w.avatar_anchor
+    drag(w,'start',485,385)
+    drag(w,'move',485+dx//2,385+dy//2)
+    assert w.avatar_anchor+w._projection_offset==initial+QPoint(dx//2,dy//2)
+    drag(w,'move',485+dx,385+dy)
+    assert w.avatar_anchor==QPoint(999 if dx>0 else 0,400+dy)
+    drag(w,'move',485,385)
+    assert w.avatar_anchor+w._projection_offset==initial
+    drag(w,'end',485,385)
+    assert w._drag_offset is None

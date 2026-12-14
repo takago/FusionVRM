@@ -10,16 +10,17 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QLine
     QDialogButtonBox,QApplication,QScrollArea,QWidget)
 from fusionvrm.core.config_store import DEFAULTS, validate_config, check_url, write_config, CONFIG
 from fusionvrm.network.backend_http import read_backend
+from fusionvrm.motion.motion_api import MOTION_API_URL
 
 class BackendSettings(QDialog):
     models_ready=Signal(object,str)
     def __init__(self,owner,kind):
         super().__init__(owner);self.owner=owner;self.kind=kind;self.fields={}
-        self.setWindowTitle('LLM・STT設定' if kind=='llm' else 'Text-to-VRMA設定');self.resize(620,620)
+        self.setWindowTitle('LLM・STT設定' if kind=='llm' else 'VRM-Motion-API設定');self.resize(620,620)
         layout=QVBoxLayout(self);scroll=QScrollArea();scroll.setWidgetResizable(True);layout.addWidget(scroll);panel=QWidget();scroll.setWidget(panel);form=QFormLayout(panel)
-        self.sections=('llm','stt','autonomous','expression','mcp','websocket','debug') if kind=='llm' else ('text_to_vrma',)
-        labels={'llm':'LLM','stt':'STT','autonomous':'AIモーション','expression':'表情','mcp':'ローカルMCP','websocket':'WebSocket','debug':'診断ログ','text_to_vrma':'Text-to-VRMA'}
-        names={'music_motion':'起動時の楽曲 Motion（ARDY）','continuous_chunk_duration':'継続生成の既定区間（秒）','steps':'ARDY 拡散ステップ数','stream':'ARDY ストリーミング再生','low_latency':'ARDY 先読みを減らす','enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','engine':'エンジン','duration':'モーションの既定の長さ（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート','pose_conditioning':'現在の姿勢から生成（ARDY）','idle_return':'自然な立ち姿への自動復帰（ARDY）','idle_return_delay':'自動復帰の待機時間（秒）'}
+        self.sections=('llm','stt','autonomous','expression','mcp','websocket','debug') if kind=='llm' else ('motion_api',)
+        labels={'llm':'LLM','stt':'STT','autonomous':'AIモーション','expression':'表情','mcp':'ローカルMCP','websocket':'WebSocket','debug':'診断ログ','motion_api':'VRM-Motion-API'}
+        names={'music_motion':'起動時の楽曲 Motion（ARDY）','continuous_chunk_duration':'継続生成の既定区間（秒）','steps':'ARDY 拡散ステップ数','stream':'ARDY ストリーミング再生','low_latency':'ARDY 先読みを減らす','enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','duration':'モーションの既定の長さ（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート','pose_conditioning':'現在の姿勢から生成（ARDY）','idle_return':'自然な立ち姿への自動復帰（ARDY）','idle_return_delay':'自動復帰の待機時間（秒）'}
         for section in self.sections:
             form.addRow(QLabel('<b>'+labels[section]+'</b>'))
             values={**DEFAULTS[section],**owner.config.get(section,{})}
@@ -28,8 +29,8 @@ class BackendSettings(QDialog):
                 value=values[key]
                 if isinstance(default,bool):w=QCheckBox();w.setChecked(bool(value))
                 elif key=='model' and section in ('llm','stt'):w=QComboBox();w.setEditable(True);w.setCurrentText(str(value))
-                elif key in ('engine','reasoning_effort','motion_frequency'):
-                    options={'engine':['openai','claude','codex','ardy'],'reasoning_effort':['none','low','medium','high','auto'],'motion_frequency':['low','normal','high']}[key];w=QComboBox();w.addItems(options);w.setCurrentText(str(value))
+                elif key in ('reasoning_effort','motion_frequency'):
+                    options={'reasoning_effort':['none','low','medium','high','auto'],'motion_frequency':['low','normal','high']}[key];w=QComboBox();w.addItems(options);w.setCurrentText(str(value))
                 elif isinstance(default,int):w=QSpinBox();w.setRange(1,10 if key=="steps" else 65535);w.setValue(int(value))
                 elif isinstance(default,float):w=QDoubleSpinBox();w.setDecimals(3);w.setRange(1,300) if key=='idle_return_delay' else w.setRange(1,10) if key=='continuous_chunk_duration' else w.setRange(0,1800);w.setValue(float(value))
                 else:
@@ -43,24 +44,21 @@ class BackendSettings(QDialog):
             hint = QLabel()
             hint.setWordWrap(True)
             form.addRow(hint)
+            url = self.fields['motion_api', 'url']
+            url.setPlaceholderText(MOTION_API_URL)
             def refresh_mode():
-                ardy = self.value('text_to_vrma','engine') == 'ardy'
-                stream = self.value('text_to_vrma','stream')
-                pose = self.value('text_to_vrma','pose_conditioning')
-                for key in ('stream','steps','low_latency','music_motion','continuous_chunk_duration'):
-                    self.fields['text_to_vrma',key].setEnabled(ardy)
-                hint.setVisible(ardy and stream)
+                stream = self.value('motion_api','stream')
+                pose = self.value('motion_api','pose_conditioning')
+                hint.setVisible(stream)
                 hint.setText('現在姿勢を引き継いで逐次再生します．自動復帰には通常生成を使用します．'
                              if pose else '逐次再生が有効です．現在姿勢の指定と自動復帰は無効です．独立生成では通常再生します．')
-            self.fields['text_to_vrma','engine'].currentTextChanged.connect(refresh_mode)
             for key in ('stream','pose_conditioning'):
-                self.fields['text_to_vrma',key].toggled.connect(refresh_mode)
+                self.fields['motion_api',key].toggled.connect(refresh_mode)
             refresh_mode()
-            motion_help = QLabel('姿勢指定・自動復帰には対応版が必要です．'
-                '旧版では姿勢指定と自動復帰をOFFにしてください．自動復帰は「設定」→「姿勢復元設定…」で調整できます．')
+            motion_help = QLabel('自動復帰は「設定」→「姿勢復元設定…」で調整できます．')
             motion_help.setWordWrap(True)
             form.addRow(motion_help)
-            server_link = QLabel('<a href="https://github.com/takago/text-to-vrma">推奨モーション生成サーバ（Docker Compose対応）</a>')
+            server_link = QLabel('<a href="https://github.com/takago/VRM-Motion-API">VRM-Motion-API（生成・認識）</a>　生成URLの末尾は /v1/motions/generations')
             server_link.setOpenExternalLinks(True)
             form.addRow(server_link)
             form.addRow(QLabel('接続・生成の確認は保存と再起動後に「テスト」→「モーションテスト…」から行います．'))
@@ -99,7 +97,7 @@ class PoseRecoverySettings(QDialog):
         self.pose_future=None;self.pose_deadline=0.
         self.pose_timer=QTimer(self);self.pose_timer.setInterval(50);self.pose_timer.timeout.connect(self.poll_pose)
         self.finished.connect(self.cancel_pose)
-        self.fields={};self.defaults=DEFAULTS['text_to_vrma'];values={**self.defaults,**owner.config.get('text_to_vrma',{})}
+        self.fields={};self.defaults=DEFAULTS['motion_api'];values={**self.defaults,**owner.config.get('motion_api',{})}
         layout=QVBoxLayout(self);form=QFormLayout();layout.addLayout(form)
         self.fields['idle_return']=QCheckBox('自動姿勢復元を有効にする');form.addRow(self.fields['idle_return'])
         def number(key,label,lo,hi):
@@ -128,16 +126,16 @@ class PoseRecoverySettings(QDialog):
     def values(self):
         return {key:w.isChecked() if isinstance(w,QCheckBox) else w.text().strip() if isinstance(w,QLineEdit) else w.value() for key,w in self.fields.items()}
     def save(self,close):
-        values=self.values();data=deepcopy(self.owner.config);data.setdefault('text_to_vrma',{}).update(values)
+        values=self.values();data=deepcopy(self.owner.config);data.setdefault('motion_api',{}).update(values)
         try:validate_config(data);write_config(CONFIG,data)
         except (ValueError,TypeError,OSError) as e:QMessageBox.warning(self,'設定エラー',str(e));return
-        self.owner.config.setdefault('text_to_vrma',{}).update(values)
+        self.owner.config.setdefault('motion_api',{}).update(values)
         self.owner.ctl.idle_return.update_settings(values)
         self.status.setText('保存しました．')
         if close:self.accept()
     def refresh(self):
         self.cancel_pose()
-        self.load_values({**self.defaults,**self.owner.config.get('text_to_vrma',{})})
+        self.load_values({**self.defaults,**self.owner.config.get('motion_api',{})})
         self.status.setText('姿勢判定テストで現在の骨格を確認できます．')
     def cancel_pose(self, *_):
         self.pose_timer.stop()
