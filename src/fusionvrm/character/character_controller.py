@@ -69,6 +69,7 @@ class Controller(QObject):
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
         self.idle_return=IdleReturn(self,auto_cfg)
         self.text_motion.pose_provider=self.get_body_pose
+        self.text_motion.stream_submit=self.submit
         self.text_motion.priority_callback=self.invalidate_idle_return
         self.idle_timer=QTimer(self);self.idle_timer.setInterval(250);self.idle_timer.timeout.connect(self.idle_return.tick);self.idle_timer.start()
     def get_body_pose(self):

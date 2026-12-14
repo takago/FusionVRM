@@ -24,7 +24,7 @@ def session_update(cfg, tools=None, controlled_audio=None):
     if tools:
         session['instructions'] += '\nツール実行結果がエラーで retryable=true かつ retry_remaining>0 の場合は，message とツール定義を参照し，引数を修正して再試行してください．成功済みの呼び出しは繰り返さないでください．board_busy の場合は時間をおいて再試行します．retryable=false または再試行上限の場合は再実行せず，成功したと装わず「すみません，うまく処理できませんでした」などと短く自然に伝えてください．回復できた場合は通常の回答に戻ってください．音声会話では必ず音声回答を返し，頭上表示だけで終わらせないでください．内部エラーや秘密情報は読み上げないでください．'
         if any(tool.get('name')=='generate_motion' for tool in tools):
-            session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．停止・待機姿勢への復帰には stop_motion を使ってください．status=queued は生成受付のみです．完成前に動作したと言わず，自動ポーリングや再送をしないでください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
+            session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．停止・待機姿勢への復帰には stop_motion を使ってください．身体動作は事前の声かけを挟まずにツールを呼び出してください．status=queued は受付のみで，再生の開始や完了は未確認です．成功時は受付，生成，待ち時間，再生予定，完了などの進捗を実況せず，依頼に合う自然な一言だけを一度返してください．例えば手を振る依頼には「やっほー！」，お辞儀の依頼には「よろしくね！」などです．一緒に質問された場合はその回答を優先してください．自動ポーリングや再送をしないでください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
         if any(tool.get('name')=='board_show_url' for tool in tools):
             session['instructions'] += '\nMCPなどから取得した直接の画像・動画URLは board_show_url に渡してください．署名付きURLはクエリを含めて一切書き換えず，HTMLのvideoタグなどで代用しないでください．URLの署名を読み上げないでください．status=queued はダウンロード後の変換・表示待ちであり，表示済みと伝えないでください．同じURLを自動再試行・連続呼び出ししないでください．'
         if any(tool.get('name')=='board_list' for tool in tools):
@@ -35,7 +35,7 @@ def session_update(cfg, tools=None, controlled_audio=None):
             session['instructions'] += '\n頭上の show_message は短いリアクションや回答の要点，擬音（ガーン！など）を効果的な場合だけ表示するツールです．毎回使う必要はありません．最大40文字．style は normal / summary / comic．表示文を音声でそのまま読み上げる必要はありません．詳しい資料はボードを使ってください．'
         if any(tool.get('name')=='camera_capture' for tool in tools):
             session['instructions'] += '\n現在の視界について尋ねられた場合は過去のカメラ画像や説明から推測せず，camera_capture で新しい画像を取得してください．視覚情報が不要な会話では撮影しません．現在の質問で既に撮影した場合は再撮影せず，その画像で一度だけ回答してください．撮影時刻は現在時刻ではありません．現在時刻には get_current_time を使用してください．撮影失敗時には現在の視界を確認できなかったと伝えてください．'
-        session['instructions'] += '\nカメラ撮影，検索，モーション生成，ボード操作などの作業を始める前に，短い自然な返事（例：ちょっと見てみるね）を通常の音声回答として出力してからツールを呼び出してください．同じユーザ指示の途中では返事を繰り返さず，結果を待って報告してください．時刻取得など瞬時の処理は返事不要です．作業完了前に完了したと言わないでください．'
+        session['instructions'] += '\nカメラ撮影，検索，ボード操作の作業を始める前に，短い自然な返事（例：ちょっと見てみるね）を通常の音声回答として出力してからツールを呼び出してください．同じユーザ指示の途中では返事を繰り返さず，結果を待って報告してください．時刻取得など瞬時の処理は返事不要です．作業完了前に完了したと言わないでください．'
         if any(t.get('name') in ('generate_image','edit_image','generate_video') for t in tools):
             session['instructions'] += '\n画像・動画の生成はユーザから明確に依頼された場合のみ行い，受け付けたタスクは完了したと言わず，完了通知を待ってください．「この画像」など現在の画像を指す依頼では current_board を使用し，過去の画像IDを流用しません．過去の画像や複数画像をユーザが明示した場合のみ list_media で確認し reference_selection=explicit を使います．画像編集・動画化の対象を推測しないでください．生成プロンプトは関連する会話履歴と最新の訂正，選択中の生成ガイドを反映し，context に関連要点だけ，prompt に最終プロンプトだけを記述します．ガイド自体を生成APIに送らないでください．参照画像の実際の内容が見えていない場合は推測しません．結果の再表示は show_media を使用し，ファイル名やIDの推測をしないでください．'
         if any(t.get('name')=='generate_music' for t in tools):

@@ -61,3 +61,15 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
     def test_disabled_compatibility(self):
         self.assertNotIn('tools',session_update(DEFAULTS)['session'])
         self.assertIn('必ず音声回答',session_update(DEFAULTS,[{'name':'show_message'}])['session']['instructions'])
+
+
+class MotionReplyTest(unittest.TestCase):
+    def test_motion_reply(self):
+        from fusionvrm.mcp.realtime_tools import normalize_result
+        instructions=session_update(DEFAULTS,[{'name':'generate_motion'}])['session']['instructions']
+        self.assertIn('進捗を実況せず',instructions)
+        self.assertNotIn('検索，モーション生成，ボード操作',instructions)
+        ack={'ok':True,'status':'queued','task_id':'abc','message':'old announcement'}
+        self.assertEqual(normalize_result(ack,'generate_motion'),{'ok':True,'status':'queued','task_id':'abc'})
+        self.assertEqual(normalize_result(ack,'generate_music')['message'],'old announcement')
+        self.assertFalse(normalize_result({'ok':False},'generate_motion')['ok'])

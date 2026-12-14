@@ -33,6 +33,9 @@ def normalize_result(result, name):
             if result.get("accepted") is True and str(result.get("status", "")).startswith("読込失敗"):
                 return failure("board_load_failed", "Main document failed to load. Correct the HTML or URL; do not repeat an identical request.", name in ("board_show_html", "board_show_url"))
             return failure("execution_failed", "Tool failed or completion is uncertain; do not repeat automatically.")
+        if name == 'generate_motion' and result.get('ok') is True and result.get('status') == 'queued':
+            # Keep task metadata, but avoid reciting the external MCP acknowledgement.
+            return {k:v for k,v in result.items() if k != 'message'}
     return result
 
 
@@ -71,7 +74,7 @@ class LocalTools:
             if tool.name == 'generate_motion':
                 schema = dict(schema, properties={k:v for k,v in schema.get('properties',{}).items() if k not in ('save','play')})
                 schema['additionalProperties'] = False
-            description = ('Queue a NEW temporary VRMA for every requested body movement using the configured Text-to-VRMA API; it plays on completion. A queued result is not playback confirmation. Do not poll or resubmit automatically. Never search for or reuse an installed motion. Preserve direction and speed. For multiple consecutive actions with ARDY, send one segments array of {text,duration} in order with continuous=true; omit duration at the top level. Single action: prompt. Duration and segments are ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
+            description = ('Queue a NEW temporary VRMA for every requested body movement using the configured Text-to-VRMA API; playback may begin during generation. Call immediately without a spoken preamble. Respond naturally without narrating tool status or asking the user to wait. A queued result is not playback confirmation. Do not poll or resubmit automatically. Never search for or reuse an installed motion. Preserve direction and speed. For multiple consecutive actions with ARDY, send one segments array of {text,duration} in order with continuous=true; omit duration at the top level. Single action: prompt. Duration and segments are ARDY-only.' if tool.name=='generate_motion' else tool.description or tool.name)
             result.append(dict(type='function', name=tool.name, description=description, parameters=schema))
         if self.camera_enabled:
             result.append(dict(type='function',name='camera_capture',description='Your camera is your current visual sense. Capture a new image whenever the user asks what is visible now or refers to an object they are showing. Do not use old camera images to answer questions about the present. Do not capture for unrelated conversation. Requires user permission in FusionVRM Vision. Do not claim to see anything if capture fails. Call once per user turn. After success use the attached image without calling again. The timestamp is capture time, not current time. The image is temporary.',parameters={'type':'object','properties':{},'additionalProperties':False}))

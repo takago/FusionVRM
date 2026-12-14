@@ -1,4 +1,5 @@
 """Text-to-VRMA adapter. No renderer calls from the worker."""
+from fusionvrm.motion.stream import MotionStream
 import math
 import shutil
 import time
@@ -24,6 +25,7 @@ def validate_args(args):
 def execute_motion(manager,tm,j):
     args=j.arguments;validate_args(args);j.check()
     directory=manager.temp/j.id;directory.mkdir(mode=0o700)
+    playback=None
     ok=False;tm.begin_priority()
     try:
         cfg=tm.settings();duration=args.get('duration') if cfg['engine']=='ardy' else None
@@ -32,6 +34,9 @@ def execute_motion(manager,tm,j):
             j.check();cfg['timeout']=max(1,min(float(cfg['timeout']),j.deadline-time.monotonic()))
             try:
                 sequence={'segments':args['segments'],'continuous':args.get('continuous',True)} if args.get('segments') is not None else {}
+                if cfg.get('stream') and args.get('play',True) and getattr(tm,'stream_submit',None):
+                    playback=MotionStream(tm.stream_submit,j.check,async_motion_job=j.id)
+                    sequence['playback']=playback
                 r=tm.generate(args.get('prompt',''),duration,override=cfg,save=False,preview_dir=directory,initial_pose=None if args.get('play',True) else False,**sequence);break
             except RuntimeError as e:
                 if str(e)!='Motion generation already in progress':raise
@@ -42,9 +47,11 @@ def execute_motion(manager,tm,j):
                 path=tm.save_preview(r,Path(r['path']).name,r.get('description',''))
                 r.update(path=str(path),name=path.relative_to(tm.root).with_suffix('').as_posix(),saved=True)
             result={'artifacts':[{'path':r['path'],'role':'motion','mime_type':'model/gltf-binary'}], 'name':r['name'],'saved':r.get('saved',False)}
+            if r.get('streamed'):result.update(streamed=True,first_chunk_ms=r['first_chunk_ms'])
             j.complete(result,summary=r['path'])
             ok=True;return result
     finally:
+        if not ok and playback:playback.abort()
         tm.end_priority()
         if not ok or args.get('save') or not args.get('play',True):shutil.rmtree(directory,ignore_errors=True)
 

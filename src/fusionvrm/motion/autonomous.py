@@ -1,5 +1,6 @@
 """Optional local-monitor -> STT -> LLM pipeline. No audio persistence."""
 from fusionvrm.core.paths import temporary_motion_dir
+from fusionvrm.motion.stream import MotionStream
 import io
 import json
 import math
@@ -192,11 +193,16 @@ class Autonomous:
                     temp=temporary_motion_dir(prefix='fusionvrm-auto-')
                     try:
                         t=time.monotonic()
-                        r=self.ctl.text_motion.generate(prompt,duration,override=_motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,autonomous=True)
+                        options={}
+                        if m.get('stream'):
+                            def check():
+                                if self.closed or not self.enabled or self.motion_blocked():raise RuntimeError('Motion superseded')
+                            options['playback']=MotionStream(self.ctl.submit,check,autonomous=True,auto_epoch=epoch,auto_stamp=stamp)
+                        r=self.ctl.text_motion.generate(prompt,duration,override=_motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,autonomous=True,**options)
                         self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
                     except Exception as exc:
                         self.log('生成失敗: '+str(exc)[:200])
-                if r is None:continue
+                if r is None or r.get("streamed"):continue
                 name,p=r['name'],Path(r['path'])
                 if self.valid(epoch,stamp) and not self.motion_blocked() and not (self.ctl.snapshot()['motion'] or self.ctl.snapshot().get('motion_loading')):
                     f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,url=p.as_uri(),name=name,loop=False,fade=.6,speed=1.)

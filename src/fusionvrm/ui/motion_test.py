@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QComboBox,
     QPushButton,QDoubleSpinBox,QCheckBox,QPlainTextEdit,QFormLayout,QFileDialog,QMessageBox)
 
+from fusionvrm.motion.stream import MotionStream
+
 class MotionTest(QDialog):
     generation_done=Signal(object, str)
     plan_ready=Signal(object)
@@ -64,6 +66,10 @@ class MotionTest(QDialog):
                     segments=plan_sequence(prompt,cfg,duration or 3)
                     self.plan_ready.emit(segments)
                     options={'segments':segments,'continuous':True}
+                if self.ctl.text_motion.settings().get('stream'):
+                    def check():
+                        if not self.preview_allowed:raise RuntimeError('Preview stopped')
+                    options['playback']=MotionStream(self.ctl.submit,check)
                 self.generation_done.emit(self.ctl.text_motion.generate(prompt,None if sequence else duration,save=save,preview_dir=directory,**options),'')
             except Exception as e:self.generation_done.emit(None,str(e))
         threading.Thread(target=work,daemon=True).start()
@@ -84,7 +90,9 @@ class MotionTest(QDialog):
         if result.get('pose_conditioned'):self.gen_status.setText(self.gen_status.text()+'\n開始姿勢: 現在のボーン姿勢をAPIに送信')
         self.update_generation()
         try:
-            if self.isVisible() and self.preview_allowed:self.replay()
+            if result.get('streamed'):
+                self.gen_status.setText(self.gen_status.text()+f"\nストリーム再生開始まで {result['first_chunk_ms']} ms")
+            elif self.isVisible() and self.preview_allowed:self.replay()
         finally:self.ctl.text_motion.end_priority()
     def replay(self):
         if not self.last_result or self.gen_busy:return

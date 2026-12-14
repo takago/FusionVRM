@@ -21,7 +21,10 @@ def test_sequence_http(tmp_path,continuous):
         result=client.generate(segments=SEGMENTS,continuous=continuous,save=False,preview_dir=tmp_path/'preview')
     req=send.call_args.args[0]; payload=json.loads(req.data)
     assert req.get_header('Authorization')=='Bearer test'
-    assert payload=={'engine':'ardy','format':'vrma','use_jev':False,'planner':'none','initialPose':{'hipsOffset':[0,0,0]},'segments':SEGMENTS,'continuous':continuous}
+    expected={'engine':'ardy','format':'vrma','use_jev':False,'planner':'none','segments':SEGMENTS,'continuous':continuous}
+    # The server rejects initialPose on independent segments.
+    if continuous:expected['initialPose']={'hipsOffset':[0,0,0]}
+    assert payload==expected
     assert result['duration']==7 and result['continuous']==continuous
     assert Path(result['path']).is_file()
     saved=client.save_preview(result,'sequence','test')

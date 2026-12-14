@@ -1,10 +1,11 @@
 """Optional Text-To-VRMA HTTP client; no GUI or LLM dependency."""
-import json, struct, threading, uuid, math, time
+import asyncio, json, struct, threading, uuid, math, time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request
 from fusionvrm.network.backend_http import read_backend, NoRedirect
 from fusionvrm.core.asset_manager import ROOT
+from fusionvrm.motion.stream import LegacyPoseStream
 
 from fusionvrm.core.paths import CONFIG_DIR
 CONFIG = CONFIG_DIR / 'text_motion.json'
@@ -35,6 +36,7 @@ class TextMotion:
         self.connection = dict(connection) if connection is not None else None
         self.api_key = api_key
         self.pose_provider = None
+        self.stream_submit = None
         self.priority_callback = None
         self.return_inflight = False
         if self.connection is not None:
@@ -43,6 +45,10 @@ class TextMotion:
         self.validate(self.config)
     @staticmethod
     def validate(c):
+        if type(c.get('steps',10)) is not int or not 1<=c.get('steps',10)<=10:
+            raise ValueError('ARDY steps must be 1–10')
+        if any(type(c.get(k,False)) is not bool for k in ('stream','low_latency')):
+            raise ValueError('Invalid ARDY streaming options')
         u=urlsplit(c['endpoint'])
         if u.scheme not in ('http','https') or not u.hostname or u.username or u.password or u.query or u.fragment: raise ValueError('Invalid HTTP(S) endpoint')
         if c['engine'] not in ('openai','claude','codex','ardy'): raise ValueError('Invalid engine')
@@ -63,7 +69,7 @@ class TextMotion:
         with self.lock:self.priority_count=max(0,self.priority_count-1)
     def priority_pending(self):
         with self.lock:return self.priority_count>0
-    def generate(self,prompt="",duration=None,*,segments=None,continuous=True,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False):
+    def generate(self,prompt="",duration=None,*,segments=None,continuous=True,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False,playback=None):
         c=self.settings() if override is None else dict(override)
         self.validate(c)
         if not isinstance(prompt,str):raise ValueError('Invalid prompt')
@@ -93,7 +99,9 @@ class TextMotion:
             payload=dict(prompt=prompt,engine=c['engine'],format='vrma',use_jev=bool(c.get('use_jev',False)))
             if c['engine'] in ('openai','claude'): payload['refine']=bool(c['refine'])
             if c['engine']=='ardy':
-                if initial_pose is None and c.get('pose_conditioning',True) and self.pose_provider is not None:
+                if c.get('steps',10)!=10:payload['steps']=c['steps']
+                if c.get('low_latency'):payload['low_latency']=True
+                if initial_pose is None and continuous and c.get('pose_conditioning',True) and self.pose_provider is not None:
                     initial_pose=self.pose_provider()['pose']
                 if initial_pose is not None and initial_pose is not False:
                     payload['initialPose']=initial_pose
@@ -113,14 +121,27 @@ class TextMotion:
             key=(self.api_key if api_key is None else api_key).strip()
             if key: headers['Authorization']='Bearer '+key
             req=Request(c['endpoint'],data=json.dumps(payload).encode(),headers=headers,method='POST')
-            data=read_backend(req,timeout=float(c['timeout']),limit=64*1024*1024,label='Text-To-VRMA')
+            live = (playback is not None and c.get('stream') and c['engine']=='ardy'
+                    and continuous and not idle_return)
+            if live:
+                try:
+                    data=asyncio.run(playback.receive(c['endpoint'],headers,payload,float(c['timeout'])))
+                except LegacyPoseStream:
+                    playback.check()
+                    live=False
+            if not live:
+                data=read_backend(req,timeout=float(c['timeout']),limit=64*1024*1024,label='Text-To-VRMA')
             if len(data)>64*1024*1024: raise ValueError('Response too large')
             doc=validate_vrma(data)
             elapsed=time.monotonic()-started
             ext=doc['extensions']['VRMC_vrm_animation']
             expressions=ext.get('expressions',{})
             names=sorted(set(expressions.get('preset',{})) | set(expressions.get('custom',{})))
-            result=dict(elapsed=elapsed,expressions=names,duration=duration,prompt=prompt,pose_conditioned=('initialPose' in payload))
+            result=dict(elapsed=elapsed,expressions=names,duration=duration,prompt=prompt,pose_conditioned=('initialPose' in payload or 'targetPose' in payload))
+            if live and playback.started:
+                playback.check()
+                asyncio.run(playback.send('stream_end'))
+                result.update(streamed=True,first_chunk_ms=playback.first_ms)
             if sequence is not None:result.update(segments=sequence,continuous=continuous)
             if not save:
                 if preview_dir is None: raise ValueError('Preview directory is required')
@@ -136,6 +157,9 @@ class TextMotion:
             except Exception:
                 temp.unlink(missing_ok=True); meta.unlink(missing_ok=True); raise
             return dict(result,name=p.relative_to(self.root).with_suffix('').as_posix(),description=prompt,path=str(p),saved=True)
+        except BaseException:
+            if playback is not None:playback.abort()
+            raise
         finally:
             with self.lock:
                 self.return_inflight=False

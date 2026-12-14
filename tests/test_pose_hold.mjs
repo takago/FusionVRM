@@ -5,9 +5,9 @@ import {runInNewContext} from 'node:vm';
 const src=readFileSync(new URL('../renderer/avatar.js',import.meta.url),'utf8');
 const hold=src.slice(src.indexOf('function holdBodyPose('),src.indexOf('function animatedExpression('));
 const end=src.slice(src.indexOf('function endWalk('),src.indexOf('function startWalk('));
-const final=src.slice(src.indexOf('if(action&&!action.isRunning()&&!poseTransition){'),src.indexOf('if(walker){try{if(walker.update'));
+const final=src.slice(src.indexOf('if(action&&!action.isRunning()&&!poseTransition&&(!streamBuffer||streamBuffer.drained)){'),src.indexOf('if(walker){try{if(walker.update'));
 const idle=src.slice(src.indexOf('if(idleAction){if(!action'),src.indexOf('// Blend against the freshly'));
-function context(){let c={strolling:false,heldPose:null,idleBlend:1,vrm:{humanoid:{}},pose:27,restorePose(p){c.pose=p},capturePose(){return c.pose},destination:{visible:true},walkingReturn:true,motionNotify:true,report(){c.notified=true},walker:null,action:null,poseTransition:null,motionExpressions:new Set(['happy']),commitMotionPosition(){c.committed=true},releaseAction(){c.pose=0},finishMotion(){c.finished=true},mixer:{update(){}},dt:.016,idleAction:null};return c;}
+function context(){let c={streamBuffer:null,strolling:false,heldPose:null,idleBlend:1,vrm:{humanoid:{}},pose:27,restorePose(p){c.pose=p},capturePose(){return c.pose},destination:{visible:true},walkingReturn:true,motionNotify:true,report(){c.notified=true},walker:null,action:null,poseTransition:null,motionExpressions:new Set(['happy']),commitMotionPosition(){c.committed=true},releaseAction(){c.pose=0},finishMotion(){c.finished=true},mixer:{update(){}},dt:.016,idleAction:null};return c;}
 test('walk captures pose before dispose without motion notification',()=>{const c=context();c.walker={dispose(){c.pose=0}};runInNewContext(hold+end+'endWalk(true)',c);assert.equal(c.heldPose,27);assert.equal(c.pose,27);assert.equal(c.walker,null);assert.equal(c.notified,undefined);});
 test('VRMA final pose survives release and finishes without return-to-rest transition',()=>{const c=context();c.action={isRunning(){return false}};c.poseTransition=null;runInNewContext(hold+final,c);assert.equal(c.heldPose,27);assert.equal(c.pose,27);assert.equal(c.poseTransition,null);assert.equal(c.committed,true);assert.equal(c.finished,true);});
 test('held pose survives repeated idle frames and suppresses custom idle',()=>{const c=context();c.heldPose=27;c.idleMode='custom';c.auto=true;c.idleAction={isRunning(){return false},reset(){throw Error('unexpected idle start')}};for(let i=0;i<20;i++){c.pose=0;runInNewContext(idle,c);assert.equal(c.pose,27);}});
@@ -19,4 +19,9 @@ for(const idleMode of ['natural','custom','off'])test(`stroll arrival retains mo
     runInNewContext(hold+end+'endWalk()',c);
     assert.equal(c.heldPose,27);assert.equal(c.pose,27);assert.equal(c.strolling,false);assert.ok(c.reset&&c.rest);
     for(let i=0;i<20;i++){c.pose=0;runInNewContext(idle,c);assert.equal(c.pose,27);}
+});
+test('underrun holds without committing the root until final and drain',()=>{
+    const c=context();c.action={isRunning:()=>false};c.streamBuffer={drained:false};
+    runInNewContext(hold+final,c);assert.equal(c.committed,undefined);assert.equal(c.finished,undefined);
+    c.streamBuffer.drained=true;runInNewContext(hold+final,c);assert.equal(c.finished,true);
 });

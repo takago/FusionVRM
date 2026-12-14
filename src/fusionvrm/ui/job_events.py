@@ -71,6 +71,9 @@ class JobEventDispatcher:
                 if temporary:
                     shutil.rmtree(w.media.temp / row['id'], ignore_errors=True)
 
+            if result.get('streamed'):
+                discard()
+                return
             if not current or ctx.get('model') != w.ctl.snapshot().get('model'):
                 discard()
                 return

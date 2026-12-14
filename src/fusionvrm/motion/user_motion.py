@@ -5,6 +5,7 @@ from pathlib import Path
 from fusionvrm.motion.autonomous import request_json, decision_duration
 from fusionvrm.core.config_store import motion_config
 from fusionvrm.motion.text_motion import normalize_segments
+from fusionvrm.motion.stream import MotionStream
 
 PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．複数の明確な連続動作は segments に順番に {"text":"英語の動作","duration":秒数} として指定してください（各1～10秒）．単一の動作は従来の motion_prompt と duration を使います．JSONのみ: 単一の場合 {"action":"none|motion|reset","motion_prompt":"","duration":3}，連続の場合 {"action":"motion","segments":[{"text":"Walk forward","duration":3},{"text":"Wave right hand","duration":2}]}'''
 
@@ -19,6 +20,7 @@ def classify(text, cfg):
         return action,normalize_segments(d['segments']),None
     if action not in ('none','motion','reset') or not isinstance(prompt,str) or (action=='motion' and not prompt.strip()):raise ValueError('invalid motion decision')
     return action,prompt.strip()[:1000],decision_duration(d.get('duration'))
+
 
 class UserMotion:
     def __init__(self,auto):
@@ -81,6 +83,11 @@ class UserMotion:
                     if isinstance(prompt,list):
                         if m['engine']=='ardy':options={'segments':prompt,'continuous':True};duration=None
                         prompt='; then '.join(s['text'] for s in prompt)[:4000]
+                    def check():
+                        if not self.valid(token):raise RuntimeError('Motion superseded')
+                    if m.get('stream'):
+                        playback=MotionStream(self.ctl.submit,check,user_motion_token=token)
+                        options['playback']=playback
                     self.auto.log('ユーザ動作生成開始: '+prompt)
                     while self.valid(token):
                         try:
@@ -94,7 +101,10 @@ class UserMotion:
                 if not self.valid(token):continue
                 with self.lock:
                     if not self.valid(token):continue
-                    self.phase='playing';self.active=r['name']
+                    self.phase='playing';self.active=playback.name if r.get('streamed') else r['name']
+                if r.get('streamed'):
+                    playing=self.ctl.snapshot().get('motion')==playback.name
+                    continue
                 f=self.ctl.submit('motion',user_motion_token=token,url=Path(r['path']).as_uri(),name=r['name'],loop=False,fade=.6,speed=1.)
                 if temp:f.add_done_callback(lambda _,d=temp:d.cleanup());temp=None
                 playing=bool(f.result(timeout=60).get('ok'))
