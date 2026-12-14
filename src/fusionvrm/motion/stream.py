@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import ssl
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -110,7 +111,9 @@ class MotionStream:
         if selected and urlsplit(selected).scheme != 'http':
             raise ValueError('Unsupported HTTP proxy')
         headers = {**headers, 'Accept': 'text/event-stream'}
-        async with httpx.AsyncClient(proxy=selected, trust_env=False, timeout=timeout, follow_redirects=False) as client:
+        # Match urllib and the media client while keeping proxy selection explicit.
+        async with httpx.AsyncClient(proxy=selected, trust_env=False, verify=ssl.create_default_context(),
+                                     timeout=timeout, follow_redirects=False) as client:
             async with client.stream('POST', url, headers=headers, json={**payload, 'stream': True}) as response:
                 expected = {key: key+'Pose' in payload for key in ('initial','target')}
                 if response.status_code != 200:

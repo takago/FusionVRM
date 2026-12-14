@@ -114,3 +114,45 @@ def test_missing_pose_confirmation_never_starts():
     with pytest.raises(ValueError,match='pose confirmation'):
         asyncio.run(live.consume(Response(),{'initial':True,'target':False}))
     assert not live.started
+
+
+def test_stream_uses_system_ca_and_verifies_tls(tmp_path, monkeypatch):
+    import httpx
+    import shutil
+    import ssl
+    import subprocess
+
+    if not shutil.which('openssl'):
+        pytest.skip('requires openssl')
+    cert, key = tmp_path/'local.crt', tmp_path/'local.key'
+    subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+                    '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1',
+                    '-keyout',str(key),'-out',str(cert)], check=True, capture_output=True)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            self.send_response(200)
+            self.send_header('Content-Type','text/event-stream')
+            self.end_headers()
+            self.wfile.write(b'data: ok\n\n')
+
+    async def read_stream(response, expected):
+        return await response.aread()
+
+    stream = MotionStream(lambda *args: None)
+    stream.consume = read_stream
+    monkeypatch.setattr('fusionvrm.motion.stream.resolve_proxy', lambda url: (None, 'direct'))
+    with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        url = f'https://127.0.0.1:{server.server_port}/v1/motions/generations'
+        try:
+            with pytest.raises(httpx.ConnectError, match='CERTIFICATE_VERIFY_FAILED'):
+                asyncio.run(stream.request(url, {}, {}, 5))
+            monkeypatch.setenv('SSL_CERT_FILE',str(cert))
+            assert asyncio.run(stream.request(url, {}, {}, 5)) == b'data: ok\n\n'
+        finally:
+            server.shutdown()
