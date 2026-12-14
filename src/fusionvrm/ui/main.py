@@ -197,7 +197,7 @@ class Window(QWebEngineView):
         def save_autoplay(on):
             video_settings.setValue('video/autoplay',on);video_settings.sync()
         autoplay.triggered.connect(save_autoplay)
-        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('楽曲再生を停止',self.music_player.stop);m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('ログ…',self.open_logs);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
+        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('楽曲再生を停止',self.music_player.stop);m.addAction('モーションを停止',lambda:self.ctl.submit('stop'));m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('ログ…',self.open_logs);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
     def open_media_settings(self):
         from fusionvrm.ui.media_dialog import MediaSettings
         MediaSettings(self).exec()
@@ -303,7 +303,7 @@ class Window(QWebEngineView):
             p['touch_reactions']=d.reactions();p['touch_settings']=d.options();self.save_view();self.refresh_feedback()
     def touch_available(self):
         d=self.realtime_dialog
-        return bool(self.touch_enabled and not self.quitting and not self.character_switching and not self._tray_hidden and d and d.transport and d.ready and d.cfg.get('interrupt') and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not (d.audio and d.audio.state()[0]) and not self.music_player.playing.is_set() and not getattr(d.transport,'notice_active',False) and not self.ctl.snapshot().get('motion') and not self.ctl.snapshot().get('motion_loading') and not (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
+        return bool(self.touch_enabled and not self.quitting and not self.character_switching and not self._tray_hidden and d and d.transport and d.ready and d.cfg.get('interrupt') and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not (d.audio and d.audio.state()[0]) and not self.music_player.playing.is_set() and not (getattr(self.ctl,'continuous_motion',None) and self.ctl.continuous_motion.running()) and not getattr(d.transport,'notice_active',False) and not self.ctl.snapshot().get('motion') and not self.ctl.snapshot().get('motion_loading') and not (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
     @Slot(str)
     def body_touch(self,region):
         profile=active(self.config) or {};settings=touch_settings(profile)
@@ -783,6 +783,8 @@ class Window(QWebEngineView):
         if op=='exit':self.set_walk_mode(False)
         elif op=='stop':self.ctl.submit('stop')
         elif op=='manual':
+            continuous=getattr(self.ctl,'continuous_motion',None)
+            if continuous:continuous.cancel()
             self.ctl.manual_until=time.monotonic()+self.ctl.manual_seconds
             self.ctl.idle_return.invalidate()
             self.media.cancel_group('body_motion')
@@ -1132,6 +1134,7 @@ def main(argv=None):
         if w.vision:w.vision.shutdown()
         if w.board:w.board.shutdown()
         w.music_player.stop()
+        w.ctl.continuous_motion.close()
         if not w.media.close():print('メディア処理が終了していないため一時ファイルを保持します',flush=True)
         if w.realtime_dialog:w.realtime_dialog.stop()
         w.autonomy.close();w.tray.hide()

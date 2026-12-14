@@ -38,6 +38,7 @@ class IdleReturn:
         s=self.ctl.snapshot();a=self.ctl.autonomous;tm=self.ctl.text_motion
         return (self.enabled() and s.get('ready') and s.get('model') and not s.get('motion') and not s.get('motion_loading')
                 and (not a or (not a.closed and not a.motion_blocked() and not a.motion_busy))
+                and not (getattr(self.ctl,'continuous_motion',None) and self.ctl.continuous_motion.running())
                 and not tm.priority_pending() and (not check_busy or not tm.busy.locked()) and self.clock()>=self.ctl.manual_until)
 
     def valid(self, token):

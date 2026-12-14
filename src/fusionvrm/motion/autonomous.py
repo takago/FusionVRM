@@ -125,7 +125,8 @@ class Autonomous:
         with self.lock:
             if not self.realtime:self.reset()
     def motion_blocked(self):
-        return ((getattr(self,"user_motion",None) is not None and self.user_motion.blocked()) or
+        return ((getattr(self.ctl,"continuous_motion",None) is not None and self.ctl.continuous_motion.running()) or
+                (getattr(self,"user_motion",None) is not None and self.user_motion.blocked()) or
                 bool(getattr(getattr(self.ctl,"text_motion",None),"priority_pending",lambda:False)()))
     def set_realtime(self,value):
         if not value and hasattr(self,"user_motion"):self.user_motion.cancel()

@@ -82,7 +82,7 @@ class BrowserProxy(QObject):
                     valid=(self.music_id is not None and d.get('music_id')==self.music_id and d.get('music_seq')==self.display_seq and self.source_kind=='html' and self.desired_visible)
                 else:
                     valid=(self.layer_music.get(number)==(d.get('music_id'),d.get('music_seq')) and number in self.desired_board_ids)
-                if valid and d['music_action'] in ('play','pause','stop') and not self.owner.quitting:
+                if valid and d['music_action'] in ('play','pause','stop','motion_on','motion_off') and not self.owner.quitting:
                     self.owner.music_player.board_control(d['music_id'],d['music_action'],board_id=number)
                 continue
             ack=d.get('display_ack')
@@ -232,14 +232,14 @@ class BrowserProxy(QObject):
         else:self.cancel_layer_remote(board_id)
         if len(source.encode())>MAX_HTML:raise ValueError('HTML exceeds 512 KiB')
         self.send('html',html=source,music_id=ident,board_id=board_id)
-    def music_state(self,ident,state,board_id=1):
+    def music_state(self,ident,state,board_id=1,*,motion_on=False,motion_available=False):
         if self.process.state()==QProcess.ProcessState.NotRunning:return
         if board_id==1:
             seq=self.display_seq if ident==self.music_id and self.source_kind=='html' else None
         else:
             entry=self.layer_music.get(board_id)
             seq=entry[1] if entry and entry[0]==ident else None
-        if seq is not None:self.send('music_state',music_id=ident,music_seq=seq,state=state,board_id=board_id)
+        if seq is not None:self.send('music_state',music_id=ident,music_seq=seq,state=state,board_id=board_id,motion_on=motion_on,motion_available=motion_available)
     def media(self,path,kind,ident,name=None):
         self.cancel_remote()
         self.status='メディア表示要求';self.send('media',path=str(path),kind=kind,media_id=ident,name=name)

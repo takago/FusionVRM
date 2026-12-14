@@ -52,6 +52,8 @@
     "steps": 4,
     "low_latency": true,
     "stream": true,
+    "music_motion": false,
+    "continuous_chunk_duration": 8.0,
     "idle_return": true,
     "idle_return_delay": 7.0,
     "idle_return_standing_prompt": "A person is standing in a relaxed posture.",

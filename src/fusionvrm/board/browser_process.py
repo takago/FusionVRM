@@ -221,7 +221,7 @@ class Commands(QObject):
                 return
             if op=='music_state':
                 target=b if number==1 else self.layers.get(number)
-                if target is not None:target.update_music_controls(d['music_id'],d['music_seq'],d['state'])
+                if target is not None:target.update_music_controls(d['music_id'],d['music_seq'],d['state'],d.get('motion_on',False),d.get('motion_available',False))
                 return
             for layer in self.boards():layer.set_suppressed(self.suppressed)
             if op=='group_hide':self.hide_group();return

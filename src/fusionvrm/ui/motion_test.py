@@ -5,7 +5,7 @@ from fusionvrm.motion.sequence_planner import plan_sequence
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QComboBox,
-    QPushButton,QDoubleSpinBox,QCheckBox,QPlainTextEdit,QFormLayout,QFileDialog,QMessageBox)
+    QPushButton,QDoubleSpinBox,QCheckBox,QPlainTextEdit,QFormLayout,QFileDialog,QMessageBox,QWidget,QRadioButton,QButtonGroup)
 
 from fusionvrm.motion.stream import MotionStream
 
@@ -16,11 +16,11 @@ class MotionTest(QDialog):
     def __init__(self,ctl,parent=None):
         super().__init__(parent); self.ctl=ctl; self.setWindowTitle('モーションテスト'); self.resize(610,570)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
-        self.future=None; self.current=None; self.waiting=False
+        self.future=None; self.current=None; self.waiting=False; self.repeat_token=None
         layout=QVBoxLayout(self); self.setup_generation(layout)
-        form=QFormLayout();self.speed=QDoubleSpinBox();self.speed.setRange(.1,3);self.speed.setSingleStep(.1);self.speed.setValue(1);self.speed.setSuffix(' x');self.loop=QCheckBox('ループ再生');self.auto=QCheckBox('自動動作・まばたき');self.auto.setChecked(ctl.snapshot()['auto']);form.addRow('再生速度',self.speed);form.addRow(self.loop,self.auto);layout.addLayout(form)
+        form=QFormLayout();self.speed=QDoubleSpinBox();self.speed.setRange(.1,3);self.speed.setSingleStep(.1);self.speed.setValue(1);self.speed.setSuffix(' x');self.loop=QCheckBox('同じVRMAをループ再生');self.auto=QCheckBox('自動動作・まばたき');self.auto.setChecked(ctl.snapshot()['auto']);form.addRow('再生速度',self.speed);form.addRow(self.loop,self.auto);layout.addLayout(form)
         row=QHBoxLayout();
-        for label,fn in [('停止',self.stop),('VRMAファイル再生',self.play_file)]:
+        for label,fn in [('VRMAファイル再生',self.play_file)]:
             b=QPushButton(label);b.clicked.connect(fn);row.addWidget(b)
         layout.addLayout(row)
         row=QHBoxLayout();row.addWidget(QLabel('起き上がり試験'))
@@ -28,35 +28,64 @@ class MotionTest(QDialog):
             b=QPushButton(label);b.clicked.connect(lambda checked=False,k=case:self.play_getup_fixture(k));row.addWidget(b)
         layout.addLayout(row);row=QHBoxLayout();self.expression=QComboBox();self.strength=QDoubleSpinBox();self.strength.setRange(0,1);self.strength.setSingleStep(.1);self.strength.setValue(.8);b=QPushButton('表情適用');b.clicked.connect(self.test_expression);row.addWidget(self.expression);row.addWidget(self.strength);row.addWidget(b);b=QPushButton("表情リセット");b.clicked.connect(self.reset_expression);row.addWidget(b);layout.addLayout(row)
         self.status=QLabel('');self.status.setWordWrap(True);layout.addWidget(self.status)
-        self.auto.toggled.connect(lambda v:self.ctl.submit('auto',value=v));self.speed.valueChanged.connect(lambda v:self.ctl.submit('speed',value=v));self.timer=QTimer(self);self.timer.setInterval(100);self.timer.timeout.connect(self.poll);self.refresh();self.timer.start()
+        self.auto.toggled.connect(lambda v:self.ctl.submit('auto',value=v));self.speed.valueChanged.connect(lambda v:self.ctl.submit('speed',value=v));self.timer=QTimer(self);self.timer.setInterval(100);self.timer.timeout.connect(self.poll);self.refresh();self.timer.start();self.update_generation()
     def setup_generation(self,layout):
-        c=self.ctl.text_motion.settings(); row=QHBoxLayout(); row.addWidget(QLabel('Text-to-VRMA'));layout.addLayout(row)
+        c=self.ctl.text_motion.settings(); layout.addWidget(QLabel('Text-to-VRMA / 生成エンジン: '+c['engine']))
         self.preview_dir=temporary_motion_dir(prefix='vrm-body-preview-');self.last_result=None;self.preview_allowed=True
-        self.prompt=QPlainTextEdit();self.prompt.setPlaceholderText('例：笑顔で右手を振って挨拶する');self.prompt.setMaximumHeight(75);layout.addWidget(self.prompt)
-        row=QHBoxLayout();row.addWidget(QLabel('生成エンジン: '+c['engine']));self.duration=QDoubleSpinBox();self.duration.setRange(1,10);self.duration.setSingleStep(.5);self.duration.setValue(float(c.get('duration',3)));self.duration.setSuffix(' 秒');self.duration_label=QLabel('動作時間');row.addWidget(self.duration_label);row.addWidget(self.duration);layout.addLayout(row)
-        row=QHBoxLayout();self.generate_button=QPushButton('生成して再生');self.generate_button.clicked.connect(self.generate);row.addWidget(self.generate_button);self.replay_button=QPushButton('生成結果を再再生');self.replay_button.clicked.connect(self.replay);row.addWidget(self.replay_button);self.save_button=QPushButton('保存…');self.save_button.clicked.connect(self.save_result);row.addWidget(self.save_button);layout.addLayout(row)
-        self.sequence=QCheckBox('連続モーション（自然言語／ARDY）');self.sequence.setEnabled(c['engine']=='ardy');self.sequence.toggled.connect(self.sequence_toggled);layout.addWidget(self.sequence)
+        self.mode_group=QButtonGroup(self); self.modes={}
+        for i,(mode,label) in enumerate((('single','単発生成 — 1つの動作'),('sequence','シーケンス生成 — 複数の動作を1本にまとめる（ARDY）'),('repeat','継続生成 — 新しい動作を繰り返し生成（ARDY）'))):
+            button=QRadioButton(label);self.mode_group.addButton(button,i);self.modes[mode]=button;layout.addWidget(button)
+        self.modes['single'].setChecked(True)
+        self.prompt=QPlainTextEdit();self.prompt.setMaximumHeight(85);layout.addWidget(self.prompt)
+        self.duration_row=QWidget();row=QHBoxLayout(self.duration_row);row.setContentsMargins(0,0,0,0)
+        self.duration=QDoubleSpinBox();self.duration.setRange(1,10);self.duration.setSingleStep(.5);self.duration.setValue(float(c.get('duration',3)));self.duration.setSuffix(' 秒');self.duration_label=QLabel('動作時間');row.addWidget(self.duration_label);row.addWidget(self.duration);row.addStretch();layout.addWidget(self.duration_row)
+        self.repeat_row=QWidget();row=QHBoxLayout(self.repeat_row);row.setContentsMargins(0,0,0,0)
+        self.repeat_duration=QDoubleSpinBox();self.repeat_duration.setRange(0,3600);self.repeat_duration.setDecimals(0);self.repeat_duration.setValue(30);self.repeat_duration.setSpecialValueText('停止まで');self.repeat_duration.setSuffix(' 秒');row.addWidget(QLabel('合計動作時間'));row.addWidget(self.repeat_duration);row.addStretch();layout.addWidget(self.repeat_row)
+        self.mode_help=QLabel();self.mode_help.setWordWrap(True);layout.addWidget(self.mode_help)
+        row=QHBoxLayout();self.generate_button=QPushButton('生成して再生');self.generate_button.clicked.connect(self.generate);row.addWidget(self.generate_button,1);self.stop_button=QPushButton('停止');self.stop_button.clicked.connect(self.stop);row.addWidget(self.stop_button);layout.addLayout(row)
+        row=QHBoxLayout();self.replay_button=QPushButton('前回のVRMAを再生');self.replay_button.clicked.connect(self.replay);row.addWidget(self.replay_button);self.save_button=QPushButton('前回のVRMAを保存…');self.save_button.clicked.connect(self.save_result);row.addWidget(self.save_button);layout.addLayout(row)
         self.gen_status=QLabel('生成待ち');self.gen_status.setWordWrap(True);layout.addWidget(self.gen_status)
         self.plan_label=QLabel('');self.plan_label.setTextFormat(Qt.TextFormat.PlainText);self.plan_label.setWordWrap(True);layout.addWidget(self.plan_label)
-        self.gen_busy=False;self.plan_ready.connect(self.show_plan);self.generation_done.connect(self.generated);self.update_generation()
-    def sequence_toggled(self,on):
-        self.duration_label.setText('未指定時の秒数の目安' if on else '動作時間')
-        self.prompt.setPlaceholderText('例：3秒歩いて，右手を2秒振り，最後にお辞儀する' if on else '例：笑顔で右手を振って挨拶する')
+        self.gen_busy=False;self.plan_ready.connect(self.show_plan);self.generation_done.connect(self.generated)
+        self.mode_group.idToggled.connect(lambda _id,checked:self.update_generation() if checked else None)
         self.update_generation()
+    def generation_mode(self):
+        return next((mode for mode,button in self.modes.items() if button.isChecked()),'single')
     def update_generation(self):
-        enabled=not self.gen_busy
-        for widget in (self.prompt,self.generate_button):widget.setEnabled(enabled)
-        self.sequence.setEnabled(enabled and self.ctl.text_motion.settings()['engine']=='ardy')
-        self.duration.setEnabled(enabled and self.ctl.text_motion.settings()['engine']=='ardy')
-        self.replay_button.setEnabled(not self.gen_busy and self.last_result is not None)
-        self.save_button.setEnabled(not self.gen_busy and self.last_result is not None)
+        enabled=not self.gen_busy and not self.repeat_token
+        ardy=self.ctl.text_motion.settings()['engine']=='ardy'
+        repeat_available=self.ctl.continuous_motion.enabled()
+        mode=self.generation_mode()
+        for key,button in self.modes.items():button.setEnabled(enabled and (key=='single' or (ardy if key=='sequence' else repeat_available)))
+        self.prompt.setEnabled(enabled)
+        self.generate_button.setEnabled(enabled and (mode=='single' or (ardy if mode=='sequence' else repeat_available)))
+        self.duration_row.setVisible(mode!='repeat' and ardy);self.duration.setEnabled(enabled)
+        self.repeat_row.setVisible(mode=='repeat');self.repeat_duration.setEnabled(enabled)
+        self.duration_label.setText('未指定時の区間時間' if mode=='sequence' else '動作時間')
+        self.prompt.setPlaceholderText({'single':'例：笑顔で右手を振って挨拶する','sequence':'例：3秒歩いて，右手を2秒振り，最後にお辞儀する','repeat':'例：楽しそうにダンスする'}[mode])
+        self.mode_help.setText({'single':'1回の生成で1つのVRMAを作ります．','sequence':'動作指示を区間に分け，1回の要求で1本のVRMAを作ります．','repeat':'再生中に次のVRMAを生成します．合計時間0秒は停止まで継続します．'}[mode])
+        self.replay_button.setVisible(mode!='repeat');self.save_button.setVisible(mode!='repeat')
+        self.replay_button.setEnabled(enabled and self.last_result is not None)
+        self.save_button.setEnabled(enabled and self.last_result is not None)
+        if hasattr(self,'loop'):
+            self.loop.setVisible(mode!='repeat');self.loop.setEnabled(enabled and mode!='repeat');self.loop.setToolTip('生成完了後に同じVRMAを繰り返し再生します．ストリーミング再生は使用しません．')
+            self.speed.setEnabled(mode!='repeat')
+    def start_repeat(self):
+        prompt=self.prompt.toPlainText().strip()
+        if not prompt or self.gen_busy:return
+        try:
+            self.repeat_token=self.ctl.continuous_motion.start(prompt,self.repeat_duration.value() or None)
+            self.future=None;self.waiting=False;self.plan_label.clear();self.gen_status.setText('継続生成を開始しました．停止ボタンで終了できます．');self.update_generation()
+        except ValueError as exc:self.gen_status.setText(str(exc))
     def generate(self):
         prompt=self.prompt.toPlainText().strip()
         if not prompt or self.gen_busy:return
+        if self.generation_mode()=='repeat':self.start_repeat();return
+        self.ctl.continuous_motion.cancel(stop=True);self.repeat_token=None
         duration=self.duration.value() if self.ctl.text_motion.settings()['engine']=='ardy' else None
-        sequence=self.sequence.isChecked()
+        sequence=self.generation_mode()=='sequence'
         cfg=dict(getattr(getattr(self.ctl,'autonomous',None),'cfg',{}).get('llm',{}))
-        save=False;directory=self.preview_dir.name
+        save=False;directory=self.preview_dir.name;loop_requested=self.loop.isChecked()
         self.ctl.text_motion.begin_priority()
         self.gen_busy=True;self.preview_allowed=True;self.update_generation();self.plan_label.clear();self.gen_status.setText('動作を解析中…' if sequence else '生成中…')
         def work():
@@ -66,7 +95,7 @@ class MotionTest(QDialog):
                     segments=plan_sequence(prompt,cfg,duration or 3)
                     self.plan_ready.emit(segments)
                     options={'segments':segments,'continuous':True}
-                if self.ctl.text_motion.settings().get('stream'):
+                if self.ctl.text_motion.settings().get('stream') and not loop_requested:
                     def check():
                         if not self.preview_allowed:raise RuntimeError('Preview stopped')
                     options['playback']=MotionStream(self.ctl.submit,check)
@@ -76,7 +105,7 @@ class MotionTest(QDialog):
     @Slot(object)
     def show_plan(self,segments):
         self.plan_label.setText('解析結果: '+' → '.join(f"{s['text']} ({s['duration']:g} 秒)" for s in segments))
-        self.gen_status.setText('連続モーション生成中…')
+        self.gen_status.setText('シーケンス生成中…')
     @Slot(object,str)
     def generated(self,result,error):
         self.gen_busy=False
@@ -99,7 +128,7 @@ class MotionTest(QDialog):
         self.waiting=False
         p=Path(self.last_result['path']);self.current=self.last_result['name']
         if not p.is_file():self.status.setText('生成ファイルがありません');return
-        self.future=self.ctl.submit('motion',url=p.as_uri(),name=self.current,loop=self.loop.isChecked(),fade=.25,speed=self.speed.value())
+        self.future=self.ctl.submit('motion',url=p.as_uri(),name=self.current,loop=self.loop.isChecked() and self.generation_mode()!='repeat',fade=.25,speed=self.speed.value())
         self.status.setText('生成モーションを読み込み中…')
     def save_result(self):
         if not self.last_result:return
@@ -125,17 +154,19 @@ class MotionTest(QDialog):
         self.start({'name':'getup-test/'+case,'path':RESOURCES/'getup_tests'/(case+'.vrma')},False)
     def play_file(self):
         name,_=QFileDialog.getOpenFileName(self,'VRMAファイルを選択','','VRMA (*.vrma)')
-        if name:self.start({'name':Path(name).name,'path':name},self.loop.isChecked())
+        if name:self.start({'name':Path(name).name,'path':name},self.loop.isChecked() and self.generation_mode()!='repeat')
     def start(self,m,loop=False):
         self.preview_allowed=False
         p=Path(m['path']).resolve();self.current=m['name'];self.waiting=False
         if not p.is_file():self.status.setText('ファイルがありません');return
         self.future=self.ctl.submit('motion',url=p.as_uri(),name=self.current,loop=loop,fade=.25,speed=self.speed.value());self.status.setText('読み込み中: '+self.current)
     def stop(self):
-        self.preview_allowed=False
-        self.future=None;self.waiting=False;self.ctl.submit('stop',fade=.25);self.status.setText('停止')
+        self.preview_allowed=False;self.repeat_token=None
+        self.future=None;self.waiting=False;self.ctl.submit('stop',fade=.25);self.status.setText('停止');self.update_generation()
     def poll(self):
         self.update_expressions()
+        if self.repeat_token and not self.ctl.continuous_motion.valid(self.repeat_token):
+            self.repeat_token=None;self.gen_status.setText('継続生成が終了しました．詳細はモーションログを参照してください．');self.update_generation()
         if self.future and self.future.done():
             result=self.future.result();self.future=None
             if not result.get('ok'):self.status.setText('再生失敗: '+str(result.get('error','中断')));self.waiting=False;return

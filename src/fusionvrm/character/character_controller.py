@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer
 from fusionvrm.core.config_store import motion_config
 from fusionvrm.motion.text_motion import TextMotion
 from fusionvrm.motion.idle_return import IdleReturn
+from fusionvrm.motion.continuous import ContinuousMotion, MUSIC_PROMPT
 
 class Bridge(QObject):
     command = Signal(str)
@@ -68,6 +69,7 @@ class Controller(QObject):
         self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['text_to_vrma']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.music_playback=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
         self.idle_return=IdleReturn(self,auto_cfg)
+        self.continuous_motion=ContinuousMotion(self,auto_cfg['text_to_vrma'])
         self.text_motion.pose_provider=self.get_body_pose
         self.text_motion.stream_submit=self.submit
         self.text_motion.priority_callback=self.invalidate_idle_return
@@ -96,8 +98,28 @@ class Controller(QObject):
             self.dispatch.emit({"op":"mouth","value":0})
     def set_music_playback(self,enabled):
         with self.lock:
+            changed=self.music_playback!=bool(enabled)
             self.music_playback=bool(enabled)
             if not self.local_lipsync:self.dispatch.emit({"op":"mouth","value":0})
+        continuous=getattr(self,'continuous_motion',None)
+        if changed and continuous:
+            if enabled and continuous.enabled() and continuous.cfg.get('music_motion',False):
+                try:continuous.start(MUSIC_PROMPT,owner='music')
+                except ValueError as exc:continuous.log('歌唱モーション見送り: '+str(exc))
+            elif not enabled:continuous.cancel(owner='music',stop=True,arm=True)
+    def music_motion_options(self):
+        continuous=self.continuous_motion
+        return bool(continuous.cfg.get('music_motion',False)),bool(continuous.enabled())
+    def set_music_motion(self, enabled):
+        continuous=self.continuous_motion
+        enabled=bool(enabled) and bool(continuous.enabled())
+        changed=bool(continuous.cfg.get('music_motion',False))!=enabled
+        continuous.cfg['music_motion']=enabled
+        if not enabled:
+            continuous.cancel(owner='music',stop=True,arm=True)
+        elif changed and self.music_playback:
+            try:continuous.start(MUSIC_PROMPT,owner='music')
+            except ValueError as exc:continuous.log('歌唱モーション見送り: '+str(exc))
     def local_mouth(self, value):
         with self.lock:
             if self.local_lipsync:self.dispatch.emit({"op":"mouth","value":value})
@@ -121,11 +143,16 @@ class Controller(QObject):
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
         jobs=getattr(self,'async_jobs',None)
-        if jobs is not None and op in ('load','motion','stop','reset_body_pose','reset_world_position') and not kwargs.get('autonomous') and 'async_motion_job' not in kwargs and 'idle_return_token' not in kwargs:
+        internal='continuous_motion_token' in kwargs or 'continuous_stop_token' in kwargs
+        continuous=getattr(self,'continuous_motion',None)
+        if continuous and not internal and not kwargs.get('autonomous') and 'async_motion_job' not in kwargs and 'idle_return_token' not in kwargs and op in ('load','motion','stop','reset_body_pose','reset_world_position','walk_home'):
+            cancelled=continuous.cancel()
+            if cancelled and op=='stop':kwargs['continuous_finish_arm']=True
+        if not internal and jobs is not None and op in ('load','motion','stop','reset_body_pose','reset_world_position') and not kwargs.get('autonomous') and 'async_motion_job' not in kwargs and 'idle_return_token' not in kwargs:
             jobs.cancel_group('body_motion')
-        if op in ('load','motion','stop','reset_world_position','reset_body_pose','gaze','walk_home') and 'idle_return_token' not in kwargs:
+        if not internal and op in ('load','motion','stop','reset_world_position','reset_body_pose','gaze','walk_home') and 'idle_return_token' not in kwargs:
             self.invalidate_idle_return()
-        if op in ('load','motion','stop','reset_world_position','reset_body_pose','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs and 'idle_return_token' not in kwargs:
+        if not internal and op in ('load','motion','stop','reset_world_position','reset_body_pose','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs and 'idle_return_token' not in kwargs:
             if self.autonomous:self.autonomous.user_motion.cancel()
             self.manual_until=time.monotonic()+self.manual_seconds
             self.dispatch.emit({'op':'emotion_clear'})
@@ -140,6 +167,11 @@ class Controller(QObject):
                 item=self.pending.get(ident)
                 if item is None or item[0].cancelled():return
         a=self.autonomous
+        continuous=getattr(self,'continuous_motion',None)
+        if ('continuous_motion_token' in c and (not continuous or not continuous.valid(c['continuous_motion_token']))) or ('continuous_stop_token' in c and (not continuous or not continuous.valid_stop(c['continuous_stop_token']))):
+            self.report(json.dumps(dict(event='result',id=ident,ok=False,error='continuous motion superseded')));return
+        if continuous and continuous.running() and (c.get('autonomous') and c.get('op')=='motion' or 'idle_return_token' in c or 'async_motion_job' in c):
+            self.report(json.dumps(dict(event='result',id=ident,ok=False,error='continuous motion priority')));return
         if 'async_motion_job' in c:
             jobs=getattr(self,'async_jobs',None)
             if jobs is None or not jobs.is_current(c['async_motion_job'],'body_motion'):
@@ -183,6 +215,8 @@ class Controller(QObject):
             except Exception as e:complete({'ok':False,'error':str(e)})
             return
         if c.get('op')=='motion':
+            if 'continuous_motion_token' in c and not continuous.mark_dispatched(c['continuous_motion_token'],c['name']):
+                self.report(json.dumps(dict(event='result',id=ident,ok=False,error='continuous motion superseded')));return
             with self.lock:self.state['motion_loading']=ident
             if a:a.log(f"[MOTION] {ident} loading {c.get('name','')}")
         # Suppress redundant silence, but never suppress nonzero samples: the
@@ -206,13 +240,16 @@ class Controller(QObject):
             elif event=='motion_started':
                 ident=d.get('motion_id');item=self.pending.get(ident)
                 if item and item[1]=='motion':
-                    self.state['motion']=item[2]['name'];self.state['motion_id']=ident;self.motion_user_token=item[2].get('user_motion_token');self.motion_is_idle_return='idle_return_token' in item[2]
+                    self.state['motion']=item[2]['name'];self.state['motion_id']=ident;self.motion_user_token=item[2].get('user_motion_token');self.motion_is_idle_return='idle_return_token' in item[2];self.motion_continuous_token=item[2].get('continuous_motion_token')
                     if self.autonomous:self.autonomous.log(f"[MOTION] {ident} started {item[2]['name']}")
             elif event=='motion_done':
                 ident=d.get('motion_id')
                 if ident and ident==self.state.get('motion_id'):
                     name=self.state['motion'];self.state['motion']=None;self.state['motion_id']=None
-                    if getattr(self,'idle_return',None) and d.get('reason','finished')=='finished' and not getattr(self,'motion_is_idle_return',False):self.idle_return.arm()
+                    continuous=getattr(self,'continuous_motion',None)
+                    token=getattr(self,'motion_continuous_token',None)
+                    if token is not None and continuous:continuous.motion_done(token,name,d.get('reason','finished'))
+                    if getattr(self,'idle_return',None) and d.get('reason','finished')=='finished' and not getattr(self,'motion_is_idle_return',False) and token is None and not (continuous and continuous.running()):self.idle_return.arm()
                     if self.autonomous:
                         self.autonomous.log(f"[MOTION] {ident} {d.get('reason','finished')} {name}")
                         token=getattr(self,'motion_user_token',None)
@@ -226,6 +263,7 @@ class Controller(QObject):
                     if op=='load': self.state['model']=k['model']
                     elif op=='scale': self.state['scale']=k['value']
                     elif op=='auto': self.state['auto']=k['value']
+                    elif op=='stop' and ((k.get('continuous_arm') and self.continuous_motion.valid_stop(k['continuous_stop_token'])) or (k.get('continuous_finish_arm') and not self.continuous_motion.running())):self.idle_return.arm()
                 if not f.done():
                     from concurrent.futures import InvalidStateError
                     try:f.set_result(d)

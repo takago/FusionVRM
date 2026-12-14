@@ -6,8 +6,9 @@ from fusionvrm.motion.autonomous import request_json, decision_duration
 from fusionvrm.core.config_store import motion_config
 from fusionvrm.motion.text_motion import normalize_segments
 from fusionvrm.motion.stream import MotionStream
+from fusionvrm.motion.continuous import validate_repeat
 
-PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．複数の明確な連続動作は segments に順番に {"text":"英語の動作","duration":秒数} として指定してください（各1～10秒）．単一の動作は従来の motion_prompt と duration を使います．JSONのみ: 単一の場合 {"action":"none|motion|reset","motion_prompt":"","duration":3}，連続の場合 {"action":"motion","segments":[{"text":"Walk forward","duration":3},{"text":"Wave right hand","duration":2}]}'''
+PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．複数の明確な連続動作は segments に順番に {"text":"英語の動作","duration":秒数} として指定してください（各1～10秒）．ダンスや体操の継続依頼は action=repeat，motion_prompt と total_duration（秒数，指定がなければnull）を使います．単一の動作は従来の motion_prompt と duration を使います．JSONのみ: 単一の場合 {"action":"none|motion|reset","motion_prompt":"","duration":3}，連続の場合 {"action":"motion","segments":[{"text":"Walk forward","duration":3},{"text":"Wave right hand","duration":2}]}，繰り返し生成の場合 {"action":"repeat","motion_prompt":"Dance energetically","total_duration":30}'''
 
 def classify(text, cfg):
     payload=dict(model=cfg['model'],temperature=0,stream=False,messages=[dict(role='system',content=PROMPT),dict(role='user',content=text)])
@@ -16,6 +17,8 @@ def classify(text, cfg):
     s=r['choices'][0]['message']['content'].strip()
     s=re.sub(r'^```(?:json)?\s*|\s*```$','',s,flags=re.I)
     d=json.loads(s); action=d.get('action'); prompt=d.get('motion_prompt','')
+    if action=='repeat':
+        total=d.get('total_duration');validate_repeat(prompt,total);return action,prompt.strip()[:1000],total
     if action=='motion' and d.get('segments') is not None:
         return action,normalize_segments(d['segments']),None
     if action not in ('none','motion','reset') or not isinstance(prompt,str) or (action=='motion' and not prompt.strip()):raise ValueError('invalid motion decision')
@@ -49,6 +52,14 @@ class UserMotion:
             self.classifying=False
             if action=='none':return
             self.seq+=1;token=self.seq;self.phase='generate';self.active=None
+        continuous=getattr(self.ctl,'continuous_motion',None)
+        if action=='repeat':
+            try:
+                if continuous:continuous.start(prompt,duration)
+            except ValueError as exc:self.auto.log('連続動作見送り: '+str(exc))
+            finally:self.finish(token)
+            return
+        if continuous:continuous.cancel(stop=True)
         invalidate=getattr(self.ctl,"invalidate_idle_return",None)
         if invalidate:invalidate()
         # Keep the current motion playing until its replacement is ready.

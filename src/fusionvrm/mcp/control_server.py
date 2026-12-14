@@ -88,23 +88,36 @@ def create_mcp(c, *, realtime=False):
         """Show a managed local image or video by actual media ID on the selected Board. Use list_media to find IDs. No arbitrary paths."""
         return await c.call('board_show_media',board_id=board_id,media_id=media_id)
     @m.tool()
-    async def generate_motion(prompt:str="",play:bool=True,duration:float|None=None,save:bool=False,segments:list[MotionSegment]|None=None,continuous:bool=True)->dict:
-        """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play as soon as motion data is available. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only. For a sequence of distinct actions on ARDY, provide segments [{text: English action, duration: seconds}] with continuous=true and omit top-level duration. Single actions still use prompt."""
+    async def generate_motion(prompt:str="",play:bool=True,duration:float|None=None,save:bool=False,segments:list[MotionSegment]|None=None,continuous:bool=True,repeat:bool=False,total_duration:float|None=None)->dict:
+        """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play as soon as motion data is available. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. Duration is ARDY-only. For a sequence of distinct actions on ARDY, provide segments [{text: English action, duration: seconds}] with continuous=true and omit top-level duration. Single actions still use prompt. For sustained dancing/exercise use repeat=true with prompt and optional total_duration (1–3600 seconds; omit to continue until stop_motion). Do not combine repeat with segments, duration or save; music playback automatically generates singing gestures when enabled."""
+        controller=getattr(c,'continuous_motion',None)
+        if repeat or total_duration is not None:
+            if not repeat or segments is not None or duration is not None or save or not play or not continuous:
+                return {'ok':False,'error':'invalid_repeat','message':'repeat requires prompt, play=true, continuous=true, no segments/duration/save','retryable':False}
+            if controller is None:return {'ok':False,'error':'unsupported_repeat','retryable':False}
+            try:
+                token=controller.start(prompt,total_duration)
+                return {'ok':True,'status':'queued','session_id':token,'message':'連続動作を受け付けました．'}
+            except ValueError as e:return {'ok':False,'error':'invalid_repeat','message':str(e),'retryable':False}
         sequence={'segments':segments,'continuous':continuous} if segments is not None else {}
         if segments is not None and c.text_motion.settings()['engine']!='ardy':return {'ok':False,'error':'unsupported_engine','message':'segments require ARDY','retryable':False}
         jobs=getattr(c,'async_jobs',None)
         if jobs is not None and 'motion' in jobs.executor_names():
             from asyncjob import JobError
+            from fusionvrm.job_adapters.motion import validate_args
             try:
+                validate_args({'prompt':prompt,'duration':duration,'play':play,'save':save,**sequence})
                 c.invalidate_idle_return()
                 if realtime and c.autonomous:c.autonomous.realtime_boundary()
                 opts={'timeout':float(c.text_motion.settings()['timeout'])}
                 if play:opts.update(group='body_motion',policy='replace')
+                if play and controller:controller.cancel(stop=True)
                 row=jobs.submit_job({'executor':'motion','arguments':{'prompt':prompt,'duration':duration,'play':play,'save':save,**sequence},'options':opts,'context':{'action':'play_motion' if play else 'none','announce':False,'model':c.snapshot().get('model')}})
                 return {'ok':True,'task_id':row['id'],'status':'queued','message':'動作指示を受け付けました．' if play else '保存用の生成を受け付けました．'}
             except JobError as e:return {'ok':False,'error':'motion_job','message':str(e),'retryable':False}
         # Compatibility fallback for a controller without the job engine.
         # Reserve the explicit lane for the entire operation, including cancellation.
+        if play and controller:controller.cancel(stop=True)
         c.text_motion.begin_priority()
         try:
             if realtime and c.autonomous:c.autonomous.realtime_boundary()
