@@ -10,8 +10,6 @@ from pathlib import Path
 
 from fusionvrm.core.paths import temporary_motion_dir
 from fusionvrm.motion.idle_return import BONES
-from fusionvrm.motion.music_dance import Dance, MUSIC_PROMPT
-from fusionvrm.motion.music_log import MusicLog
 from fusionvrm.motion.text_motion import validate_vrma
 from fusionvrm.motion.stream import MotionStream
 
@@ -117,9 +115,7 @@ class Session:
     name: str | None = None
     submitted: bool = False
     reason: str = ''
-    trace: MusicLog | None = None
-    dance: Dance | None = None
-    playing: tuple | None = None
+    playing: str | None = None
 
 
 class ContinuousMotion:
@@ -165,7 +161,6 @@ class ContinuousMotion:
         s=Session(uuid.uuid4().hex,prompt.strip(),total_duration,owner,float(chunk_duration))
         with self.lock:
             if self.closed:raise ValueError('終了処理中です')
-            if owner=='music' and self.active is not None:return None
             if self.active:
                 self.active.cancel.set();self.active.done.set()
             self.active=s;self.stop_token=None
@@ -222,8 +217,6 @@ class ContinuousMotion:
         if not self.valid(s.token):raise InterruptedError('continuous motion superseded')
 
     def generate(self,s,settings,duration,pose):
-        # Choose once, even when the generator is busy and the request retries.
-        prompt, decision = s.dance.choose(pose) if s.dance else (s.prompt, None)
         directory=temporary_motion_dir(prefix='fusionvrm-continuous-')
         try:
             deadline=time.monotonic()+float(settings['timeout'])
@@ -231,19 +224,15 @@ class ContinuousMotion:
                 self.check(s)
                 try:
                     options={}
-                    if s.trace:options['on_request']=lambda payload: s.trace.request(payload, decision)
                     if settings.get('stream'):options['playback']=BufferedMotionStream(lambda:self.check(s))
-                    result=self.ctl.text_motion.generate(prompt,duration,override=settings,initial_pose=pose,save=False,preview_dir=directory.name,**options)
+                    result=self.ctl.text_motion.generate(s.prompt,duration,override=settings,initial_pose=pose,save=False,preview_dir=directory.name,**options)
                     break
                 except RuntimeError as exc:
                     if str(exc)!='Motion generation already in progress' or time.monotonic()>=deadline:raise
                     s.cancel.wait(.05)
-            if not s.trace:self.check(s)
+            self.check(s)
             next_pose, actual=endpoint_pose(result['path'])
-            if s.trace:
-                s.trace.generated(result,next_pose,actual)
-                self.check(s)
-            return directory,dict(result, dance_decision=decision),next_pose,actual
+            return directory,result,next_pose,actual
         except BaseException:
             directory.cleanup();raise
 
@@ -268,7 +257,7 @@ class ContinuousMotion:
         if not f.result().get('ok'):raise RuntimeError('連続モーション再生失敗')
 
         with self.lock:
-            s.playing = (result.get('prompt', s.prompt), result.get('dance_decision'))
+            s.playing = result.get('prompt', s.prompt)
 
     def wait_done(self,s,actual):
         # Renderer reports actual completion; do not assume requested duration.
@@ -283,9 +272,6 @@ class ContinuousMotion:
         tm=self.ctl.text_motion;clip=None;prepared=None;handed=False
         tm.begin_priority()
         try:
-            if s.owner == 'music' and s.prompt == MUSIC_PROMPT:
-                s.dance = Dance()
-            s.trace=MusicLog.open(s)
             settings=tm.settings()
             pose=self.ctl.get_body_pose()['pose'];self.check(s)
             remaining=s.total;chunk=s.chunk_duration
@@ -295,7 +281,6 @@ class ContinuousMotion:
             while True:
                 self.check(s)
                 handed=True;self.play(s,clip)
-                if s.trace:s.trace.record('play_ack')
                 _,_,pose,actual=clip
                 if remaining is not None:remaining=max(0.,remaining-duration)
                 if remaining is None or remaining>=1e-6:
@@ -309,15 +294,12 @@ class ContinuousMotion:
                         if self.active is not s:return
                         self.active=None
                     self.ctl.idle_return.arm();self.log("連続モーション正常終了");return
-        except InterruptedError:
-            if s.trace:s.trace.record('interrupted')
+        except InterruptedError:pass
         except Exception as exc:
-            if s.trace:s.trace.record('error',kind=type(exc).__name__)
             if self.valid(s.token):
                 self.log('連続モーション終了: '+str(exc)[:250])
                 self.cancel(token=s.token,stop=True,arm=True)
         finally:
-            if s.trace:s.trace.record('end')
             if prepared:prepared[0].cleanup()
             if clip and not handed:clip[0].cleanup()
             tm.end_priority()

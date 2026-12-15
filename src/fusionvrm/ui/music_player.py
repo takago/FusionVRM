@@ -70,14 +70,13 @@ class MusicPlayer(QObject):
     def _publish(self):
         board = getattr(self.owner, 'board', None)
         if board is None: return
-        motion_on, motion_available = self.owner.ctl.music_motion_options()
         for number, (path, display) in self.board_tracks.items():
             if self.current == path and self.current_display['board_id'] == number:
                 state = 'waiting' if self.resume_requested else 'paused' if self.paused else 'playing'
             elif path in self.queue and self.queue_display.get(path, {}).get('board_id') == number:
                 state = 'waiting'
             else: state = 'stopped'
-            board.music_state(path.parent.name, state, board_id=number, motion_on=motion_on, motion_available=motion_available)
+            board.music_state(path.parent.name, state, board_id=number)
 
     def _clear_playing(self):
         self.playing.clear()
@@ -103,8 +102,6 @@ class MusicPlayer(QObject):
         path, display = item
         active = self.current == path and self.current_display['board_id'] == board_id
         queued = path in self.queue and self.queue_display.get(path, {}).get('board_id') == board_id
-        if action in ('motion_on','motion_off'):
-            self.owner.ctl.set_music_motion(action=='motion_on');self._publish();return
         if action == 'stop':
             if active: self.stop()
             elif queued:

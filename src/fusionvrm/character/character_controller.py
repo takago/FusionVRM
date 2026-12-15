@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer
 from fusionvrm.core.config_store import motion_config
 from fusionvrm.motion.text_motion import TextMotion
 from fusionvrm.motion.idle_return import IdleReturn
-from fusionvrm.motion.continuous import ContinuousMotion, MUSIC_PROMPT
+from fusionvrm.motion.continuous import ContinuousMotion
 
 class Bridge(QObject):
     command = Signal(str)
@@ -98,28 +98,8 @@ class Controller(QObject):
             self.dispatch.emit({"op":"mouth","value":0})
     def set_music_playback(self,enabled):
         with self.lock:
-            changed=self.music_playback!=bool(enabled)
             self.music_playback=bool(enabled)
             if not self.local_lipsync:self.dispatch.emit({"op":"mouth","value":0})
-        continuous=getattr(self,'continuous_motion',None)
-        if changed and continuous:
-            if enabled and continuous.enabled() and continuous.cfg.get('music_motion',False):
-                try:continuous.start(MUSIC_PROMPT,owner='music')
-                except ValueError as exc:continuous.log('歌唱モーション見送り: '+str(exc))
-            elif not enabled:continuous.cancel(owner='music',stop=True,arm=True)
-    def music_motion_options(self):
-        continuous=self.continuous_motion
-        return bool(continuous.cfg.get('music_motion',False)),bool(continuous.enabled())
-    def set_music_motion(self, enabled):
-        continuous=self.continuous_motion
-        enabled=bool(enabled) and bool(continuous.enabled())
-        changed=bool(continuous.cfg.get('music_motion',False))!=enabled
-        continuous.cfg['music_motion']=enabled
-        if not enabled:
-            continuous.cancel(owner='music',stop=True,arm=True)
-        elif changed and self.music_playback:
-            try:continuous.start(MUSIC_PROMPT,owner='music')
-            except ValueError as exc:continuous.log('歌唱モーション見送り: '+str(exc))
     def local_mouth(self, value):
         with self.lock:
             if self.local_lipsync:self.dispatch.emit({"op":"mouth","value":value})

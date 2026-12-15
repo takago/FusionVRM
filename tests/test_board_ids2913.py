@@ -133,4 +133,4 @@ def test_music_state_targets_correct_slot():
     f=method('board/browser_proxy.py','music_state',QProcess=QProcess)
     f(p,'track','paused',board_id=5);p.send.assert_not_called()
     f(p,'track','paused',board_id=3)
-    p.send.assert_called_once_with('music_state',music_id='track',music_seq=42,state='paused',board_id=3,motion_on=False,motion_available=False)
+    p.send.assert_called_once_with('music_state',music_id='track',music_seq=42,state='paused',board_id=3)

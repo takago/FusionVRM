@@ -41,11 +41,14 @@ def test_generation_modes_show_only_relevant_fields():
 
 def test_board_music_state_does_not_emit_user_action():
     ns=methods('board/board.py','MiniBrowser',{'update_music_controls'})
-    b=SimpleNamespace(music_id='track',music_seq=9,motion_switch=Mock(),music_label=Mock(),music_buttons={key:Mock() for key in ('play','pause','stop')})
-    f=ns['update_music_controls'];f(b,'track',8,'playing',True,True)
-    b.motion_switch.setChecked.assert_not_called()
-    f(b,'track',9,'playing',True,True);b.motion_switch.setChecked.assert_called_with(True);b.motion_switch.setEnabled.assert_called_with(True)
-    f(b,'track',9,'paused',True,False);b.motion_switch.setChecked.assert_called_with(False);b.motion_switch.setEnabled.assert_called_with(False)
+    b=SimpleNamespace(music_id='track',music_seq=9,music_label=Mock(),music_buttons={key:Mock() for key in ('play','pause','stop')})
+    f=ns['update_music_controls']
+    f(b,'track',8,'playing')
+    b.music_label.setText.assert_not_called()
+    f(b,'track',9,'playing')
+    b.music_buttons['pause'].setEnabled.assert_called_with(True)
+    f(b,'track',9,'paused')
+    b.music_buttons['play'].setEnabled.assert_called_with(True)
 
 
 def test_repeat_passes_local_chunk_and_total():

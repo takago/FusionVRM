@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QTimer, QRectF, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QQuaternion, QVector3D
 from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout, QWidget, QSizePolicy
 
-from fusionvrm.motion.music_dance import posture
+
 
 ROWS = (
     ('腰の上下', 'cm', -15, 15, ('基準差',)),
@@ -20,7 +20,9 @@ COLORS = ('#54dcce', '#ffb866')
 
 
 def measure(pose, previous, dt):
-    stats = posture(pose)
+    def knee(side):
+        x, _, z, _ = pose['rotations'][side+'LowerLeg']
+        return math.degrees(math.acos(max(-1., min(1., 1-2*(x*x+z*z)))))
     rotations = pose['rotations']
     q = {k: QQuaternion(w, x, y, z).normalized() for k, (x, y, z, w) in rotations.items()}
     hips = q['hips']
@@ -44,7 +46,7 @@ def measure(pose, previous, dt):
             dot = abs(sum(a*b for a,b in zip(quat,prev))) / (math.hypot(*quat)*math.hypot(*prev))
             angles.append(math.degrees(2*math.acos(min(1, dot))))
         speed = sum(angles) / len(angles) / dt
-    return ((stats['hip_delta_cm'],), (stats['left_knee_deg'], stats['right_knee_deg']),
+    return ((100*pose['hipsOffset'][1],), (round(knee('left'), 2), round(knee('right'), 2)),
             tilt, (arm('left', 1), arm('right', -1)), (speed,))
 
 
@@ -165,11 +167,8 @@ class MotionMonitor(QDialog):
             return
         motion = state.get('motion')
         info = self.ctl.continuous_motion.playback_info(motion)
-        prompt, decision = info or ('', None)
+        prompt = info or ''
         title = motion or '待機・自由動作'
-        if decision:
-            reasons = [label for key,label in [('low','腰の低下'),('bent','両膝の曲がり')] if decision[key]]
-            title = decision['move'] + ('   立位復帰（'+'・'.join(reasons)+'）' if reasons else '')
         self.header.setText('直近60秒    '+title)
         if self.prompt.text() != prompt:
             self.prompt.setText(prompt)

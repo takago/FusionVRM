@@ -69,7 +69,7 @@ class TextMotion:
         with self.lock:self.priority_count=max(0,self.priority_count-1)
     def priority_pending(self):
         with self.lock:return self.priority_count>0
-    def generate(self,prompt="",duration=None,*,segments=None,continuous=True,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False,playback=None,on_request=None):
+    def generate(self,prompt="",duration=None,*,segments=None,continuous=True,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False,playback=None):
         c=self.settings() if override is None else dict(override)
         self.validate(c)
         if not isinstance(prompt,str):raise ValueError('Invalid prompt')
@@ -115,9 +115,6 @@ class TextMotion:
                 payload['duration'] = duration
             live = playback is not None and c.get('stream') and continuous and not idle_return
             api = MotionAPI(c, self.api_key if api_key is None else api_key)
-            if on_request is not None:
-                # MotionStream adds stream=true on dispatch; normal POST omits it.
-                on_request({**payload, 'stream': True} if live else payload)
             data = api.generate(payload, playback if live else None)
             if len(data)>64*1024*1024: raise ValueError('Response too large')
             doc=validate_vrma(data)

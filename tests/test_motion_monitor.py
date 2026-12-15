@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from test_continuous_motion320 import SAMPLES, ctl, eventually
-from fusionvrm.motion.continuous import endpoint_pose, MUSIC_PROMPT
+from fusionvrm.motion.continuous import endpoint_pose
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 pytest.importorskip('PySide6.QtWidgets')
@@ -29,15 +29,14 @@ def test_angles_speed_and_gaps():
 
 def test_only_playing_prompt(ctl):
     m = ctl.continuous_motion
-    ctl.first_pose['hipsOffset'][1] = -.1
-    m.start(MUSIC_PROMPT, 12, owner='music')
+    m.start('wave', 12)
     eventually(lambda: len(ctl.jobs)==2)
-    assert m.playback_info('preview/0')[1]['move'] == 'rise'
+    assert m.playback_info('preview/0') == 'wave'
     assert m.playback_info('preview/1') is None
     ctl.finish()
     eventually(lambda: m.playback_info('preview/1'))
     assert m.playback_info('preview/0') is None
-    assert m.playback_info('preview/1')[1]['move'] != 'rise'
+    assert m.playback_info('preview/1') == 'wave'
 
 
 def test_one_request_and_discard_late_result():

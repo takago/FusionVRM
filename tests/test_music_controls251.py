@@ -39,7 +39,6 @@ def music(tmp_path):
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), ns)
     board, session = Mock(), Mock()
     owner = SimpleNamespace(board=board, ensure_board=lambda: board, ctl=Mock(), quitting=False, active_realtime=lambda:session)
-    owner.ctl.music_motion_options.return_value=(False,True)
     m = ns['MusicPlayer'](owner)
     path = tmp_path / 'music' / 'track1' / 'song.flac'; path.parent.mkdir(parents=True); path.touch()
     path.with_name('song.json').write_text(json.dumps({'title':'Test <song>', 'lyrics':'<script>hi</script>'}))
@@ -58,10 +57,10 @@ def test_pause_resume_waits_for_chat(music):
     m.board_control('track1','pause')
     p.pause.assert_called_once(); assert not s.mock_calls
     assert m.paused and not m.playing.is_set() and m.current == path
-    b.music_state.assert_called_with('track1','paused',board_id=1,motion_on=False,motion_available=True)
+    b.music_state.assert_called_with('track1','paused',board_id=1)
     m.board_control('track1','play');m.tick(busy=True)
     assert p.play.call_count == 1 and not m.playing.is_set()
-    b.music_state.assert_called_with('track1','waiting',board_id=1,motion_on=False,motion_available=True)
+    b.music_state.assert_called_with('track1','waiting',board_id=1)
     m.tick(busy=False)
     assert p.play.call_count == 2 and p.setSource.call_count == 1 and m.playing.is_set()
     assert not s.mock_calls
@@ -73,15 +72,15 @@ def test_stop_and_replay(music):
     m.board_control('track1','stop')
     assert not m.playing.is_set() and m.current is None and not m.queue
     p.stop.assert_called_once();assert not s.mock_calls
-    b.music_state.assert_called_with('track1','stopped',board_id=1,motion_on=False,motion_available=True)
+    b.music_state.assert_called_with('track1','stopped',board_id=1)
     m.board_control('track1','play');m.tick(busy=True)
-    b.music_state.assert_called_with('track1','waiting',board_id=1,motion_on=False,motion_available=True)
+    b.music_state.assert_called_with('track1','waiting',board_id=1)
     m.board_control('track1','stop');m.tick()
     assert p.play.call_count==1
     m.board_control('track1','play');m.tick()
     assert m.current==path and p.play.call_count==2
     m.status('end');assert not m.playing.is_set()
-    b.music_state.assert_called_with('track1','stopped',board_id=1,motion_on=False,motion_available=True)
+    b.music_state.assert_called_with('track1','stopped',board_id=1)
 
 
 def test_paused_stop_and_resume_cancel(music):
@@ -90,7 +89,7 @@ def test_paused_stop_and_resume_cancel(music):
     m.board_control('track1','pause');m.tick()
     assert m.paused and not m.resume_requested and p.play.call_count==1
     m.board_control('track1','stop');assert m.current is None and not m.playing.is_set()
-    b.music_state.assert_called_with('track1','stopped',board_id=1,motion_on=False,motion_available=True)
+    b.music_state.assert_called_with('track1','stopped',board_id=1)
 
 
 def test_proxy_rejects_stale_or_non_music_actions():
@@ -226,16 +225,8 @@ def test_default_lyrics_use_responsive_columns_and_custom_css_can_override(music
     assert m.playing.is_set()
 
 
-def test_motion_switch_does_not_interrupt_audio(music):
+def test_obsolete_motion_button_is_ignored(music):
     m,p,b,s,path=music
-    m.owner.ctl.music_motion_options.return_value=(True,True)
     m.board_control('track1','motion_on')
-    m.owner.ctl.set_music_motion.assert_called_once_with(True)
-    b.music_state.assert_called_with('track1','playing',board_id=1,motion_on=True,motion_available=True)
-    m.owner.ctl.music_motion_options.return_value=(False,True)
-    m.board_control('track1','motion_off')
-    m.owner.ctl.set_music_motion.assert_called_with(False)
-    b.music_state.assert_called_with('track1','playing',board_id=1,motion_on=False,motion_available=True)
+    m.owner.ctl.set_music_motion.assert_not_called()
     assert m.playing.is_set() and m.current==path and p.play.call_count==1
-    p.pause.assert_not_called();p.stop.assert_not_called()
-    m.board_control('wrong','motion_on');assert m.owner.ctl.set_music_motion.call_count==2

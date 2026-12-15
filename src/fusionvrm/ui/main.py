@@ -116,6 +116,7 @@ class Window(QWebEngineView):
         self.shortcut=QShortcut(QKeySequence('Ctrl+Q'),self);self.shortcut.activated.connect(self.quit_app)
         self.stage_escape=QShortcut(QKeySequence('Esc'),self);self.stage_escape.activated.connect(lambda:self.set_walk_mode(False));self.stage_escape.setEnabled(False)
 
+        self.camera_mode = 'track' if config.get('front_follow', False) else 'free'
         self.vision=None;self.vision_capture_requested.connect(self.vision_capture,Qt.ConnectionType.QueuedConnection);self.tool_test=None;self.log_dialog=None;self.board=None;self.board_test=None;self.realtime_chat_test=None;self.glass_browser=glass_browser
         self.realtime_status_state=('',0.0);self.realtime_status_stamp=time.monotonic()
         self.realtime_status_enabled=bool(config.get('realtime_status_enabled',True))
@@ -173,10 +174,17 @@ class Window(QWebEngineView):
         fr.addSeparator()
         a=fr.addAction('ステージモード（Stage Mode）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
         a=fr.addAction('自由散歩');a.setCheckable(True);a.setChecked(stroll_options(self.config.get('stage_options'))['stroll']);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_stroll_enabled)
-        front = fr.addAction('カメラをゆっくり正面へ回り込ませる')
-        front.setCheckable(True)
-        front.setChecked(bool(self.config.get('front_follow', False)))
-        front.toggled.connect(lambda on: self.set_desktop_option('front_follow', on))
+        cameras = fr.addMenu('カメラモード')
+        group_camera = QActionGroup(cameras)
+        group_camera.setExclusive(True)
+        for key, label in (('free','自由視点'), ('track','正面追従'), ('fps','一人称（ステージ）'),
+                           ('tps','後方追従'), ('orbit','周回'), ('live','ライブ')):
+            item = cameras.addAction(label)
+            item.setCheckable(True)
+            item.setChecked(self.camera_mode == key)
+            item.setEnabled(key != 'fps' or self.walk_mode)
+            group_camera.addAction(item)
+            item.triggered.connect(lambda checked=False, mode=key: self.set_camera_mode(mode))
         fr.addAction('カメラの自動ヨー揺らぎ…',self.open_sway_settings)
         fr.addAction('散歩設定…',self.open_stroll_settings).setEnabled(self.desktop_stage)
         a=fr.addAction('デスクトップ：ジョイパッド操作');a.setCheckable(True);a.setChecked(self.config.get('desktop_gamepad',True));a.toggled.connect(lambda on:self.set_desktop_option('desktop_gamepad',on))
@@ -653,7 +661,7 @@ class Window(QWebEngineView):
     def send_view(self, *, recenter=False):
         area=self.stage_area()
         projection=self.avatar_anchor+self._projection_offset
-        self.ctl.submit('view',front_follow=bool(self.config.get('front_follow', False)),camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=projection.x()-self.x(),anchor_y=projection.y()-self.y(),avatar_height=self.avatar_height)
+        self.ctl.submit('view',front_follow=self.camera_mode=='track',camera_mode=self.camera_mode,camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=projection.x()-self.x(),anchor_y=projection.y()-self.y(),avatar_height=self.avatar_height)
     def set_stroll_enabled(self,on):
         self.config['stage_options']={**lighting_options(self.config),**stroll_options(self.config.get('stage_options')),'stroll':bool(on)}
         self.send_view();self.save_view();self.refresh_feedback()
@@ -674,6 +682,18 @@ class Window(QWebEngineView):
     def set_lighting_mode(self,mode):
         self.config['stage_options']={**lighting_options(self.config),'lightMode':mode}
         self.send_view();self.save_view()
+    def set_camera_mode(self, mode):
+        if mode not in ('free','track','fps','tps','orbit','live'):
+            return
+        if mode == 'fps' and not self.walk_mode:
+            return
+        self.camera_mode = mode
+        if mode in ('free', 'track'):
+            self.config['front_follow'] = mode == 'track'
+            self.save_view()
+        self.send_view()
+        self.refresh_feedback()
+
     def set_desktop_option(self,key,on):
         self.config[key]=bool(on)
         if key=='desktop_gamepad':self.sync_stage_pad_timer()
@@ -690,6 +710,8 @@ class Window(QWebEngineView):
         self.body_mask=None
         self._mask_raw=None
         self.walk_mode=enabled
+        if not enabled and getattr(self, 'camera_mode', None) == 'fps':
+            self.camera_mode = 'free'
         if not enabled:self.footstep_sound.stop()
         self.shape_key=None
         self._mask_resume_at=time.monotonic()+.25
@@ -778,6 +800,9 @@ class Window(QWebEngineView):
             enabled=value=='stage'
             if enabled and not self.config.get('desktop_gamepad',True):return
             if enabled!=self.walk_mode:self.set_walk_mode(enabled)
+            return
+        if op=='camera_mode':
+            self.set_camera_mode(value)
             return
         if op=='reset_projection':
             if not self._projection_offset.isNull():

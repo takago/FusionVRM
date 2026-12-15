@@ -20,7 +20,7 @@ function setup(walkMode=true,follow=true,yaw=42,pitch=26,sway=5){
         camera.updateMatrixWorld();
     }
     fit();
-    const c={THREE,walkMode,stageSettings:{follow},camera,stageTarget,stageYaw:yaw,stagePitch:pitch,fit,radians,
+    const c={director:{first:false,dynamic:false},switchCamera(){},THREE,walkMode,stageSettings:{follow},camera,stageTarget,stageYaw:yaw,stagePitch:pitch,fit,radians,
         cameraMove:{},currentFrame:{},frameTarget:()=>pivot,avatarPivot:()=>pivot.clone(),innerWidth:1600,innerHeight:1000,
         canvas:{addEventListener:(k,v)=>events[k]=v,focus(){},setPointerCapture(){},hasPointerCapture:()=>false},
         vrm:{},bridge:{},stageAction:op=>log.push(op),stageBar:{view(){}},setStageOrbitAngles:()=>log.push('rotate'),interruptStroll(){},touchDwell:{update(){}},touchPhysics:{cancel(){}},performance,

@@ -80,10 +80,10 @@ def test_prefetch_endpoint_and_finite_duration(ctl):
     assert all(not job[2].parent.exists() for job in ctl.jobs)
 
 
-def test_music_stop_during_prefetch_discards_result(ctl):
-    m=ctl.continuous_motion;token=m.start('sing',owner='music')
+def test_stop_during_prefetch_discards_result(ctl):
+    m=ctl.continuous_motion;token=m.start('sing',owner='test')
     eventually(lambda:len(ctl.plays)==1 and len(ctl.jobs)==2)
-    m.cancel(owner='music',stop=True,arm=True)
+    m.cancel(owner='test',stop=True,arm=True)
     assert not m.valid(token) and m.valid_stop(token)
     assert ctl.stop_commands==[dict(continuous_stop_token=token,continuous_arm=True)]
     ctl.finish();eventually(lambda:ctl.text_motion.end_priority.called)
@@ -91,20 +91,19 @@ def test_music_stop_during_prefetch_discards_result(ctl):
 
 
 def test_stop_during_first_http_discards_result(ctl):
-    m=ctl.continuous_motion;ctl.block.clear();m.start('sing',owner='music')
+    m=ctl.continuous_motion;ctl.block.clear();m.start('sing',owner='test')
     eventually(lambda:len(ctl.jobs)==1)
-    assert m.cancel(owner='music',stop=True)
+    assert m.cancel(owner='test',stop=True)
     ctl.block.set();eventually(lambda:ctl.text_motion.end_priority.called)
     assert not ctl.plays and not ctl.stop_commands and not ctl.jobs[0][2].parent.exists()
 
 
-def test_explicit_replaces_music_but_music_cannot_stop_explicit(ctl):
-    m=ctl.continuous_motion;old=m.start('sing',owner='music')
+def test_explicit_replaces_previous_session(ctl):
+    m=ctl.continuous_motion;old=m.start('sing',owner='test')
     eventually(lambda:len(ctl.plays)==1)
     new=m.start('dance',owner='explicit')
     assert old!=new and not m.valid(old) and m.valid(new)
-    assert m.start('sing',owner='music') is None
-    assert not m.cancel(owner='music',stop=True)
+    assert not m.cancel(owner='test',stop=True)
     eventually(lambda:len(ctl.plays)==2)
     ctl.finish(0,'replaced');assert m.valid(new)
     ctl.finish(1,'manual');assert not m.running()
@@ -143,7 +142,7 @@ def test_chunk_bounds_and_config():
             assert abs(remaining)<1e-6
     for invalid in (0,3601,float('nan'),True):
         with pytest.raises(ValueError):validate_repeat('dance',invalid)
-    assert validate_config({})['motion_api']['music_motion'] is False
+    assert 'music_motion' not in validate_config({'motion_api':{'music_motion':True}})['motion_api']
     with pytest.raises(ValueError):validate_config({'motion_api':{'continuous_chunk_duration':11}})
 
 
@@ -164,39 +163,20 @@ def test_classifier_repeat(monkeypatch):
     assert classify('30秒踊って',DEFAULTS['llm'])==('repeat','Dance',30)
 
 
-def test_music_controller_start_stop_only_on_transitions():
+def test_music_does_not_control_motions():
     import ast
-    from fusionvrm.motion.continuous import MUSIC_PROMPT
     path=SAMPLES.parents[1]/'character/character_controller.py'
     node=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.ClassDef) and n.name=='Controller')
     method=next(n for n in node.body if isinstance(n,ast.FunctionDef) and n.name=='set_music_playback')
-    ns={'MUSIC_PROMPT':MUSIC_PROMPT};exec(compile(ast.Module(body=[method],type_ignores=[]),str(path),'exec'),ns)
-    motion=Mock();motion.enabled.return_value=True;motion.cfg={'music_motion':True}
+    ns={}
+    exec(compile(ast.Module(body=[method],type_ignores=[]),str(path),'exec'),ns)
+    motion=Mock()
+    motion.cfg={'music_motion':True}
     c=SimpleNamespace(lock=threading.RLock(),music_playback=False,local_lipsync=False,dispatch=Mock(),continuous_motion=motion)
-    set_music=ns['set_music_playback']
-    set_music(c,True);set_music(c,True);motion.start.assert_called_once_with(MUSIC_PROMPT,owner='music')
-    set_music(c,False);set_music(c,False);motion.cancel.assert_called_once_with(owner='music',stop=True,arm=True)
-    motion.cfg['music_motion']=False;set_music(c,True);assert motion.start.call_count==1
-
-
-def test_music_switch_during_playback():
-    import ast
-    from fusionvrm.motion.continuous import MUSIC_PROMPT
-    path=SAMPLES.parents[1]/'character/character_controller.py'
-    node=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.ClassDef) and n.name=='Controller')
-    methods=[n for n in node.body if isinstance(n,ast.FunctionDef) and n.name in ('set_music_motion','music_motion_options','set_music_playback')]
-    ns={'MUSIC_PROMPT':MUSIC_PROMPT};exec(compile(ast.Module(body=methods,type_ignores=[]),str(path),'exec'),ns)
-    motion=Mock();motion.enabled.return_value=True;motion.cfg={'music_motion':False}
-    c=SimpleNamespace(lock=threading.RLock(),music_playback=False,local_lipsync=False,dispatch=Mock(),continuous_motion=motion)
-    ns['set_music_playback'](c,True);motion.start.assert_not_called()
-    ns['set_music_motion'](c,True);ns['set_music_motion'](c,True)
-    motion.start.assert_called_once_with(MUSIC_PROMPT,owner='music')
-    assert ns['music_motion_options'](c)==(True,True)
-    ns['set_music_motion'](c,False);motion.cancel.assert_called_once_with(owner='music',stop=True,arm=True)
-    assert c.music_playback and ns['music_motion_options'](c)==(False,True)
-    ns['set_music_playback'](c,False);ns['set_music_motion'](c,True);assert motion.start.call_count==1
-    ns['set_music_playback'](c,True);assert motion.start.call_count==2
-    motion.enabled.return_value=False;ns['set_music_motion'](c,True);assert ns['music_motion_options'](c)==(False,False)
+    for enabled in (True,False,True,False):
+        ns['set_music_playback'](c,enabled)
+        assert c.music_playback is enabled
+    assert not motion.mock_calls
 
 
 def test_session_chunk_override_does_not_change_default(ctl):
@@ -209,7 +189,7 @@ def test_session_chunk_override_does_not_change_default(ctl):
     ctl.finish();eventually(lambda:len(ctl.plays)==3)
     ctl.finish();eventually(lambda:not m.running())
     assert m.cfg['continuous_chunk_duration']==6
-    m.start('sing',6,owner='music')
+    m.start('sing',6,owner='test')
     eventually(lambda:len(ctl.jobs)==4 and len(ctl.plays)==4)
     assert ctl.jobs[-1][0]==6
     ctl.finish();eventually(lambda:not m.running())

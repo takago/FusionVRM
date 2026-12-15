@@ -3,7 +3,6 @@ import re
 import sys
 from fusionvrm.board.settings import board_settings
 from fusionvrm.board.icons import vector_icon
-from fusionvrm.ui.slide_switch import SlideSwitch
 from fusionvrm.ui.window_controls import CornerGrip, position_grips
 from fusionvrm.ui.x11_transient import publish_parent
 from collections import deque
@@ -132,11 +131,6 @@ class MiniBrowser(QWidget):
             button.clicked.connect(lambda checked=False, a=action: self.music_clicked(a))
             music_row.addWidget(button); self.music_buttons[action] = button
         music_row.addWidget(self.music_label); music_row.addStretch(1)
-        motion_label=QLabel('Motion',self.music_controls);music_row.addWidget(motion_label)
-        self.motion_switch=SlideSwitch(self.music_controls);self.motion_switch.setEnabled(False)
-        self.motion_switch.setAccessibleName('Motion');self.motion_switch.setToolTip('楽曲再生中のモーション自動生成をON/OFF')
-        self.motion_switch.clicked.connect(lambda checked:self.music_clicked('motion_on' if checked else 'motion_off'))
-        music_row.addWidget(self.motion_switch)
         self.music_controls.setStyleSheet('QFrame#musicControls { background: rgba(24,43,58,100); border-radius: 6px; } QPushButton:hover { background: rgba(235,242,255,48); border-radius: 4px; }')
         content.addWidget(self.music_controls); self.music_controls.hide()
         self.content_layout = content
@@ -433,12 +427,10 @@ class MiniBrowser(QWidget):
         self.music_id = ident; self.music_seq = seq
         self.music_controls.show(); self.update_music_controls(ident, seq, 'playing')
 
-    def update_music_controls(self, ident, seq, state, motion_on=False, motion_available=False):
+    def update_music_controls(self, ident, seq, state):
         if (ident, seq) != (self.music_id, self.music_seq): return
         labels = {'playing':'再生中', 'paused':'一時停止中', 'waiting':'会話終了待ち', 'stopped':'停止中'}
         if state not in labels: return
-        self.motion_switch.setChecked(bool(motion_on) and bool(motion_available));self.motion_switch.setEnabled(bool(motion_available))
-        self.motion_switch.setToolTip('楽曲再生中のモーション自動生成をON/OFF' if motion_available else '姿勢指定対応のARDYが必要です')
         self.music_label.setText(labels[state])
         self.music_buttons['play'].setEnabled(state in ('paused','stopped'))
         self.music_buttons['pause'].setEnabled(state in ('playing','waiting'))
