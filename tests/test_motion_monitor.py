@@ -63,3 +63,60 @@ def test_one_request_and_discard_late_result():
     assert not dialog.grab().isNull()
     dialog.close()
     assert not dialog.graph.samples
+
+
+def test_caption_stability_and_shared_sampling(monkeypatch, tmp_path):
+    from fusionvrm.ui import motion_monitor as mm
+    from PySide6.QtCore import QSettings
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(mm, 'QSettings', lambda *_: QSettings(str(tmp_path/'prefs.ini'), QSettings.IniFormat))
+    c = Mock()
+    c.snapshot.return_value = dict(model='a',ready=True)
+    c.continuous_motion.playback_info.return_value = None
+    c.submit.side_effect = lambda *_: Future()
+    dialog = MotionMonitor(c)
+    dialog.set_caption('simple')
+    dialog.show()
+    dialog.toggle.setChecked(True)
+    dialog.opacity.setValue(25)
+    app.processEvents()
+    assert dialog.graph.compact and dialog.prompt.isHidden()
+    assert dialog.percent.text()=='25%' and dialog.width()<610
+    assert c.submit.call_count==1
+    dialog.close()
+    assert dialog.timer.isActive()
+    pose = endpoint_pose(SAMPLES/'B.vrma')[0]
+    for key in pose['rotations']:
+        pose['rotations'][key] = [0,0,0,1]
+    pose['rotations']['leftUpperArm'] = [0,0,-math.sqrt(.5),math.sqrt(.5)]
+    dialog.pending.set_result(dict(ok=True,pose=pose))
+    app.processEvents()
+    assert not c.dispatch.emit.called
+    dialog.since -= .4
+    dialog.poll()
+    dialog.pending.set_result(dict(ok=True,pose=pose))
+    app.processEvents()
+    c.dispatch.emit.assert_called_once_with(dict(op='pose_caption',text='右腕を上げている'))
+    assert '腰' in mm.describe(mm.measure(pose,None,0),True)
+    dialog.set_caption('off')
+    assert not dialog.timer.isActive() and not dialog.graph.samples
+    c.dispatch.emit.assert_called_with(dict(op='pose_caption',text=''))
+
+
+def test_voice_prompt_visible_only_during_playback():
+    app = QApplication.instance() or QApplication([])
+    c = Mock()
+    c.snapshot.return_value = dict(model='a', ready=True, motion='stream/1', motion_id='a1')
+    c.playing_prompt.return_value = 'Raise your right hand.'
+    c.continuous_motion.playback_info.return_value = None
+    c.submit.return_value = Future()
+    dialog = MotionMonitor(c)
+    dialog.show()
+    app.processEvents()
+    assert dialog.prompt.text() == '生成プロンプト　Raise your right hand.'
+    c.playing_prompt.assert_called_with('a1')
+    c.continuous_motion.playback_info.assert_not_called()
+    c.snapshot.return_value.update(motion=None, motion_id=None)
+    dialog.poll()
+    assert not dialog.prompt.text() and not dialog.prompt.toolTip()
+    dialog.close()

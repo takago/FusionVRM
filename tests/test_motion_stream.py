@@ -156,3 +156,18 @@ def test_stream_uses_system_ca_and_verifies_tls(tmp_path, monkeypatch):
             assert asyncio.run(stream.request(url, {}, {}, 5)) == b'data: ok\n\n'
         finally:
             server.shutdown()
+
+
+def test_voice_prompt_only_on_stream_start():
+    calls = []
+    def submit(op, **kwargs):
+        calls.append((op, kwargs))
+        ack = Future()
+        ack.set_result({'ok': True})
+        return ack
+    async def run():
+        stream = MotionStream(submit, autonomous=True, motion_prompt='Wave')
+        for op in ['motion','stream_append','stream_end']:
+            await stream.send(op)
+    asyncio.run(run())
+    assert [data.get('motion_prompt') for _,data in calls] == ['Wave',None,None]

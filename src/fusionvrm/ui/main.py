@@ -143,6 +143,9 @@ class Window(QWebEngineView):
         self._tray_hidden=False
         self.tray=QSystemTrayIcon(QIcon(str(ROOT/'assets/fusionvrm.png')),self);self.traymenu=QMenu();self.traymenu.aboutToShow.connect(self.refresh_tray_menu);self.tray.setContextMenu(self.traymenu);self.tray.show();self.tray.activated.connect(self.tray_activated);self.refresh_tray_menu()
         self._tray_feedback=(self.tray.icon(),'待機','FusionVRM — 待機')
+        mode = self.config.get('pose_caption','off')
+        if mode in ('simple','detail'):
+            self.pose_monitor().set_caption(mode)
         self.feedback_timer=QTimer(self);self.feedback_timer.setInterval(200);self.feedback_timer.timeout.connect(self.refresh_feedback);self.feedback_timer.start()
         self._stage_layout=None
         self.future_finished.connect(self.run_future_callback, Qt.ConnectionType.QueuedConnection)
@@ -174,6 +177,14 @@ class Window(QWebEngineView):
         fr.addSeparator()
         a=fr.addAction('ステージモード（Stage Mode）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
         a=fr.addAction('自由散歩');a.setCheckable(True);a.setChecked(stroll_options(self.config.get('stage_options'))['stroll']);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_stroll_enabled)
+        captions = fr.addMenu('頭上のモーション表示')
+        caption_group = QActionGroup(captions)
+        for key,label in (('off','非表示'),('simple','簡易'),('detail','詳細')):
+            item = captions.addAction(label)
+            item.setCheckable(True)
+            item.setChecked(self.config.get('pose_caption','off') == key)
+            caption_group.addAction(item)
+            item.triggered.connect(lambda checked=False, mode=key:self.set_pose_caption(mode))
         cameras = fr.addMenu('カメラモード')
         group_camera = QActionGroup(cameras)
         group_camera.setExclusive(True)
@@ -1026,9 +1037,17 @@ class Window(QWebEngineView):
         if self.realtime_dialog and self.realtime_dialog.transport:return
         if self.lipsync_test is None:self.lipsync_test=LipSyncTest(self.ctl,self)
         show_dialog(self.lipsync_test)
+    def set_pose_caption(self, mode):
+        self.config['pose_caption'] = mode
+        self.pose_monitor().set_caption(mode)
+        self.save_view()
+
     def open_motion_monitor(self):
+        show_dialog(self.pose_monitor())
+
+    def pose_monitor(self):
         from fusionvrm.ui.motion_monitor import MotionMonitor
-        show_dialog(cached_dialog(self, 'motion_monitor', lambda: MotionMonitor(self.ctl, self)))
+        return cached_dialog(self, 'motion_monitor', lambda: MotionMonitor(self.ctl, self))
 
     def open_motion_test(self):
         if self.motion_test is None:self.motion_test=MotionTest(self.ctl,self)

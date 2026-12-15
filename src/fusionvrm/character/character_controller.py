@@ -66,6 +66,7 @@ class Controller(QObject):
     def __init__(self, auto_cfg):
         super().__init__(); self.bridge=Bridge(); self.bridge.received.connect(self.report); self.bridge.initialized.connect(self.ready)
         self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
+        self._playing_prompt=None
         self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['motion_api']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.music_playback=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
         self.idle_return=IdleReturn(self,auto_cfg)
@@ -113,6 +114,13 @@ class Controller(QObject):
         with self.lock:
             self.audio_mode=mode
             if not self.local_lipsync and not getattr(self,"music_playback",False):self.dispatch.emit({"op":"mouth","value":0})
+    def playing_prompt(self, motion_id):
+        # Keep spoken motion metadata out of public snapshots and renderer commands.
+        with self.lock:
+            if motion_id and self.state.get('motion_id') == motion_id:
+                return self._playing_prompt
+            return None
+
     def snapshot(self):
         with self.lock: return dict(self.state)
     def ready(self):
@@ -137,7 +145,11 @@ class Controller(QObject):
             self.manual_until=time.monotonic()+self.manual_seconds
             self.dispatch.emit({'op':'emotion_clear'})
         f=Future(); ident=uuid.uuid4().hex
-        with self.lock: self.pending[ident]=(f,op,kwargs);self.pending_deadlines[ident]=time.monotonic()+65
+        metadata = kwargs
+        if op == 'motion' and 'motion_prompt' in kwargs:
+            metadata = kwargs.copy()
+            kwargs.pop('motion_prompt')
+        with self.lock: self.pending[ident]=(f,op,metadata);self.pending_deadlines[ident]=time.monotonic()+65
         self.dispatch.emit(dict(op=op,id=ident,**kwargs)); return f
     @Slot(object)
     def send(self,c):
@@ -215,16 +227,19 @@ class Controller(QObject):
         with self.lock:
             if event=='loaded':
                 if getattr(self,'idle_return',None):self.idle_return.invalidate()
+                self._playing_prompt=None
                 self.state['expressions']=d.get('expressions',[]); self.state['motion']=None;self.state['motion_id']=None;self.state['motion_loading']=None
                 if self.view_window:self.view_window.model_framing(d.get('frame_aspects',{}))
             elif event=='motion_started':
                 ident=d.get('motion_id');item=self.pending.get(ident)
                 if item and item[1]=='motion':
+                    self._playing_prompt=item[2].get('motion_prompt')
                     self.state['motion']=item[2]['name'];self.state['motion_id']=ident;self.motion_user_token=item[2].get('user_motion_token');self.motion_is_idle_return='idle_return_token' in item[2];self.motion_continuous_token=item[2].get('continuous_motion_token')
                     if self.autonomous:self.autonomous.log(f"[MOTION] {ident} started {item[2]['name']}")
             elif event=='motion_done':
                 ident=d.get('motion_id')
                 if ident and ident==self.state.get('motion_id'):
+                    self._playing_prompt=None
                     name=self.state['motion'];self.state['motion']=None;self.state['motion_id']=None
                     continuous=getattr(self,'continuous_motion',None)
                     token=getattr(self,'motion_continuous_token',None)

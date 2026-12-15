@@ -16,7 +16,7 @@ def test_stage_toolbar_uniform_layout():
     # Evaluate the actual toolbar and option functions. Three.js is not needed
     # until createStage() is called; this test never starts a 3D renderer.
     source = '\n'.join((ROOT/'renderer'/name).read_text() for name in
-                       ('stage-lighting.js', 'stroll.js', 'stage.js'))
+                       ('stage-lighting.js', 'stroll.js', 'stage_themes.js', 'stage.js'))
     source = re.sub(r'^import .*?;\s*$', '', source, flags=re.M)
     source = re.sub(r'\bexport\s+', '', source)
     with playwright.sync_playwright() as p:
@@ -63,6 +63,10 @@ def test_stage_toolbar_uniform_layout():
             bg = page.get_by_role('button',name='背景',exact=True)
             grid = page.get_by_role('button',name='グリッド',exact=True)
             assert bg.get_attribute('aria-expanded') == 'true'
+            page.get_by_label('背景テーマ',exact=True).select_option('rain')
+            assert page.evaluate('actions.at(-1)[1].theme') == 'rain'
+            page.get_by_label('背景テーマ',exact=True).select_option('none')
+            assert page.evaluate('actions.at(-1)[1].theme') == 'none'
             grid.click()
             assert bg.get_attribute('aria-expanded') == 'false'
             assert grid.get_attribute('aria-expanded') == 'true'

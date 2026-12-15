@@ -45,7 +45,7 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
         notice={text,style,until:clock()+duration*1000};paint(current());
     }
     // Ambient text never occupies the regular notice slot.
-    let remark=null;
+    let remark=null, pose=null;
     function showRemark(text){
         if(current())return false;
         remark={phase:'normal',text,ready:true,until:clock()+2500};
@@ -54,7 +54,7 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
     function update(anchor,dt,resting=false){
         const active=current();
         if(active || !resting || (remark && clock()>=remark.until))remark=null;
-        const value=active || remark;
+        const value=active || remark || pose;
         paint(value);
         if(!value?.ready||!anchor){hud.classList.remove('visible');position=null;return;}
         const font=statusFontSize(anchor.headPixels)*(value.phase==='comic'?1.15:1);hud.style.fontSize=`${font}px`;
@@ -65,5 +65,6 @@ export function createRealtimeStatus(random=Math.random, clock=()=>performance.n
         else{const f=1-Math.exp(-dt*15);position.x+=(x-position.x)*f;position.y+=(y-position.y)*f;}
         hud.style.left=`${position.x}px`;hud.style.top=`${position.y}px`;hud.classList.add('visible');
     }
-    return {set,message,showRemark,update,notice:value=>{notification=value;},hover:value=>{hoverText=value;},activity:value=>{activity=value;}};
+    return {set,message,showRemark,update,
+        pose(text){pose=text?{phase:'summary',text,ready:true}:null;},notice:value=>{notification=value;},hover:value=>{hoverText=value;},activity:value=>{activity=value;}};
 }

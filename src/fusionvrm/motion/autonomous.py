@@ -196,7 +196,7 @@ class Autonomous:
                         if m.get('stream'):
                             def check():
                                 if self.closed or not self.enabled or self.motion_blocked():raise RuntimeError('Motion superseded')
-                            options['playback']=MotionStream(self.ctl.submit,check,autonomous=True,auto_epoch=epoch,auto_stamp=stamp)
+                            options['playback']=MotionStream(self.ctl.submit,check,autonomous=True,auto_epoch=epoch,auto_stamp=stamp,motion_prompt=prompt)
                         r=self.ctl.text_motion.generate(prompt,duration,override=_motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,autonomous=True,**options)
                         self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
                     except Exception as exc:
@@ -204,7 +204,7 @@ class Autonomous:
                 if r is None or r.get("streamed"):continue
                 name,p=r['name'],Path(r['path'])
                 if self.valid(epoch,stamp) and not self.motion_blocked() and not (self.ctl.snapshot()['motion'] or self.ctl.snapshot().get('motion_loading')):
-                    f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,url=p.as_uri(),name=name,loop=False,fade=.6,speed=1.)
+                    f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,motion_prompt=r.get('prompt') or prompt,url=p.as_uri(),name=name,loop=False,fade=.6,speed=1.)
                     # The renderer has loaded all VRMA bytes when it acknowledges playback.
                     # Transfer ownership to the future; never delete while the loader is reading.
                     if temp is not None:

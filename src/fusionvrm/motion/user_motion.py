@@ -97,7 +97,7 @@ class UserMotion:
                     def check():
                         if not self.valid(token):raise RuntimeError('Motion superseded')
                     if m.get('stream'):
-                        playback=MotionStream(self.ctl.submit,check,user_motion_token=token)
+                        playback=MotionStream(self.ctl.submit,check,user_motion_token=token,motion_prompt=prompt)
                         options['playback']=playback
                     self.auto.log('ユーザ動作生成開始: '+prompt)
                     while self.valid(token):
@@ -116,7 +116,7 @@ class UserMotion:
                 if r.get('streamed'):
                     playing=self.ctl.snapshot().get('motion')==playback.name
                     continue
-                f=self.ctl.submit('motion',user_motion_token=token,url=Path(r['path']).as_uri(),name=r['name'],loop=False,fade=.6,speed=1.)
+                f=self.ctl.submit('motion',user_motion_token=token,motion_prompt=r.get('prompt') or prompt,url=Path(r['path']).as_uri(),name=r['name'],loop=False,fade=.6,speed=1.)
                 if temp:f.add_done_callback(lambda _,d=temp:d.cleanup());temp=None
                 playing=bool(f.result(timeout=60).get('ok'))
                 self.auto.log('ユーザ動作再生開始: '+r['name'] if playing else 'ユーザ動作再生失敗: '+r['name'])

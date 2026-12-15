@@ -20,6 +20,7 @@ class MotionStream:
     def __init__(self, submit, check=lambda: None, **ownership):
         self.submit = submit
         self.check = check
+        self.motion_prompt = ownership.pop('motion_prompt', None)
         self.ownership = ownership
         self.id = uuid.uuid4().hex
         self.name = 'stream/' + self.id
@@ -28,6 +29,8 @@ class MotionStream:
 
     async def send(self, op, **data):
         self.check()
+        if op == 'motion' and self.motion_prompt:
+            data['motion_prompt'] = self.motion_prompt
         ack = self.submit(op, stream_id=self.id, **self.ownership, **data)
         try:
             result = await asyncio.wait_for(asyncio.wrap_future(ack), 10)

@@ -1,15 +1,19 @@
 // Shared lighting and shadows; background and grid belong to the stage.
+import {StageThemes,THEMES} from './stage_themes.js';
 import * as THREE from 'three';
 import {LIGHT_MODES,lightDirection} from './stage-lighting.js';
 import {MovementTrail} from './stage_effects.js';
 import {STROLL_DEFAULTS,strollOptions} from './stroll.js';
-export const STAGE_DEFAULTS={background:'desktop',backgroundColor:'#343940',image:'',grid:true,checker:true,checkerOpacity:82,spacing:.5,gridColor:'#a0a0a0',gridOpacity:40,gridWidth:1,axes:true,major:true,follow:true,shadow:'map',shadowOpacity:35,shadowSize:1024,shadowRadius:2,lightMode:'camera',lightAzimuth:35,lightElevation:60,lightIntensity:2,ambient:2,selfShadow:false,deadzone:.18,trail:false,footsteps:false,footstepVolume:35,...STROLL_DEFAULTS};
+export const STAGE_DEFAULTS={theme:'none',themeStrength:70,themeSpeed:100,background:'desktop',backgroundColor:'#343940',image:'',grid:true,checker:true,checkerOpacity:82,spacing:.5,gridColor:'#a0a0a0',gridOpacity:40,gridWidth:1,axes:true,major:true,follow:true,shadow:'map',shadowOpacity:35,shadowSize:1024,shadowRadius:2,lightMode:'camera',lightAzimuth:35,lightElevation:60,lightIntensity:2,ambient:2,selfShadow:false,deadzone:.18,trail:false,footsteps:false,footstepVolume:35,...STROLL_DEFAULTS};
 export function stageOptions(input={}){
     const s={...STAGE_DEFAULTS,...input};
     const num=(key,min,max)=>{const v=Number(s[key]);s[key]=Number.isFinite(v)?Math.max(min,Math.min(max,v)):STAGE_DEFAULTS[key];};
     for(const [k,min,max] of [['spacing',.25,2],['checkerOpacity',0,100],['gridOpacity',0,100],['gridWidth',.5,3],['shadowOpacity',0,100],['shadowRadius',0,5],['lightAzimuth',0,360],['lightElevation',10,85],['lightIntensity',0,4],['ambient',0,4],['deadzone',.05,.5],['footstepVolume',0,100]])num(k,min,max);
     for(const k of ['backgroundColor','gridColor'])if(!/^#[0-9a-f]{6}$/i.test(s[k]))s[k]=STAGE_DEFAULTS[k];
-    if(!['desktop','solid','image'].includes(s.background))s.background='desktop';
+    num('themeStrength',0,100);
+    num('themeSpeed',10,200);
+    if(!THEMES.some(([key])=>s.theme===key))s.theme='none';
+    if(!['desktop','solid','image','theme'].includes(s.background))s.background='desktop';
     if(!['none','blob','map'].includes(s.shadow))s.shadow='map';
     if(!LIGHT_MODES.includes(s.lightMode))s.lightMode='camera';
     if(![512,1024,2048].includes(Number(s.shadowSize)))s.shadowSize=1024;else s.shadowSize=Number(s.shadowSize);
@@ -18,6 +22,7 @@ export function stageOptions(input={}){
     return {...Object.fromEntries(Object.keys(STAGE_DEFAULTS).map(k=>[k,s[k]])),...strollOptions(s)};
 }
 export function createStage(scene,renderer,light,ambient){
+    const themes=new StageThemes(scene);
     let options=stageOptions(),enabled=false,texture=null,textureURL='',textureRevision=0;
     const uniforms={spacing:{value:.5},checker:{value:1},checkerOpacity:{value:.82},checkerColorA:{value:new THREE.Color('#f2f2f2')},checkerColorB:{value:new THREE.Color('#111111')},lineColor:{value:new THREE.Color('#a0a0a0')},opacity:{value:.4},thickness:{value:1},axes:{value:1},major:{value:1}};
     const grid=new THREE.Mesh(new THREE.PlaneGeometry(1000,1000),new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,side:THREE.DoubleSide,
@@ -35,8 +40,12 @@ export function createStage(scene,renderer,light,ambient){
     const blob=new THREE.Mesh(new THREE.PlaneGeometry(1.25,.8),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(blobCanvas),transparent:true,depthWrite:false,opacity:.35}));blob.rotation.x=-Math.PI/2;blob.position.y=.002;blob.visible=false;scene.add(blob);
     light.shadow.camera.left=-4;light.shadow.camera.right=4;light.shadow.camera.top=4;light.shadow.camera.bottom=-4;light.shadow.camera.near=.1;light.shadow.camera.far=25;light.shadow.camera.updateProjectionMatrix();light.shadow.bias=-.0003;light.shadow.normalBias=.015;light.shadow.radius=2;scene.add(light.target);renderer.shadowMap.type=THREE.PCFShadowMap;
     function applyModel(vrm){vrm?.scene.traverse(o=>{if(o.isMesh){o.castShadow=options.shadow==='map';o.receiveShadow=options.shadow==='map'&&options.selfShadow;}});}
-    function background(){scene.background=enabled?(options.background==='solid'?new THREE.Color(options.backgroundColor):options.background==='image'?(texture??new THREE.Color(options.backgroundColor)):null):null;}
-    function configure(input,on,vrm){const next=stageOptions(input);if(!on||!next.trail||!enabled)clearTrail();options=next;enabled=on;trailLine.visible=enabled&&options.trail;
+    function background(){
+        if(!enabled || options.background==='desktop'){scene.background=null;return;}
+        const map=options.background==='image'?texture:options.background==='theme'?themes.background:null;
+        scene.background=map??new THREE.Color(options.backgroundColor);
+    }
+    function configure(input,on,vrm){const next=stageOptions(input);if(!on||!next.trail||!enabled)clearTrail();options=next;enabled=on;themes.configure(options,on);trailLine.visible=enabled&&options.trail;
         grid.visible=enabled&&(options.grid||options.checker);uniforms.spacing.value=options.spacing;uniforms.checker.value=+options.checker;uniforms.checkerOpacity.value=options.checkerOpacity/100;uniforms.lineColor.value.set(options.gridColor);uniforms.opacity.value=options.gridOpacity/100;uniforms.thickness.value=options.gridWidth;uniforms.axes.value=+options.axes;uniforms.major.value=+options.major;
         shadow.visible=options.shadow==='map';blob.visible=options.shadow==='blob';shadow.material.opacity=blob.material.opacity=options.shadowOpacity/100;light.shadow.radius=options.shadowRadius;
         renderer.shadowMap.enabled=light.castShadow=shadow.visible;ambient.intensity=options.ambient;light.intensity=options.lightIntensity;
@@ -68,9 +77,9 @@ export function createStage(scene,renderer,light,ambient){
         light.position.set(position.x+8*d.x,.8+8*d.y,position.z+8*d.z);
         light.target.updateMatrixWorld();
     }
-    function maskRender(fn){const b=scene.background,g=grid.visible,s=shadow.visible,l=blob.visible,t=trailLine.visible,m=renderer.shadowMap.autoUpdate;scene.background=null;grid.visible=shadow.visible=blob.visible=trailLine.visible=false;renderer.shadowMap.autoUpdate=false;try{return fn();}finally{scene.background=b;grid.visible=g;shadow.visible=s;blob.visible=l;trailLine.visible=t;renderer.shadowMap.autoUpdate=m;}}
+    function maskRender(fn){const particles=themes.root.visible;themes.root.visible=false;const b=scene.background,g=grid.visible,s=shadow.visible,l=blob.visible,t=trailLine.visible,m=renderer.shadowMap.autoUpdate;scene.background=null;grid.visible=shadow.visible=blob.visible=trailLine.visible=false;renderer.shadowMap.autoUpdate=false;try{return fn();}finally{themes.root.visible=particles;scene.background=b;grid.visible=g;shadow.visible=s;blob.visible=l;trailLine.visible=t;renderer.shadowMap.autoUpdate=m;}}
     function photoBackground(){return options.background==='image'&&texture?texture:new THREE.Color(options.backgroundColor);}
-    return {configure,update,maskRender,applyModel,photoBackground,clearTrail,sampleTrail,get options(){return options;}};
+    return {themes,configure,update,maskRender,applyModel,photoBackground,clearTrail,sampleTrail,get options(){return options;}};
 }
 export function createStageBar(callback){
     const bar=document.createElement('div');bar.id='stage-toolbar';bar.hidden=true;document.body.append(bar);
@@ -79,7 +88,7 @@ export function createStageBar(callback){
     const button=(name,fn,where=bar)=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.onclick=fn;where.append(b);return b;};
     const showPanel=(key=null)=>{for(const [k,p] of Object.entries(panels)){const open=k===key;p.hidden=!open;panelButtons[k].setAttribute('aria-expanded',String(open));}};
     const panel=(key,name)=>{const p=document.createElement('section');p.id='stage-panel-'+key;p.hidden=true;panels[key]=p;const b=button(name,()=>{showPanel(p.hidden?key:null);callback('mask');});b.dataset.kind='panel';b.setAttribute('aria-controls',p.id);b.setAttribute('aria-expanded','false');panelButtons[key]=b;return p;};
-    const field=(p,key,name,type,values)=>{const label=document.createElement('label');label.textContent=name;const el=document.createElement(type==='select'?'select':'input');if(type==='select'){for(const [v,t] of values){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o);}}else{el.type=type;if(type==='range')Object.assign(el,{min:values[0],max:values[1],step:values[2]});}const val=document.createElement('small');label.append(el);if(type==='range')label.append(val);p.append(label);controls[key]={el,type,val};el.oninput=()=>{const v=type==='checkbox'?el.checked:type==='range'?Number(el.value):el.value;opts=stageOptions({...opts,[key]:v});val.textContent=el.value;syncLightFields();callback('options',opts);};};
+    const field=(p,key,name,type,values)=>{const label=document.createElement('label');label.textContent=name;const el=document.createElement(type==='select'?'select':'input');if(type==='select'){for(const [v,t] of values){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o);}}else{el.type=type;if(type==='range')Object.assign(el,{min:values[0],max:values[1],step:values[2]});}el.setAttribute('aria-label',name);const val=document.createElement('small');label.append(el);if(type==='range')label.append(val);p.append(label);controls[key]={el,type,val};el.oninput=()=>{const v=type==='checkbox'?el.checked:type==='range'?Number(el.value):el.value;opts=stageOptions({...opts,[key]:v});val.textContent=el.value;syncLightFields();callback('options',opts);};};
     function syncLightFields(){if(controls.lightAzimuth)controls.lightAzimuth.el.disabled=opts.lightMode!=='fixed';if(controls.lightElevation)controls.lightElevation.el.disabled=opts.lightMode==='overhead';}
     button('呼び戻す',()=>callback('home'));button('カメラリセット',()=>callback('camera','front'));
     const view=document.createElement('select');for(const [v,t] of [['free','自由視点'],['fps','一人称'],['tps','後方追従'],['track','正面追従'],['orbit','周回'],['live','ライブ'],['front','正面'],['back','背後'],['right','右側面'],['left','左側面'],['top','真上'],['bottom','真下'],['high','斜め上']]){const o=document.createElement('option');o.value=v;o.textContent=t;view.append(o);}view.setAttribute('aria-label','視点');view.onchange=()=>{callback('camera',view.value);view.blur();};bar.append(view);
@@ -89,7 +98,10 @@ export function createStageBar(callback){
     boardButton.dataset.kind='menu';boardButton.setAttribute('aria-haspopup','menu');chatButton.dataset.kind='toggle';
     const panelVisibility=(board,chat)=>{const active=String(!!board),pressed=String(!!chat);if(boardButton.dataset.boardActive!==active)boardButton.dataset.boardActive=active;if(chatButton.getAttribute('aria-pressed')!==pressed)chatButton.setAttribute('aria-pressed',pressed);};panelVisibility(false,false);
     button('撮影',()=>callback('capture')); const settings=button('設定',()=>callback('settings'));settings.dataset.kind='menu';settings.setAttribute('aria-haspopup','menu');button('終了 (Esc)',()=>callback('exit')).className='exit';
-    field(bg,'background','背景','select',[['desktop','デスクトップ透過'],['solid','単色'],['image','画像']]);field(bg,'backgroundColor','背景色','color');button('画像を選択…',()=>callback('image'),bg);
+    field(bg,'background','背景','select',[['desktop','デスクトップ透過'],['solid','単色'],['image','画像'],['theme','テーマ色']]);field(bg,'backgroundColor','背景色','color');button('画像を選択…',()=>callback('image'),bg);
+    field(bg,'theme','背景テーマ','select',THEMES);
+    field(bg,'themeStrength','演出の強さ (%)','range',[0,100,5]);
+    field(bg,'themeSpeed','速度 (%)','range',[10,200,10]);
     field(gr,'checker','白黒タイル（1m）','checkbox');field(gr,'checkerOpacity','タイル濃さ','range',[0,100,5]);field(gr,'grid','グリッド表示','checkbox');field(gr,'spacing','間隔 (m)','select',[[.25,'0.25'],[.5,'0.5'],[1,'1'],[2,'2']]);field(gr,'gridColor','色','color');field(gr,'gridOpacity','線の濃さ','range',[0,100,5]);field(gr,'gridWidth','太さ','range',[.5,3,.5]);field(gr,'axes','座標軸','checkbox');field(gr,'major','補助線（10間隔）','checkbox');
     field(li,'lightMode','照明方式','select',[['camera','カメラ水平追従'],['fixed','固定照明'],['overhead','真上照明']]);field(li,'shadow','影','select',[['none','なし'],['blob','簡易影'],['map','シャドウマップ']]);field(li,'shadowOpacity','影の濃さ','range',[0,100,5]);field(li,'shadowRadius','影の柔らかさ','range',[0,5,.5]);field(li,'shadowSize','解像度','select',[[512,'512'],[1024,'1024'],[2048,'2048']]);field(li,'lightAzimuth','光源方位','range',[0,360,5]);field(li,'lightElevation','光源仰角','range',[10,85,5]);field(li,'lightIntensity','光源強度','range',[0,4,.1]);field(li,'ambient','環境光','range',[0,4,.1]);field(li,'selfShadow','セルフシャドウ','checkbox');
     field(stroll,'stroll','自由散歩','checkbox');field(stroll,'strollSpeed','速度 (m/s)','range',[.3,1.2,.1]);field(stroll,'strollRadius','半径 (m)','range',[.5,8,.5]);field(stroll,'strollRestMin','最短休憩 (秒)','range',[1,60,1]);field(stroll,'strollRestMax','最長休憩 (秒)','range',[1,60,1]);field(stroll,'strollLook','周囲を見回す','checkbox');field(stroll,'strollRemarks','休憩中に頭上にひとこと表示','checkbox');const strollStatus=document.createElement('small');stroll.append(strollStatus);

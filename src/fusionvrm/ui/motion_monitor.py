@@ -3,9 +3,9 @@ from collections import deque
 import math
 import time
 
-from PySide6.QtCore import Qt, QTimer, QRectF, Signal
+from PySide6.QtCore import Qt, QTimer, QRectF, Signal, QSettings
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QQuaternion, QVector3D
-from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout, QWidget, QSizePolicy
+from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout, QWidget, QSizePolicy, QHBoxLayout, QPushButton, QSlider
 
 
 
@@ -50,23 +50,64 @@ def measure(pose, previous, dt):
             tilt, (arm('left', 1), arm('right', -1)), (speed,))
 
 
+def describe(values, detailed=False):
+    (hip,), knees, (pitch, roll), arms, (speed,) = values
+    parts = []
+    if abs(pitch) > 120 and abs(roll) > 120:
+        parts.append('上体が逆さ')
+    elif abs(pitch) > 65 and abs(pitch) >= abs(roll):
+        parts.append('うつ伏せ方向' if pitch > 0 else '仰向け方向')
+    elif abs(roll) > max(20, abs(pitch)):
+        parts.append('左に傾く' if roll > 0 else '右に傾く')
+    elif abs(pitch) > 20:
+        parts.append('前傾' if pitch > 0 else '後傾')
+    if min(knees) > 45 and hip < -8:
+        parts.append('腰を落としている')
+    elif max(knees) > 55:
+        parts.append(('両膝' if min(knees)>55 else '左膝' if knees[0]>55 else '右膝')+'を曲げている')
+    if max(arms) > 75:
+        parts.append(('両腕' if min(arms)>75 else '左腕' if arms[0]>75 else '右腕')+'を上げている')
+    if not parts and speed is not None and speed >= 35:
+        parts.append('身体を動かしている')
+    if not parts:
+        parts.append('上体は直立' if abs(hip)<8 else '腰の位置が低い' if hip<0 else '腰の位置が高い')
+    text = '・'.join(parts[:3])
+    if detailed:
+        text += f' ｜ 腰 {hip:+.0f}cm　膝 左{knees[0]:.0f}° 右{knees[1]:.0f}°'
+        if speed is not None:
+            text += f'　関節 {speed:.0f}°/s'
+    return text
+
+
+class DragTitle(QLabel):
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.offset = event.globalPosition().toPoint() - self.window().pos()
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.LeftButton and hasattr(self, 'offset'):
+            self.window().move(event.globalPosition().toPoint() - self.offset)
+
+
 class History(QWidget):
     def __init__(self):
         super().__init__()
         self.samples = deque(maxlen=600)
-        self.setMinimumSize(610, 380)
+        self.compact = False
+        self.setMinimumSize(610, 405)
 
     def paintEvent(self, event):
         now = time.monotonic()
         while self.samples and self.samples[0][0] < now-60:
             self.samples.popleft()
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor('#122134'))
+        rows = (0, 2, 4) if self.compact else range(len(ROWS))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         left, width = 165, self.width()-198
-        height = (self.height()-32)/len(ROWS)
-        for i, (title, unit, low, high, labels) in enumerate(ROWS):
-            top = 12+i*height
+        height = (self.height()-32)/len(rows)
+        for row_index, i in enumerate(rows):
+            title, unit, low, high, labels = ROWS[i]
+            top = 12+row_index*height
             h = height-19
             series = [(t, values[i]) for t, values in self.samples]
             if i in (0, 2, 4):
@@ -119,9 +160,39 @@ class MotionMonitor(QDialog):
         super().__init__(parent)
         self.ctl = ctl
         self.setWindowTitle('モーションモニター — FusionVRM')
+        self.setWindowFlag(Qt.FramelessWindowHint)
+        self.setWindowFlag(Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setSizeGripEnabled(True)
+        self.settings = QSettings('FusionVRM', 'MotionMonitor')
+        self.caption = 'off'
+        self.last_text = self.candidate = ''
+        self.since = self.last_good = self.last_emit = 0.
+        self.setStyleSheet('QLabel{color:#f1f7ff;} QPushButton{color:white;background:#324456;border:0;border-radius:5px;padding:5px 9px;} QPushButton:hover{background:#486378;} QPushButton:checked{background:#15766e;}')
         self.resize(850, 635)
         layout = QVBoxLayout(self)
-        self.header = QLabel()
+        bar = QHBoxLayout()
+        layout.addLayout(bar)
+        title = DragTitle('モーションモニター')
+        title.setCursor(Qt.SizeAllCursor)
+        bar.addWidget(title, 1)
+        self.opacity = QSlider(Qt.Horizontal)
+        self.opacity.setRange(0,100)
+        self.opacity.setFixedWidth(70)
+        self.opacity.setToolTip('背景の不透明度')
+        self.opacity.setValue(self.settings.value('opacity',75,type=int))
+        self.percent = QLabel(f'{self.opacity.value()}%')
+        self.percent.setFixedWidth(42)
+        self.opacity.valueChanged.connect(self.set_alpha)
+        self.toggle = QPushButton('縮小')
+        self.toggle.setCheckable(True)
+        close = QPushButton('×')
+        close.setAccessibleName('閉じる')
+        close.clicked.connect(self.close)
+        for widget in (self.opacity,self.percent,self.toggle,close):
+            bar.addWidget(widget)
+        self.header = DragTitle()
+        self.header.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.graph = History()
         self.prompt = QLabel()
         for label in (self.header, self.prompt):
@@ -133,6 +204,8 @@ class MotionMonitor(QDialog):
         self.prompt.setTextInteractionFlags(Qt.TextSelectableByMouse)
         for widget in (self.header, self.graph, self.prompt):
             layout.addWidget(widget, 1 if widget is self.graph else 0)
+        self.toggle.toggled.connect(self.compact)
+        self.toggle.setChecked(self.settings.value('compact',False,type=bool))
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(100)
@@ -140,20 +213,67 @@ class MotionMonitor(QDialog):
         self.arrived.connect(self.receive, Qt.QueuedConnection)
         self.pending = self.previous = self.model = None
 
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QColor(160,190,216,110))
+        painter.setBrush(QColor(9,18,29,round(2.55*self.opacity.value())))
+        painter.drawRoundedRect(self.rect().adjusted(1,1,-1,-1),10,10)
+        painter.fillRect(6,4,self.width()-12,36,QColor(22,34,47,215))
+        painter.end()
+
+    def set_alpha(self, value):
+        self.percent.setText(f'{value}%')
+        self.settings.setValue('opacity',value)
+        self.update()
+
+    def compact(self, on):
+        self.graph.compact = on
+        self.toggle.setText('通常' if on else '縮小')
+        self.prompt.setVisible(not on)
+        self.graph.setMinimumSize(*((370,240) if on else (610,405)))
+        self.layout().activate()
+        self.resize(*((435,345) if on else (850,635)))
+        self.settings.setValue('compact',on)
+        self.graph.update()
+
+    def publish(self, text):
+        if text != self.last_text:
+            self.ctl.dispatch.emit(dict(op='pose_caption',text=text))
+            self.last_text = text
+
+    def set_caption(self, mode):
+        self.caption = mode
+        self.candidate = ''
+        self.publish('')
+        if mode != 'off':
+            if not self.timer.isActive():
+                self.timer.start()
+                self.poll()
+        elif not self.isVisible():
+            self.stop_sampling()
+
+    def stop_sampling(self):
+        self.timer.stop()
+        self.pending = self.previous = None
+        self.graph.samples.clear()
+
     def showEvent(self, event):
         super().showEvent(event)
         self.timer.start()
         self.poll()
 
     def hideEvent(self, event):
-        self.timer.stop()
-        self.pending = self.previous = None
-        self.graph.samples.clear()
+        if self.caption == 'off':
+            self.stop_sampling()
         super().hideEvent(event)
 
     def poll(self):
         state = self.ctl.snapshot()
         model = state.get('model') if state.get('ready') else None
+        if self.model != model or time.monotonic()-self.last_good > .6:
+            self.publish('')
+            self.candidate = ''
         if self.model != model:
             self.model = model
             self.graph.samples.clear()
@@ -165,14 +285,18 @@ class MotionMonitor(QDialog):
             self.prompt.clear()
             self.prompt.setToolTip('')
             return
-        motion = state.get('motion')
-        info = self.ctl.continuous_motion.playback_info(motion)
-        prompt = info or ''
-        title = motion or '待機・自由動作'
-        self.header.setText('直近60秒    '+title)
-        if self.prompt.text() != prompt:
-            self.prompt.setText(prompt)
-            self.prompt.setToolTip(prompt)
+        if self.isVisible():
+            motion = state.get('motion')
+            ident = state.get('motion_id')
+            info = self.ctl.playing_prompt(ident) if ident else None
+            if not info:
+                info = self.ctl.continuous_motion.playback_info(motion)
+            prompt = f'生成プロンプト　{info}' if info else ''
+            title = motion or '待機・自由動作'
+            self.header.setText('直近60秒    '+title)
+            if self.prompt.text() != prompt:
+                self.prompt.setText(prompt)
+                self.prompt.setToolTip(prompt)
         # Only one outstanding request. Never block Qt waiting for WebChannel.
         if self.pending is None:
             self.pending = self.ctl.submit('get_body_pose')
@@ -191,6 +315,16 @@ class MotionMonitor(QDialog):
         pose = result['pose']
         dt = now-self.graph.samples[-1][0] if self.graph.samples else 0
         values = measure(pose, self.previous, dt)
+        self.last_good = now
+        if self.caption != 'off':
+            label = describe(values)
+            if label != self.candidate:
+                self.candidate, self.since = label, now
+                if now-self.last_emit > .8:
+                    self.publish('')
+            elif now-self.since >= .28 and now-self.last_emit >= .28:
+                self.publish(describe(values, self.caption=='detail'))
+                self.last_emit = now
         self.previous = pose
         self.graph.samples.append((now, values))
         self.graph.update()

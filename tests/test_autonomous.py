@@ -102,6 +102,7 @@ class TestAutonomous(unittest.TestCase):
                     self.assertTrue(files[0].exists());submitted.append(kw);f=Future();f.set_result({'ok':True});return f
                 a.ctl=SimpleNamespace(snapshot=lambda:{'motion':None},text_motion=SimpleNamespace(generate=generate),submit=submit)
                 a.motion_work()
+                if not stale:self.assertEqual(submitted[0]['motion_prompt'],'wave')
                 self.assertEqual(bool(submitted),not stale);self.assertFalse(files[0].exists())
                 self.assertFalse(a.motion_busy)
 
