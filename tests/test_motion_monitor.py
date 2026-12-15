@@ -65,44 +65,6 @@ def test_one_request_and_discard_late_result():
     assert not dialog.graph.samples
 
 
-def test_caption_stability_and_shared_sampling(monkeypatch, tmp_path):
-    from fusionvrm.ui import motion_monitor as mm
-    from PySide6.QtCore import QSettings
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(mm, 'QSettings', lambda *_: QSettings(str(tmp_path/'prefs.ini'), QSettings.IniFormat))
-    c = Mock()
-    c.snapshot.return_value = dict(model='a',ready=True)
-    c.continuous_motion.playback_info.return_value = None
-    c.submit.side_effect = lambda *_: Future()
-    dialog = MotionMonitor(c)
-    dialog.set_caption('simple')
-    dialog.show()
-    dialog.toggle.setChecked(True)
-    dialog.opacity.setValue(25)
-    app.processEvents()
-    assert dialog.graph.compact and dialog.prompt.isHidden()
-    assert dialog.percent.text()=='25%' and dialog.width()<610
-    assert c.submit.call_count==1
-    dialog.close()
-    assert dialog.timer.isActive()
-    pose = endpoint_pose(SAMPLES/'B.vrma')[0]
-    for key in pose['rotations']:
-        pose['rotations'][key] = [0,0,0,1]
-    pose['rotations']['leftUpperArm'] = [0,0,-math.sqrt(.5),math.sqrt(.5)]
-    dialog.pending.set_result(dict(ok=True,pose=pose))
-    app.processEvents()
-    assert not c.dispatch.emit.called
-    dialog.since -= .4
-    dialog.poll()
-    dialog.pending.set_result(dict(ok=True,pose=pose))
-    app.processEvents()
-    c.dispatch.emit.assert_called_once_with(dict(op='pose_caption',text='右腕を上げている'))
-    assert '腰' in mm.describe(mm.measure(pose,None,0),True)
-    dialog.set_caption('off')
-    assert not dialog.timer.isActive() and not dialog.graph.samples
-    c.dispatch.emit.assert_called_with(dict(op='pose_caption',text=''))
-
-
 def test_voice_prompt_visible_only_during_playback():
     app = QApplication.instance() or QApplication([])
     c = Mock()
@@ -113,7 +75,7 @@ def test_voice_prompt_visible_only_during_playback():
     dialog = MotionMonitor(c)
     dialog.show()
     app.processEvents()
-    assert dialog.prompt.text() == '生成プロンプト　Raise your right hand.'
+    assert dialog.prompt.text() == 'プロンプト：Raise your right hand.'
     c.playing_prompt.assert_called_with('a1')
     c.continuous_motion.playback_info.assert_not_called()
     c.snapshot.return_value.update(motion=None, motion_id=None)
@@ -132,7 +94,7 @@ def test_prompt_ja_and_original_tooltip():
     dialog = MotionMonitor(c)
     dialog.show()
     app.processEvents()
-    assert dialog.prompt.text() == '生成プロンプト　右手を振る'
+    assert dialog.prompt.text() == 'プロンプト：右手を振る'
     assert 'Wave right.' in dialog.prompt.toolTip()
     c.playing_prompt.return_value = label_for('Wave your right hand.', '右手を振る')
     dialog.poll()
@@ -142,7 +104,7 @@ def test_prompt_ja_and_original_tooltip():
 
 def test_translation_never_overwrites_next_motion(monkeypatch):
     import threading
-    from fusionvrm.ui import motion_monitor as mm
+    from fusionvrm.ui import motion_prompts as mm
     from PySide6.QtWidgets import QWidget
     from PySide6.QtTest import QTest
     app = QApplication.instance() or QApplication([])
@@ -171,12 +133,12 @@ def test_translation_never_overwrites_next_motion(monkeypatch):
     release.set()
     for _ in range(100):
         app.processEvents()
-        if dialog.translating is None:
+        if dialog.prompts.translating is None:
             break
         QTest.qWait(5)
     dialog.poll()
     assert '左を向く' in dialog.prompt.text()
-    assert dialog.display_text('Jump.') == ('ジャンプする','Jump.')
+    assert dialog.prompts.display_text('Jump.') == ('ジャンプする','Jump.')
     assert calls == ['Jump.']
     dialog.close()
 
@@ -188,3 +150,45 @@ def test_repeat_keeps_english_and_japanese_separate(ctl):
     eventually(lambda:len(ctl.jobs)==2)
     assert m.playback_info('preview/0')==PromptLabel('wave','手を振る')
     assert m.playback_info('preview/1') is None
+
+
+def test_foot_prompt_is_independent_of_pose_sampling():
+    from fusionvrm.ui.motion_prompts import MotionPrompts
+    from fusionvrm.motion.prompt_label import label_for
+    from PySide6.QtWidgets import QWidget
+    app = QApplication.instance() or QApplication([])
+    parent = QWidget()
+    parent.camera_mode = 'free'
+    ctl = Mock()
+    ctl.snapshot.return_value = dict(model='vrm',ready=True,motion='wave',motion_id='one')
+    ctl.playing_prompt.return_value = label_for('Wave right.', '右手を振る')
+    parent.motion_prompts = prompts = MotionPrompts(ctl, parent)
+    prompts.set_enabled(True)
+    prompts.refresh()
+    ctl.dispatch.emit.assert_called_once_with(dict(op='foot_prompt',motion_id='one',text='右手を振る'))
+    ctl.submit.assert_not_called()
+    ctl.submit.return_value = Future()
+    dialog = MotionMonitor(ctl,parent)
+    dialog.show()
+    app.processEvents()
+    assert dialog.prompts is prompts
+    assert dialog.prompt.text() == 'プロンプト：右手を振る'
+    dialog.toggle.setChecked(True)
+    assert dialog.graph.compact and dialog.prompt.isHidden()
+    dialog.toggle.setChecked(False)
+    dialog.close()
+    assert not dialog.timer.isActive() and prompts.timer.isActive()
+    ctl.submit.reset_mock()
+    parent.camera_mode = 'fps'
+    prompts.refresh()
+    ctl.dispatch.emit.assert_called_with(dict(op='foot_prompt',motion_id=None,text=''))
+    parent.camera_mode = 'free'
+    ctl.snapshot.return_value.update(motion_id='two')
+    prompts.refresh()
+    ctl.dispatch.emit.assert_called_with(dict(op='foot_prompt',motion_id='two',text='右手を振る'))
+    ctl.playing_prompt.return_value = 'Untranslated.'
+    prompts.refresh()
+    ctl.dispatch.emit.assert_called_with(dict(op='foot_prompt',motion_id=None,text=''))
+    prompts.set_enabled(False)
+    assert not prompts.timer.isActive()
+    ctl.submit.assert_not_called()

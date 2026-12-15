@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {FootPrompt} from '../renderer/foot_prompt.js';
+import {Object3D, PerspectiveCamera} from 'three';
+
+test('feet follow animation, clamp to viewport, hide stale or first-person text',()=>{
+    globalThis.document={body:{append(){}},createElement:()=>({setAttribute(){},style:{},offsetWidth:200,offsetHeight:40})};
+    globalThis.innerWidth=1600;globalThis.innerHeight=600;
+    const caption=new FootPrompt(),camera=new PerspectiveCamera(60,1600/600,.01,100);
+    const foot=new Object3D();
+    foot.position.set(0,0,-3);
+    const vrm={humanoid:{getRawBoneNode:()=>foot}};
+    const view={x:400,y:0,width:800,height:600};
+    const draw=(id='a',hidden=false)=>caption.update(vrm,camera,id,hidden,view,.1);
+    caption.set('a','手を振る');
+    draw();
+    assert.equal(caption.position.x,700);
+    assert.equal(caption.position.y,312);
+    foot.position.set(4,-5,-3);
+    draw();
+    assert.equal(caption.position.x,992);
+    assert.equal(caption.position.y,552);
+    draw('a',true);
+    assert.equal(caption.el.style.visibility,'hidden');
+    draw('b');
+    assert.equal(caption.el.style.opacity,'0');
+    caption.set('b','お辞儀する');
+    draw('b');
+    assert.equal(caption.el.textContent,'お辞儀する');
+    draw(null);
+    assert.equal(caption.el.style.opacity,'0');
+});

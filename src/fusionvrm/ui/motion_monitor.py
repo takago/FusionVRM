@@ -1,9 +1,8 @@
 """On-demand visualization of the renderer's normalized VRM pose."""
 from collections import deque
 import math
-import threading
 import html
-from fusionvrm.motion.prompt_label import PromptLabel, japanese_text, translate_prompt
+from fusionvrm.ui.motion_prompts import MotionPrompts
 import time
 
 from PySide6.QtCore import Qt, QTimer, QRectF, Signal, QSettings
@@ -51,35 +50,6 @@ def measure(pose, previous, dt):
         speed = sum(angles) / len(angles) / dt
     return ((100*pose['hipsOffset'][1],), (round(knee('left'), 2), round(knee('right'), 2)),
             tilt, (arm('left', 1), arm('right', -1)), (speed,))
-
-
-def describe(values, detailed=False):
-    (hip,), knees, (pitch, roll), arms, (speed,) = values
-    parts = []
-    if abs(pitch) > 120 and abs(roll) > 120:
-        parts.append('上体が逆さ')
-    elif abs(pitch) > 65 and abs(pitch) >= abs(roll):
-        parts.append('うつ伏せ方向' if pitch > 0 else '仰向け方向')
-    elif abs(roll) > max(20, abs(pitch)):
-        parts.append('左に傾く' if roll > 0 else '右に傾く')
-    elif abs(pitch) > 20:
-        parts.append('前傾' if pitch > 0 else '後傾')
-    if min(knees) > 45 and hip < -8:
-        parts.append('腰を落としている')
-    elif max(knees) > 55:
-        parts.append(('両膝' if min(knees)>55 else '左膝' if knees[0]>55 else '右膝')+'を曲げている')
-    if max(arms) > 75:
-        parts.append(('両腕' if min(arms)>75 else '左腕' if arms[0]>75 else '右腕')+'を上げている')
-    if not parts and speed is not None and speed >= 35:
-        parts.append('身体を動かしている')
-    if not parts:
-        parts.append('上体は直立' if abs(hip)<8 else '腰の位置が低い' if hip<0 else '腰の位置が高い')
-    text = '・'.join(parts[:3])
-    if detailed:
-        text += f' ｜ 腰 {hip:+.0f}cm　膝 左{knees[0]:.0f}° 右{knees[1]:.0f}°'
-        if speed is not None:
-            text += f'　関節 {speed:.0f}°/s'
-    return text
 
 
 class DragTitle(QLabel):
@@ -158,7 +128,6 @@ class History(QWidget):
 
 class MotionMonitor(QDialog):
     arrived = Signal(object)
-    translated = Signal(str, str)
 
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
@@ -169,9 +138,6 @@ class MotionMonitor(QDialog):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setSizeGripEnabled(True)
         self.settings = QSettings('FusionVRM', 'MotionMonitor')
-        self.caption = 'off'
-        self.last_text = self.candidate = ''
-        self.since = self.last_good = self.last_emit = 0.
         self.setStyleSheet('QLabel{color:#f1f7ff;} QPushButton{color:white;background:#324456;border:0;border-radius:5px;padding:5px 9px;} QPushButton:hover{background:#486378;} QPushButton:checked{background:#15766e;}')
         self.resize(850, 635)
         layout = QVBoxLayout(self)
@@ -198,9 +164,7 @@ class MotionMonitor(QDialog):
         self.header = DragTitle()
         self.header.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.graph = History()
-        self.translated.connect(self.remember_translation, Qt.QueuedConnection)
-        self.translations = {}
-        self.translating = None
+        self.prompts = getattr(parent,'motion_prompts',None) or MotionPrompts(ctl,parent or self)
         self.prompt = QLabel()
         for label in (self.header, self.prompt):
             label.setTextFormat(Qt.PlainText)
@@ -244,22 +208,6 @@ class MotionMonitor(QDialog):
         self.settings.setValue('compact',on)
         self.graph.update()
 
-    def publish(self, text):
-        if text != self.last_text:
-            self.ctl.dispatch.emit(dict(op='pose_caption',text=text))
-            self.last_text = text
-
-    def set_caption(self, mode):
-        self.caption = mode
-        self.candidate = ''
-        self.publish('')
-        if mode != 'off':
-            if not self.timer.isActive():
-                self.timer.start()
-                self.poll()
-        elif not self.isVisible():
-            self.stop_sampling()
-
     def stop_sampling(self):
         self.timer.stop()
         self.pending = self.previous = None
@@ -271,53 +219,12 @@ class MotionMonitor(QDialog):
         self.poll()
 
     def hideEvent(self, event):
-        if self.caption == 'off':
-            self.stop_sampling()
+        self.stop_sampling()
         super().hideEvent(event)
-
-    def remember_translation(self, original, ja):
-        self.translating = None
-        if len(self.translations) >= 64:
-            self.translations.pop(next(iter(self.translations)))
-        # An unavailable backend must not trigger a new request every 100 ms.
-        self.translations[original] = (ja, time.monotonic())
-
-    def display_text(self, info):
-        if isinstance(info, PromptLabel):
-            return info.japanese, info.original
-        if not info or not isinstance(info, str):
-            return '', ''
-        if japanese_text(info):
-            return info, info
-        cached = self.translations.get(info)
-        if cached and (cached[0] or time.monotonic()-cached[1] < 30):
-            return cached[0] or info, info
-        cfg = getattr(self.parent(), 'auto_cfg', None)
-        llm = cfg.get('llm', {}) if isinstance(cfg, dict) else {}
-        if not llm.get('enabled') or not llm.get('model','').strip():
-            return info, info
-        if self.translating is None and not self.graph.compact:
-            self.translating = info
-            settings = dict(llm)
-            def translate():
-                try:
-                    text = translate_prompt(info, settings)
-                except Exception:
-                    text = ''
-                # Only cache the result. The next poll selects the active clip.
-                try:
-                    self.translated.emit(info, text)
-                except RuntimeError:
-                    pass  # Window already destroyed.
-            threading.Thread(target=translate, daemon=True).start()
-        return ('日本語に翻訳中…' if self.translating == info else info), info
 
     def poll(self):
         state = self.ctl.snapshot()
         model = state.get('model') if state.get('ready') else None
-        if self.model != model or time.monotonic()-self.last_good > .6:
-            self.publish('')
-            self.candidate = ''
         if self.model != model:
             self.model = model
             self.graph.samples.clear()
@@ -331,12 +238,8 @@ class MotionMonitor(QDialog):
             return
         if self.isVisible():
             motion = state.get('motion')
-            ident = state.get('motion_id')
-            info = self.ctl.playing_prompt(ident) if ident else None
-            if not info:
-                info = self.ctl.continuous_motion.playback_info(motion)
-            display, original = self.display_text(info)
-            prompt = f'生成プロンプト　{display}' if display else ''
+            display, original = self.prompts.current(state, not self.graph.compact)
+            prompt = f'プロンプト：{display}' if display else ''
             title = motion or '待機・自由動作'
             self.header.setText('直近60秒    '+title)
             if self.prompt.text() != prompt:
@@ -362,16 +265,6 @@ class MotionMonitor(QDialog):
         pose = result['pose']
         dt = now-self.graph.samples[-1][0] if self.graph.samples else 0
         values = measure(pose, self.previous, dt)
-        self.last_good = now
-        if self.caption != 'off':
-            label = describe(values)
-            if label != self.candidate:
-                self.candidate, self.since = label, now
-                if now-self.last_emit > .8:
-                    self.publish('')
-            elif now-self.since >= .28 and now-self.last_emit >= .28:
-                self.publish(describe(values, self.caption=='detail'))
-                self.last_emit = now
         self.previous = pose
         self.graph.samples.append((now, values))
         self.graph.update()

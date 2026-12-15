@@ -137,7 +137,7 @@ class MotionTest(QDialog):
                 if self.ctl.text_motion.settings().get('stream') and not loop_requested:
                     def check():
                         if not self.preview_allowed:raise RuntimeError('Preview stopped')
-                    options['playback']=MotionStream(self.ctl.submit,check)
+                    options['playback']=MotionStream(self.ctl.submit,check,motion_prompt=prompt)
                 self.generation_done.emit(self.ctl.text_motion.generate(prompt,None if sequence else duration,save=save,preview_dir=directory,**options),'')
             except Exception as e:self.generation_done.emit(None,str(e))
         threading.Thread(target=work,daemon=True).start()
@@ -168,7 +168,7 @@ class MotionTest(QDialog):
         self.waiting=False
         p=Path(self.last_result['path']);self.current=self.last_result['name']
         if not p.is_file():self.status.setText('生成ファイルがありません');return
-        self.future=self.ctl.submit('motion',url=p.as_uri(),name=self.current,loop=self.loop.isChecked() and self.generation_mode()!='repeat',fade=.25,speed=self.speed.value())
+        self.future=self.ctl.submit('motion',motion_prompt=self.last_result.get('prompt'),url=p.as_uri(),name=self.current,loop=self.loop.isChecked() and self.generation_mode()!='repeat',fade=.25,speed=self.speed.value())
         self.status.setText('生成モーションを読み込み中…')
     def save_result(self):
         if not self.last_result:return

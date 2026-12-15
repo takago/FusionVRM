@@ -12,14 +12,6 @@ test('head-up display retains the full label during fade-out and remains visible
   globalThis.innerWidth=800;globalThis.innerHeight=600;
   const view=createRealtimeStatus(), hud=document.body.children[0], label=hud.children[0].children[0];
   assert.equal(hud.children.length,1); // no elapsed-time element
-  view.pose('右腕を上げている');view.update({x:400,y:200},.016);
-  assert.equal(label.textContent,'右腕を上げている');
-  view.set('listen');view.update({x:400,y:200},.016);
-  assert.equal(label.textContent,'聴いています');
-  view.set('');view.update({x:400,y:200},.016);
-  assert.equal(label.textContent,'右腕を上げている');
-  view.update(null,.016);assert.ok(!hud.classList.contains('visible'));
-  view.pose('');
   view.set('board',2);view.update({x:400,y:200},.016);
   assert.equal(label.textContent,'ボードの内容を作成中');assert.ok(hud.classList.contains('visible'));
   view.set('board',300);view.update({x:400,y:200},.016);assert.ok(hud.classList.contains('visible'));

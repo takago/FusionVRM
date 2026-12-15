@@ -1,3 +1,4 @@
+import {FootPrompt} from './foot_prompt.js';
 import {CameraDirector,automaticMode} from './camera_modes.js';
 import {FrontFollow,chestHeading} from './front_follow.js';
 import {snapshotPose} from './pose_snapshot.js';
@@ -296,6 +297,7 @@ function followFront(dt, quietMs) {
 
 let swayOptions=SWAY_DEFAULTS, lastMouseCamera=-Infinity;
 let cameraSway=0, desktopStage=false, anchorX=0, anchorY=0, avatarHeight=680;
+const footPrompt=new FootPrompt();
 const statusHUD=createRealtimeStatus();const receiveHUD=document.createElement("div");receiveHUD.id="receive-progress";const receiveText=document.createElement('span');receiveText.id='receive-text';
 const cancelButton=document.createElement('button');cancelButton.id='cancel-response';cancelButton.type='button';cancelButton.title='応答生成を中断';cancelButton.setAttribute('aria-label','応答生成を中断');cancelButton.disabled=true;cancelButton.dataset.state="off";cancelButton.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>';
 cancelButton.addEventListener('click',e=>{e.stopPropagation();if(!cancelButton.disabled)bridge?.cancelResponse();});
@@ -541,7 +543,7 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'receive_progress':strollBlocked=c.stroll_blocked!==false;if(strollBlocked)interruptStroll();touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'pose_caption':statusHUD.pose(c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'get_body_pose':return currentBodyPose();
+async function command(c){switch(c.op){case 'receive_progress':strollBlocked=c.stroll_blocked!==false;if(strollBlocked)interruptStroll();touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'get_body_pose':return currentBodyPose();
 case 'get_current_pose':return snapshotPose(vrm?.humanoid);
 case 'invalidate_idle_return':++idleReturnRevision;break;case 'motion':{
     const stream=c.piece?new MotionBuffer(c.stream_id):null;
@@ -674,6 +676,8 @@ const receiveHalf=Math.min(innerWidth/2,receiveHUD.offsetWidth/2+4);
 receiveHUD.style.left=`${Math.max(receiveHalf,Math.min(innerWidth-receiveHalf,walkMode&&statusAnchor?statusAnchor.x:desktopStage?anchorX+hudDx:innerWidth/2))}px`;
 receiveHUD.style.top=`${Math.max(20,Math.min(innerHeight-6,walkMode&&statusAnchor?statusAnchor.y+avatarHeight*.8:desktopStage?anchorY+avatarHeight/2-8+hudDy:innerHeight-8))}px`;
 }
+footPrompt.update(vrm, camera, motionId, director.first || !!msg.textContent,
+    walkMode ? stageViewport : null, framePacer.delta, receiveHUD);
 const maskStart=metrics.enabled?performance.now():0;
 if(updateMask()&&metrics.enabled){metrics.masks++;metrics.mask+=performance.now()-maskStart;}
 const sample=metrics.sample(now);if(sample)report({event:'performance',...sample});

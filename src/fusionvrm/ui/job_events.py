@@ -79,6 +79,7 @@ class JobEventDispatcher:
                 return
             try:
                 future = w.ctl.submit('motion', async_motion_job=row['id'], url=path.as_uri(),
+                                      motion_prompt=row.get('prompt'),
                                       name=result['name'], loop=False, fade=.6, speed=1.)
                 future.add_done_callback(lambda _: discard())
             except Exception:

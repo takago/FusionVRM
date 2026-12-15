@@ -35,7 +35,8 @@ def execute_motion(manager,tm,j):
             try:
                 sequence={'segments':args['segments'],'continuous':args.get('continuous',True)} if args.get('segments') is not None else {}
                 if cfg.get('stream') and args.get('play',True) and getattr(tm,'stream_submit',None):
-                    playback=MotionStream(tm.stream_submit,j.check,async_motion_job=j.id)
+                    prompt=args.get('prompt') or ' → '.join(s['text'] for s in args.get('segments') or [])
+                    playback=MotionStream(tm.stream_submit,j.check,async_motion_job=j.id,motion_prompt=prompt)
                     sequence['playback']=playback
                 r=tm.generate(args.get('prompt',''),duration,override=cfg,save=False,preview_dir=directory,initial_pose=None if args.get('play',True) else False,**sequence);break
             except RuntimeError as e:
