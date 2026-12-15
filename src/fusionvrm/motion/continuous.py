@@ -12,6 +12,7 @@ from fusionvrm.core.paths import temporary_motion_dir
 from fusionvrm.motion.idle_return import BONES
 from fusionvrm.motion.text_motion import validate_vrma
 from fusionvrm.motion.stream import MotionStream
+from fusionvrm.motion.prompt_label import PromptLabel, label_for
 
 
 def endpoint_pose(path):
@@ -115,7 +116,8 @@ class Session:
     name: str | None = None
     submitted: bool = False
     reason: str = ''
-    playing: str | None = None
+    playing: str | PromptLabel | None = None
+    display_ja: str = ''
 
 
 class ContinuousMotion:
@@ -150,7 +152,7 @@ class ContinuousMotion:
     def valid_stop(self,token):
         with self.lock:return self.active is None and self.stop_token==token
 
-    def start(self,prompt,total_duration=None,*,owner='explicit',chunk_duration=None):
+    def start(self,prompt,total_duration=None,*,owner='explicit',chunk_duration=None,display_ja=''):
         validate_repeat(prompt,total_duration)
         if chunk_duration is None:chunk_duration=float(self.cfg.get('continuous_chunk_duration',8))
         if type(chunk_duration) not in (int,float) or not math.isfinite(chunk_duration) or not 1<=chunk_duration<=10:
@@ -158,7 +160,7 @@ class ContinuousMotion:
         if not self.enabled():raise ValueError('連続生成には姿勢指定対応のARDYが必要です')
         state=self.ctl.snapshot()
         if not state.get('ready') or not state.get('model'):raise ValueError('VRMモデルが未ロードです')
-        s=Session(uuid.uuid4().hex,prompt.strip(),total_duration,owner,float(chunk_duration))
+        s=Session(uuid.uuid4().hex,prompt.strip(),total_duration,owner,float(chunk_duration),display_ja=display_ja)
         with self.lock:
             if self.closed:raise ValueError('終了処理中です')
             if self.active:
@@ -257,7 +259,7 @@ class ContinuousMotion:
         if not f.result().get('ok'):raise RuntimeError('連続モーション再生失敗')
 
         with self.lock:
-            s.playing = result.get('prompt', s.prompt)
+            s.playing = label_for(result.get('prompt', s.prompt), s.display_ja)
 
     def wait_done(self,s,actual):
         # Renderer reports actual completion; do not assume requested duration.

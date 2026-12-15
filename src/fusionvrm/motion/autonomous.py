@@ -1,6 +1,7 @@
 """Optional local-monitor -> STT -> LLM pipeline. No audio persistence."""
 from fusionvrm.core.paths import temporary_motion_dir
 from fusionvrm.motion.stream import MotionStream
+from fusionvrm.motion.prompt_label import japanese_text, label_for
 import io
 import json
 import math
@@ -55,7 +56,7 @@ def validate_decision(d,allowed):
     emotion=d.get('expression','neutral')
     intensity=float(d.get('intensity',.5))
     if not math.isfinite(intensity):raise ValueError('invalid intensity')
-    return dict(expression=emotion if emotion in allowed else 'neutral',intensity=max(0.,min(1.,intensity)),motion_description=str(d.get('motion_description') or '').strip()[:300],duration=decision_duration(d.get('duration')))
+    return dict(expression=emotion if emotion in allowed else 'neutral',intensity=max(0.,min(1.,intensity)),motion_ja=japanese_text(d.get('motion_ja')),motion_description=str(d.get('motion_description') or '').strip()[:300],duration=decision_duration(d.get('duration')))
 
 
 def decision_duration(value):
@@ -172,14 +173,17 @@ class Autonomous:
                         with self.lock:
                             if not self.motion_busy:
                                 self.last_motion=time.monotonic()
-                                self.replace(self.motions,(epoch,stamp,prompt,duration))
+                                ja=d.get('motion_ja','')
+                                expression={'happy':'笑顔','angry':'怒った表情','sad':'悲しい表情','relaxed':'穏やかな表情','surprised':'驚いた表情'}.get(d['expression'])
+                                if ja and expression:ja+='（'+expression+'）'
+                                self.replace(self.motions,(epoch,stamp,prompt,duration,ja))
                             else:self.log('動作見送り: 生成中')
                 elif a['motion_enabled']:
                     self.log('動作見送り: 再生中' if self.ctl.snapshot()['motion'] else '動作見送り: 生成間隔の制限')
             except Exception as exc:self.log('自律解析エラー: '+type(exc).__name__+' '+str(exc)[:250])
     def motion_work(self):
         while not self.closed:
-            try:epoch,stamp,prompt,duration=self.motions.get(timeout=.2)
+            try:epoch,stamp,prompt,duration,ja=self.motions.get(timeout=.2)
             except queue.Empty:continue
             if not self.valid(epoch,stamp) or self.motion_blocked() or self.ctl.snapshot()['motion'] or self.ctl.snapshot().get('motion_loading'):continue
             with self.lock:self.motion_busy=True
@@ -196,7 +200,7 @@ class Autonomous:
                         if m.get('stream'):
                             def check():
                                 if self.closed or not self.enabled or self.motion_blocked():raise RuntimeError('Motion superseded')
-                            options['playback']=MotionStream(self.ctl.submit,check,autonomous=True,auto_epoch=epoch,auto_stamp=stamp,motion_prompt=prompt)
+                            options['playback']=MotionStream(self.ctl.submit,check,autonomous=True,auto_epoch=epoch,auto_stamp=stamp,motion_prompt=label_for(prompt,ja))
                         r=self.ctl.text_motion.generate(prompt,duration,override=_motion_config(self.cfg),api_key=m['api_key'],save=False,preview_dir=temp.name,autonomous=True,**options)
                         self.log(f'VRMA 生成成功 {time.monotonic()-t:.2f}s: {prompt}')
                     except Exception as exc:
@@ -204,7 +208,7 @@ class Autonomous:
                 if r is None or r.get("streamed"):continue
                 name,p=r['name'],Path(r['path'])
                 if self.valid(epoch,stamp) and not self.motion_blocked() and not (self.ctl.snapshot()['motion'] or self.ctl.snapshot().get('motion_loading')):
-                    f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,motion_prompt=r.get('prompt') or prompt,url=p.as_uri(),name=name,loop=False,fade=.6,speed=1.)
+                    f=self.ctl.submit('motion',autonomous=True,auto_epoch=epoch,auto_stamp=stamp,motion_prompt=label_for(r.get('prompt') or prompt,ja),url=p.as_uri(),name=name,loop=False,fade=.6,speed=1.)
                     # The renderer has loaded all VRMA bytes when it acknowledges playback.
                     # Transfer ownership to the future; never delete while the loader is reading.
                     if temp is not None:

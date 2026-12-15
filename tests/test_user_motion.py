@@ -54,3 +54,27 @@ class UserMotionTest(unittest.TestCase):
             self.assertEqual(classify('右手を上げて',DEFAULTS['llm']),('motion','Raise right hand',3.))
         with patch('fusionvrm.motion.user_motion.request_json',return_value={'choices':[{'message':{'content':'{"action":"motion","motion_prompt":""}'}}]}):
             with self.assertRaises(ValueError):classify('test',DEFAULTS['llm'])
+
+
+def test_japanese_label_does_not_replace_generation_text():
+    from fusionvrm.motion.user_motion import classify_with_label
+    from fusionvrm.motion.autonomous import validate_decision, select_motion
+    import json
+    answer={'action':'motion','motion_prompt':'Wave right.','duration':3,'motion_ja':'右手を振る'}
+    with patch('fusionvrm.motion.user_motion.request_json', return_value={
+            'choices':[{'message':{'content':json.dumps(answer)}}]}) as backend:
+        decision, label = classify_with_label('手を振って',DEFAULTS['llm'])
+        assert decision == ('motion','Wave right.',3.)
+        assert label == '右手を振る' and backend.call_count==1
+    auto=validate_decision(dict(motion_description='Nod.',motion_ja='うなずく'),['neutral'])
+    assert auto['motion_ja']=='うなずく'
+    assert select_motion(auto,{'motion_api':{'enabled':True,'duration':3}})[1]=='Nod.'
+
+
+def test_fallback_uses_prompt_only():
+    import json
+    from fusionvrm.motion.prompt_label import translate_prompt
+    with patch('fusionvrm.motion.autonomous.request_json',return_value={
+            'choices':[{'message':{'content':'右手を振る'}}]}) as backend:
+        assert translate_prompt('Wave.',dict(DEFAULTS['llm'],model='test'))=='右手を振る'
+        assert json.loads(backend.call_args.args[1])['messages'][1]['content']=='Wave.'

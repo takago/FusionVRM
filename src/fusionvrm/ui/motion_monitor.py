@@ -1,6 +1,9 @@
 """On-demand visualization of the renderer's normalized VRM pose."""
 from collections import deque
 import math
+import threading
+import html
+from fusionvrm.motion.prompt_label import PromptLabel, japanese_text, translate_prompt
 import time
 
 from PySide6.QtCore import Qt, QTimer, QRectF, Signal, QSettings
@@ -155,6 +158,7 @@ class History(QWidget):
 
 class MotionMonitor(QDialog):
     arrived = Signal(object)
+    translated = Signal(str, str)
 
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
@@ -194,6 +198,9 @@ class MotionMonitor(QDialog):
         self.header = DragTitle()
         self.header.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.graph = History()
+        self.translated.connect(self.remember_translation, Qt.QueuedConnection)
+        self.translations = {}
+        self.translating = None
         self.prompt = QLabel()
         for label in (self.header, self.prompt):
             label.setTextFormat(Qt.PlainText)
@@ -268,6 +275,43 @@ class MotionMonitor(QDialog):
             self.stop_sampling()
         super().hideEvent(event)
 
+    def remember_translation(self, original, ja):
+        self.translating = None
+        if len(self.translations) >= 64:
+            self.translations.pop(next(iter(self.translations)))
+        # An unavailable backend must not trigger a new request every 100 ms.
+        self.translations[original] = (ja, time.monotonic())
+
+    def display_text(self, info):
+        if isinstance(info, PromptLabel):
+            return info.japanese, info.original
+        if not info or not isinstance(info, str):
+            return '', ''
+        if japanese_text(info):
+            return info, info
+        cached = self.translations.get(info)
+        if cached and (cached[0] or time.monotonic()-cached[1] < 30):
+            return cached[0] or info, info
+        cfg = getattr(self.parent(), 'auto_cfg', None)
+        llm = cfg.get('llm', {}) if isinstance(cfg, dict) else {}
+        if not llm.get('enabled') or not llm.get('model','').strip():
+            return info, info
+        if self.translating is None and not self.graph.compact:
+            self.translating = info
+            settings = dict(llm)
+            def translate():
+                try:
+                    text = translate_prompt(info, settings)
+                except Exception:
+                    text = ''
+                # Only cache the result. The next poll selects the active clip.
+                try:
+                    self.translated.emit(info, text)
+                except RuntimeError:
+                    pass  # Window already destroyed.
+            threading.Thread(target=translate, daemon=True).start()
+        return ('日本語に翻訳中…' if self.translating == info else info), info
+
     def poll(self):
         state = self.ctl.snapshot()
         model = state.get('model') if state.get('ready') else None
@@ -291,12 +335,15 @@ class MotionMonitor(QDialog):
             info = self.ctl.playing_prompt(ident) if ident else None
             if not info:
                 info = self.ctl.continuous_motion.playback_info(motion)
-            prompt = f'生成プロンプト　{info}' if info else ''
+            display, original = self.display_text(info)
+            prompt = f'生成プロンプト　{display}' if display else ''
             title = motion or '待機・自由動作'
             self.header.setText('直近60秒    '+title)
             if self.prompt.text() != prompt:
                 self.prompt.setText(prompt)
-                self.prompt.setToolTip(prompt)
+            tooltip = '<qt>原文　'+html.escape(original)+'</qt>' if original else ''
+            if self.prompt.toolTip() != tooltip:
+                self.prompt.setToolTip(tooltip)
         # Only one outstanding request. Never block Qt waiting for WebChannel.
         if self.pending is None:
             self.pending = self.ctl.submit('get_body_pose')

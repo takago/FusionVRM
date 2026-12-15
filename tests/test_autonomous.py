@@ -91,7 +91,7 @@ class TestAutonomous(unittest.TestCase):
             with self.subTest(stale=stale):
                 a=Autonomous.__new__(Autonomous);a.closed=False;a.lock=threading.RLock();a.motion_busy=False
                 a.cfg={**DEFAULTS,'motion_api':{**DEFAULTS['motion_api'],'enabled':True,'engine':'ardy'}}
-                a.motions=queue.Queue();a.motions.put((1,0.,'wave',2.));a.log=lambda _:None
+                a.motions=queue.Queue();a.motions.put((1,0.,'wave',2.,''));a.log=lambda _:None
                 files=[];submitted=[]
                 a.valid=lambda *_:not (stale and files)
                 def generate(prompt,duration,**kw):
@@ -113,7 +113,7 @@ class TestAutonomous(unittest.TestCase):
         from fusionvrm.motion.autonomous import Autonomous
         a=Autonomous.__new__(Autonomous);a.closed=False;a.lock=threading.RLock();a.motion_busy=False
         a.cfg={**DEFAULTS,'autonomous':{**DEFAULTS['autonomous'],'generate_motion':False},'motion_api':{**DEFAULTS['motion_api'],'enabled':True}}
-        a.motions=queue.Queue();a.motions.put((1,0.,'wave',None));a.log=Mock();a.valid=lambda *_:True
+        a.motions=queue.Queue();a.motions.put((1,0.,'wave',None,''));a.log=Mock();a.valid=lambda *_:True
         def fail(*args,**kwargs):
             a.closed=True
             raise RuntimeError('server unavailable')
