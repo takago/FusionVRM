@@ -119,6 +119,7 @@ class Session:
     reason: str = ''
     trace: MusicLog | None = None
     dance: Dance | None = None
+    playing: tuple | None = None
 
 
 class ContinuousMotion:
@@ -132,6 +133,14 @@ class ContinuousMotion:
 
     def running(self):
         with self.lock:return self.active is not None
+
+    def playback_info(self, name):
+        """Only expose the acknowledged clip, never its prefetched successor."""
+        with self.lock:
+            s = self.active
+            if s and name and s.name == name and not s.done.is_set():
+                return s.playing
+        return None
 
     def valid(self, token):
         with self.lock:return self.active is not None and self.active.token==token and not self.active.cancel.is_set()
@@ -234,7 +243,7 @@ class ContinuousMotion:
             if s.trace:
                 s.trace.generated(result,next_pose,actual)
                 self.check(s)
-            return directory,result,next_pose,actual
+            return directory,dict(result, dance_decision=decision),next_pose,actual
         except BaseException:
             directory.cleanup();raise
 
@@ -243,6 +252,7 @@ class ContinuousMotion:
         try:
             with self.lock:
                 if not self.valid(s.token):raise InterruptedError()
+                s.playing=None
                 s.name=result['name'];s.done.clear();s.reason=''
             f=self.ctl.submit('motion',continuous_motion_token=s.token,url=Path(result['path']).as_uri(),name=result['name'],loop=False,fade=.25,speed=1.)
         except BaseException:
@@ -256,6 +266,9 @@ class ContinuousMotion:
             s.cancel.wait(.05)
         self.check(s)
         if not f.result().get('ok'):raise RuntimeError('連続モーション再生失敗')
+
+        with self.lock:
+            s.playing = (result.get('prompt', s.prompt), result.get('dance_decision'))
 
     def wait_done(self,s,actual):
         # Renderer reports actual completion; do not assume requested duration.

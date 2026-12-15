@@ -173,6 +173,10 @@ class Window(QWebEngineView):
         fr.addSeparator()
         a=fr.addAction('ステージモード（Stage Mode）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
         a=fr.addAction('自由散歩');a.setCheckable(True);a.setChecked(stroll_options(self.config.get('stage_options'))['stroll']);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_stroll_enabled)
+        front = fr.addAction('カメラをゆっくり正面へ回り込ませる')
+        front.setCheckable(True)
+        front.setChecked(bool(self.config.get('front_follow', False)))
+        front.toggled.connect(lambda on: self.set_desktop_option('front_follow', on))
         fr.addAction('カメラの自動ヨー揺らぎ…',self.open_sway_settings)
         fr.addAction('散歩設定…',self.open_stroll_settings).setEnabled(self.desktop_stage)
         a=fr.addAction('デスクトップ：ジョイパッド操作');a.setCheckable(True);a.setChecked(self.config.get('desktop_gamepad',True));a.toggled.connect(lambda on:self.set_desktop_option('desktop_gamepad',on))
@@ -191,6 +195,7 @@ class Window(QWebEngineView):
         self.populate_board_menu(m.addMenu('ボード表示'))
         chat=getattr(self,'text_input',None)
         a=m.addAction('チャット表示');a.setCheckable(True);a.setChecked(bool(chat and chat.isVisible()));a.triggered.connect(self.toggle_stage_chat)
+        m.addAction('モーションモニター…', self.open_motion_monitor)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
         settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('VRM-Motion-API設定…',lambda:self.open_backend_settings('motion'));settings.addAction('姿勢復元設定…',self.open_pose_recovery_settings)
         video_settings=board_settings()
@@ -648,7 +653,7 @@ class Window(QWebEngineView):
     def send_view(self, *, recenter=False):
         area=self.stage_area()
         projection=self.avatar_anchor+self._projection_offset
-        self.ctl.submit('view',camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=projection.x()-self.x(),anchor_y=projection.y()-self.y(),avatar_height=self.avatar_height)
+        self.ctl.submit('view',front_follow=bool(self.config.get('front_follow', False)),camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=projection.x()-self.x(),anchor_y=projection.y()-self.y(),avatar_height=self.avatar_height)
     def set_stroll_enabled(self,on):
         self.config['stage_options']={**lighting_options(self.config),**stroll_options(self.config.get('stage_options')),'stroll':bool(on)}
         self.send_view();self.save_view();self.refresh_feedback()
@@ -996,6 +1001,10 @@ class Window(QWebEngineView):
         if self.realtime_dialog and self.realtime_dialog.transport:return
         if self.lipsync_test is None:self.lipsync_test=LipSyncTest(self.ctl,self)
         show_dialog(self.lipsync_test)
+    def open_motion_monitor(self):
+        from fusionvrm.ui.motion_monitor import MotionMonitor
+        show_dialog(cached_dialog(self, 'motion_monitor', lambda: MotionMonitor(self.ctl, self)))
+
     def open_motion_test(self):
         if self.motion_test is None:self.motion_test=MotionTest(self.ctl,self)
         self.motion_test.refresh();show_dialog(self.motion_test)
