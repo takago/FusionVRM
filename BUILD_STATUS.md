@@ -1,3 +1,7 @@
+## v0.38.0 — StudioビデオのSRT送信
+
+WebSocket/SRT切替，SRT送信先・ソース名・FPS・出力解像度・エンコーダ・latency設定を追加しました．映像送信と姿勢取得を独立させ，SRT送信を停止時に解放します．既存EngineのSRT受信APIを利用します．SRTループバックを含む30件の関連テストが通過しました．Qt実画面・物理カメラ・NVENC実機・Engine GPUとの接続は未検証です．レンダラーの再ビルドは行っていません．makeで再構築してください．
+
 ## v0.37.3 — カメラWebSocketのBearer認証
 
 HTTPと同じAPIキーを接続時のAuthorizationヘッダで送信します．接続後のJSON認証は廃止しました．VRM-Motion-Engine v0.10.2以降と，必要に応じて汎用WebSocket転送対応のGatewayを使用します．実機の映像処理は要確認です．

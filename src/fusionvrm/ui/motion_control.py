@@ -1,4 +1,5 @@
 """Floating Studio controls; closing the window never stops a running job."""
+import json
 import shutil
 import threading
 import time
@@ -6,8 +7,10 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QTabWidget,
     QWidget, QLabel, QPlainTextEdit, QComboBox, QPushButton, QDoubleSpinBox,
-    QSpinBox, QFileDialog, QMessageBox)
-from fusionvrm.core.paths import temporary_motion_dir
+    QSpinBox, QLineEdit, QFileDialog, QMessageBox)
+from fusionvrm.core.paths import CONFIG_DIR, temporary_motion_dir
+from fusionvrm.core.config_store import write_config
+from fusionvrm.motion.srt_sender import SRTSender, RESOLUTIONS, srt_url
 from fusionvrm.motion.direct_control import (DirectAPI, Cancelled, read_audio,
     camera_frames, video_frames, capture)
 from fusionvrm.motion.stream import MotionStream
@@ -23,7 +26,7 @@ class MotionControl(QDialog):
         super().__init__(owner, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.owner=owner;self.ctl=owner.ctl;self.job=None;self.last=None
         self.temp=temporary_motion_dir(prefix='fusionvrm-studio-')
-        self.setWindowTitle('Motion Control — ユーザ制御');self.resize(460,350)
+        self.setWindowTitle('Motion Control — ユーザ制御');self.resize(500,440)
         layout=QVBoxLayout(self);layout.setSpacing(10)
         title=QLabel('入力方式を選んでキャラクターを動かします．');title.setWordWrap(True);layout.addWidget(title)
         self.tabs=QTabWidget();layout.addWidget(self.tabs)
@@ -40,7 +43,30 @@ class MotionControl(QDialog):
         self.video_page=QWidget();v=QVBoxLayout(self.video_page)
         hint=QLabel('映像の姿勢をキャラクターに反映します．停止後に録画VRMAを保存できます（最大5分）．');hint.setWordWrap(True);v.addWidget(hint)
         row=QHBoxLayout();row.addWidget(QLabel('カメラ'));self.camera=QComboBox();row.addWidget(self.camera,1);v.addLayout(row)
-        row=QHBoxLayout();row.addWidget(QLabel('送信FPS'));self.fps=QSpinBox();self.fps.setRange(5,30);self.fps.setValue(10);row.addWidget(self.fps);row.addStretch();v.addLayout(row)
+        self.video_settings_path=CONFIG_DIR/'studio-video.json'
+        try:
+            self.video_config=json.loads(self.video_settings_path.read_text(encoding='utf-8'))
+            if not isinstance(self.video_config,dict):self.video_config={}
+        except (OSError,ValueError):self.video_config={}
+        form=QFormLayout();v.addLayout(form)
+        self.transport=QComboBox();self.transport.addItem('WebSocket（JPEG）','ws');self.transport.addItem('SRT（直接送信）','srt');form.addRow('伝送方式',self.transport)
+        self.fps=QSpinBox();self.fps.setRange(5,30);form.addRow('送信FPS',self.fps)
+        self.srt_fields=QWidget();srt_form=QFormLayout(self.srt_fields);srt_form.setContentsMargins(0,0,0,0)
+        self.srt_target=QLineEdit();self.srt_target.setPlaceholderText('srt://サーバのIP:9001');self.srt_target.setText(str(self.video_config.get('srt_url','')));srt_form.addRow('SRT送信先',self.srt_target)
+        self.srt_source=QLineEdit(str(self.video_config.get('srt_source','camera')));srt_form.addRow('受信ソース名',self.srt_source)
+        self.srt_encoder=QComboBox();self.srt_encoder.addItem('Auto（NVENC優先）','auto');self.srt_encoder.addItem('H.264 NVENC','nvenc');self.srt_encoder.addItem('H.264 CPU（libx264）','cpu');self.srt_encoder.setCurrentIndex(max(0,self.srt_encoder.findData(self.video_config.get('encoder','auto'))));srt_form.addRow('エンコーダ',self.srt_encoder)
+        self.srt_resolution=QComboBox()
+        for w,h in RESOLUTIONS:self.srt_resolution.addItem(f'{w} × {h}',f'{w}x{h}')
+        self.srt_resolution.setCurrentIndex(max(0,self.srt_resolution.findData(self.video_config.get('resolution','1280x720'))));srt_form.addRow('映像解像度',self.srt_resolution)
+        self.srt_latency=QSpinBox();self.srt_latency.setRange(20,2000);self.srt_latency.setSuffix(' ms');self.srt_latency.setValue(self.video_int('latency',120,20,2000));srt_form.addRow('SRT latency',self.srt_latency)
+        v.addWidget(self.srt_fields)
+        self.transport_hint=QLabel();self.transport_hint.setWordWrap(True);v.addWidget(self.transport_hint)
+        self._video_mode=None
+        self.transport.setCurrentIndex(max(0,self.transport.findData(self.video_config.get('transport','ws'))));self.transport_changed()
+        self.transport.currentIndexChanged.connect(self.transport_changed)
+        self.fps.valueChanged.connect(self.save_video_settings)
+        self.srt_target.editingFinished.connect(self.save_video_settings);self.srt_source.editingFinished.connect(self.save_video_settings)
+        self.srt_encoder.currentIndexChanged.connect(self.save_video_settings);self.srt_resolution.currentIndexChanged.connect(self.save_video_settings);self.srt_latency.valueChanged.connect(self.save_video_settings)
         row=QHBoxLayout();self.video_start=QPushButton('カメラ開始');self.video_start.clicked.connect(self.start_camera);row.addWidget(self.video_start);self.video_file=QPushButton('動画ファイル…');self.video_file.clicked.connect(self.start_video_file);row.addWidget(self.video_file);v.addLayout(row)
         self.refresh_devices=QPushButton('入力機器を更新');self.refresh_devices.clicked.connect(self.devices);v.addWidget(self.refresh_devices);v.addStretch();self.tabs.addTab(self.video_page,'ビデオ')
         self.status=QLabel('待機中');self.status.setTextFormat(Qt.TextFormat.PlainText);self.status.setWordWrap(True);layout.addWidget(self.status)
@@ -48,6 +74,42 @@ class MotionControl(QDialog):
         for button in self.findChildren(QPushButton):button.setAutoDefault(False);button.setDefault(False)
         self.progress.connect(self.on_progress);self.completed.connect(self.on_completed);self.produced.connect(self.on_produced)
         self.devices();self.sync()
+
+    def video_int(self,key,default,lo,hi):
+        try:return max(lo,min(hi,int(self.video_config.get(key,default))))
+        except (ValueError,TypeError):return default
+
+    def transport_changed(self,*_):
+        if self._video_mode:self.video_config[self._video_mode+'_fps']=self.fps.value()
+        mode=self.transport.currentData();self._video_mode=mode
+        self.fps.blockSignals(True)
+        self.fps.setValue(self.video_int(mode+'_fps',30 if mode=='srt' else 10,5,30))
+        self.fps.blockSignals(False)
+        self.srt_fields.setVisible(mode=='srt')
+        self.transport_hint.setText('映像はSRTで直接送信し，姿勢・録画は従来のAPIから取得します．' if mode=='srt' else 'JPEG画像を既存のAPI接続先へ送信します．')
+        if hasattr(self,'status'):self.save_video_settings()
+
+    def save_video_settings(self,*_):
+        mode=self.transport.currentData()
+        self.video_config.update(transport=mode,srt_url=self.srt_target.text().strip(),
+            srt_source=self.srt_source.text().strip(),encoder=self.srt_encoder.currentData(),
+            resolution=self.srt_resolution.currentData(),latency=self.srt_latency.value())
+        self.video_config[mode+'_fps']=self.fps.value()
+        try:write_config(self.video_settings_path,self.video_config)
+        except OSError:
+            if hasattr(self,'status'):self.status.setText('映像設定を保存できませんでした．')
+
+    def video_args(self):
+        self.save_video_settings()
+        mode=self.transport.currentData();args={'fps':self.fps.value(),'transport':mode}
+        if mode=='srt':
+            url=self.srt_target.text().strip();latency=self.srt_latency.value()
+            srt_url(url,latency)
+            source=self.srt_source.text().strip()
+            if not source or source=='browser-camera':raise ValueError('SRT受信ソース名を指定してください．（初期値 camera）')
+            args.update(srt_url=url,latency=latency,source=source,encoder=self.srt_encoder.currentData(),
+                resolution=tuple(map(int,self.srt_resolution.currentData().split('x'))))
+        return args
 
     def devices(self):
         self.refresh_voice_settings()
@@ -72,7 +134,7 @@ class MotionControl(QDialog):
     def sync(self):
         busy=self.job is not None
         for w in (self.prompt,self.duration,self.text_start,self.record,self.voice_file,
-                  self.camera,self.fps,self.video_file,self.refresh_devices):w.setEnabled(not busy)
+                  self.camera,self.fps,self.video_file,self.refresh_devices,self.transport,self.srt_fields):w.setEnabled(not busy)
         self.video_start.setEnabled(not busy and bool(self.camera.currentData()))
         self.stop_button.setEnabled(busy or bool(self.ctl.snapshot().get('motion')) or self.last is not None)
         self.replay.setEnabled(not busy and self.last is not None);self.save.setEnabled(not busy and self.last is not None)
@@ -135,14 +197,24 @@ class MotionControl(QDialog):
                         result=from_voice(read_audio(args['path']),Path(args['path']).name)
                         if not result:raise ValueError('動作指示を認識できませんでした．')
                 else:
-                    fps=args['fps'];frames=camera_frames(args['device'],check) if kind=='camera' else video_frames(args['path'],fps,check)
-                    notify('映像キャプチャ接続中…')
+                    fps=args['fps'];sender=None;source='browser-camera';frames=None
+                    if args.get('transport')=='srt':
+                        notify('SRTエンコーダの確認中…')
+                        inputs={'frames_factory':lambda stop_check:camera_frames(args['device'],stop_check)} if kind=='camera' else {'path':args['path']}
+                        sender=SRTSender(url=args['srt_url'],latency_ms=args['latency'],encoder=args['encoder'],
+                            resolution=args['resolution'],fps=fps,**inputs)
+                        sender.prepare();check();source=args['source']
+                        notify('SRT接続中…（'+('NVENC' if sender.encoder=='nvenc' else 'CPU H.264')+'）')
+                    else:
+                        frames=camera_frames(args['device'],check) if kind=='camera' else video_frames(args['path'],fps,check)
+                        notify('映像キャプチャ接続中…')
                     def pose(s):
                         if not job['finish'].is_set():
                             try:send('capture_pose',rotations=s['rotations'],root=s.get('root'))
                             except RuntimeError:
                                 if not job['finish'].is_set():raise
-                    data=capture(api,'browser-camera',fps,frames,job['finish'],check,pose,notify);check()
+                    if job['finish'].is_set():raise Cancelled('停止しました．')
+                    data=capture(api,source,fps,frames,job['finish'],check,pose,notify,sender=sender);check()
                     if data:
                         validate_vrma(data);path=Path(self.temp.name)/f'capture-{token}.vrma';path.write_bytes(data)
                         result={'path':str(path),'name':path.stem,'prompt':'ビデオキャプチャ'}
@@ -165,10 +237,14 @@ class MotionControl(QDialog):
         if path:self.begin('audio',path=path)
     def start_camera(self):
         device=self.camera.currentData()
-        if device:self.begin('camera',device=device,fps=self.fps.value())
+        if device:
+            try:self.begin('camera',device=device,**self.video_args())
+            except ValueError as exc:self.status.setText(str(exc))
     def start_video_file(self):
         path,_=QFileDialog.getOpenFileName(self,'動画ファイル','','動画 (*.mp4 *.mkv *.mov *.avi *.webm *.m4v)')
-        if path:self.begin('video',path=path,fps=self.fps.value())
+        if path:
+            try:self.begin('video',path=path,**self.video_args())
+            except ValueError as exc:self.status.setText(str(exc))
 
     @Slot(object,str)
     def on_progress(self,job,text):

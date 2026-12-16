@@ -1,6 +1,6 @@
-# Studio Mode（v0.37.3 開発版）
+# Studio Mode（v0.38.0 開発版）
 
-旧Stage ModeをStudio Modeに名称変更しました．内部の`walk_mode`，`stage_options`，設定ファイルのキー名は互換性のため維持しています．ビデオ入力にはWebSocketのBearer認証に対応したVRM-Motion-Engine v0.10.2以降が必要です．Gateway経由の場合はバックエンドキーによる汎用WebSocket転送対応版を使用してください．カメラ接続時にHTTPと同じAuthorizationヘッダを送信し，接続後にAPIキーをJSONで送信しません．
+旧Stage ModeをStudio Modeに名称変更しました．内部の`walk_mode`，`stage_options`，設定ファイルのキー名は互換性のため維持しています．WebSocketビデオ入力にはBearer認証に対応したVRM-Motion-Engine v0.10.2以降が必要です．Gateway経由の場合はバックエンドキーによる汎用WebSocket転送対応版を使用してください．カメラ接続時にHTTPと同じAuthorizationヘッダを送信し，接続後にAPIキーをJSONで送信しません．
 
 ## 使用方法
 
@@ -14,11 +14,29 @@
 |---|---|---|
 | テキスト | 指示，動作時間，生成して再生 | `/v1/motions/generations`（既存のストリーム設定を利用） |
 | 音声 | 音声制御開始 → 発話 → 自動生成（繰り返し），または音声ファイル | `/v1/motions/voice/prepare` → `/v1/motions/generations` |
-| ビデオ | カメラ開始，または動画ファイル | `/v1/motions/captures` → Camera WebSocket／Pose API／録画VRMA |
+| ビデオ | カメラ開始，または動画ファイル | `/v1/motions/captures` → SRTまたはCamera WebSocket／Pose API／録画VRMA |
 
 音声制御は一度開始すると停止するまで繰り返します．v0.37.2ではAgent制御と同じAudioIO，AEC3，固定マイクゲイン，VoxLock，ChatCaptureを使用します．マイクとスピーカーはリアルタイムチャット設定と共通です．設定を変更するときはAgent制御に戻り，リアルタイムチャット設定から変更してください．AEC3やVoxLockを有効にしている場合はUser制御でも有効です（登録音声がない場合は開始せずエラーを表示）．入力先は排他的に選択し，User制御の音声は対話サーバへ送信しません．ローカルSilero VADはリアルタイムチャットの閾値・発話開始時間・発話終了時間・発話前保持時間を共用します（実装がGateway VADと異なるため判定は完全一致しません）．1発話最大約30秒，音声ファイルは16 MiB以下です．音声認識・生成中は共通入力処理をミュートし，完了後に古い音声を破棄して発話待機へ戻ります．VoxLockを発話ごとに再起動しません．待機中の無音は送信しません．停止時は音声処理を終了し，マイクを解放します．Sileroモデルが未取得の場合は `make` または音声連動設定から取得してください．動作の解釈にはEngine側の音声認識とLLMが使われますが，FusionVRMの対話エージェントには送信しません．テキストは入力をそのまま生成APIへ送ります．音声ファイル入力はマイクを経由しないためAEC3・VoxLockの対象外です．
 
-動画ファイルには`ffmpeg`が必要です（Ubuntu: `sudo apt install ffmpeg`）．映像はJPEGをACKごとに送信し，姿勢を逐次取得してVRMに適用します．初期送信設定は10 FPSで，実効速度はサーバ・ネットワーク性能に依存します．動画入力は映像フレームの処理用で，音声は送信しません．録画は最大300秒，空間移動は無効にしています．サーバ側で他のキャプチャが実行中なら開始しません．
+### ビデオの伝送方式（v0.38.0）
+
+Motion ControlのビデオタブでWebSocket（JPEG）またはSRT（直接送信）を選択します．従来互換のため初期値はWebSocket（10 FPS）です．SRTの初期値は30 FPS，1280 × 720，120 ms，Autoエンコーダです．それぞれのFPSとSRT設定は `studio-video.json` に保存します．
+
+SRTでは映像だけをFFmpegでH.264/MPEG-TSに変換し，Engineへ直接送信します．API認証・姿勢取得・録画は従来のHTTP APIを使用するので，Gateway経由でも構いません．姿勢取得のHTTP待ちとは独立して送信します．送信FPSとサーバの姿勢推論FPSを表示します．AutoはNVENCの試験エンコードに失敗した場合にlibx264を試します．カメラは既存のVision用カメラワーカーを再利用し，ローカルIPCではJPEGを使用します（Visionとの同時使用は行いません）．出力解像度はFFmpegで調整するため，元画像より高い解像度を選んでも撮影時の情報量は増えません．動画ファイルはFFmpegで直接読み込み，実時間速度で送信します．
+
+Engineの `.env` で既存のSRT受信を有効にします（同じキーの重複追加は不要）．
+
+```dotenv
+VIDEO_ENABLED=1
+VIDEO_TO_VRMA_URL=http://video-to-vrma:28004
+CAPTURE_BIND_IP=0.0.0.0
+CAPTURE_SRT_PORT=9001
+CAPTURE_SOURCES='{"camera":"srt://0.0.0.0:9001?mode=listener&latency=120000"}'
+```
+
+`make up-all` で反映してください．可能なら `CAPTURE_BIND_IP` をLAN側のIPに限定し，UDPポートへの接続元をファイアウォールで制限してください．SRT映像はHTTPのBearer認証の対象外です．暗号化を使う場合は両端でSRTのpassphrase/pbkeylenを一致させます．FusionVRMのSRT送信先には `srt://サーバIP:9001` を入力し，受信ソース名は `camera` にします．SRT URLのmodeとlatencyは画面設定を優先します．
+
+SRTと動画ファイル入力にはFFmpegが必要です（Ubuntu: `sudo apt install ffmpeg`）．音声は送信しません．録画は最大300秒，空間移動は無効です．サーバ側で他のキャプチャが実行中なら開始しません．実効FPSはカメラ・エンコード・ネットワーク・推論性能に依存します．WebSocketは従来どおりJPEGをACKごとに送信します．
 
 生成または録画の終了後，前回のVRMAを再生・保存できます．ビデオの停止ボタンは録画終了処理も行います．モードを抜ける・ジョイパッドで直接移動する・アプリを隠す場合は処理を取り消します．取り消した録画を保存する場合はEngine側で残っている録画を確認してください．強制終了・通信断ではサーバの停止要求が届かない場合があります（Engine WebUIから停止できます）．
 
@@ -28,7 +46,7 @@ Agent制御に戻すと元のAIモーション有効状態に復帰します．�
 
 ## 開発版の検証
 
-- Pythonの構文検査，既存と追加のChromium操作バー回帰テスト，Voice/Capture模擬通信，カメラIPCのテストを実施しました．
+- v0.38.0ではSRTループバック（模擬JPEGカメラ・動画ファイル），エンコーダ選択，セッション停止，既存のStudio/カメラIPC/音声VADの計30件のテストが通過しました．
 - 依存パッケージの制約により，この配布物のレンダラーは再ビルドしていません．`make`を実行してから`make run`で起動してください．
 - Qtの実ウィンドウ，実マイク，実カメラ，サーバGPU，VRMの実描画と映像遅延は実機で確認が必要です．
 

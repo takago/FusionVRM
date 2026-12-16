@@ -155,10 +155,12 @@ def video_frames(path, fps, check):
         p.stdout.close()
 
 
-def capture(api, source, fps, frames, finish, check, pose, status):
+def capture(api, source, fps, frames, finish, check, pose, status, *, sender=None):
     """Own only a session created here. Never stop another client's capture."""
     health=api.json('/captures/health')
     if not health.get('ready'):raise RuntimeError('Videoバックエンドが準備できていません．')
+    if sender is not None and health.get('sources') is not None and source not in health['sources']:
+        raise ValueError('Motion Engineに指定したSRTソースがありません．CAPTURE_SOURCESを確認してください．')
     current=api.json('/captures/current')
     if current and current.get('state') in ('waiting','running'):
         raise RuntimeError('サーバで別のキャプチャが実行中です．')
@@ -169,20 +171,39 @@ def capture(api, source, fps, frames, finish, check, pose, status):
     if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):
         raise ValueError('キャプチャIDが不正です．')
     suffix='/captures/'+ident
-    last_status=0.
+    last_status=0.;last_frame=None
     def follow():
-        nonlocal last_status
+        nonlocal last_status,last_frame
         check()
         s=api.json(suffix+'/pose',timeout=5)
         check()
-        if not finish.is_set() and s.get('rotations'):pose(s)
+        n=s.get('frames')
+        if not finish.is_set() and s.get('rotations') and (sender is None or n is None or n!=last_frame):
+            pose(s);last_frame=n
         if time.monotonic()-last_status>=.5:
-            last_status=time.monotonic();status(f"映像処理中：姿勢 {s.get('frames',0)} フレーム")
+            last_status=time.monotonic()
+            if sender is not None:
+                label='SRT接続・映像待機中' if s.get('state')=='waiting' else 'SRT映像処理中'
+                status(f"{label}：送信 {sender.sent_fps:.1f} FPS / 姿勢 {float(s.get('fps') or 0):.1f} FPS（{s.get('frames',0)} フレーム）")
+            else:status(f"映像処理中：姿勢 {s.get('frames',0)} フレーム")
         if s.get('state')=='failed':raise RuntimeError('サーバの映像処理に失敗しました．')
         return s.get('state') in ('waiting','running')
     try:
         check()
-        if frames is not None:
+        if sender is not None:
+            if not finish.is_set():
+                sender.start()
+                tail_deadline=None
+                while not finish.is_set():
+                    check();sender.raise_if_failed()
+                    if not follow():break
+                    if sender.done.is_set():
+                        sender.raise_if_failed()
+                        # Allow the SRT receiver to consume the last buffered file frames.
+                        if tail_deadline is None:tail_deadline=time.monotonic()+max(.5,sender.latency_ms/1000+.3)
+                        if time.monotonic()>=tail_deadline:break
+                    finish.wait(1/fps)
+        elif frames is not None:
             with api.camera_socket(ident) as ws:
                 if json.loads(ws.recv(timeout=6)).get('type')!='ready':raise RuntimeError('カメラ認証に失敗しました．')
                 for jpeg in frames:
@@ -197,6 +218,7 @@ def capture(api, source, fps, frames, finish, check, pose, status):
             while not finish.is_set() and follow():finish.wait(1/fps)
     finally:
         try:
+            if sender is not None:sender.close()
             if frames is not None:frames.close()
         finally:
             api.json(suffix+'/stop',method='POST',timeout=10)
