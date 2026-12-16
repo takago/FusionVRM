@@ -122,3 +122,16 @@ def test_camera_real_websocket_bearer_and_binary(monkeypatch):
         finally:
             server.shutdown()
             worker.join(timeout=3)
+
+@pytest.mark.parametrize('source', ['browser-camera','camera'])
+@pytest.mark.parametrize('root_motion', [False,True])
+def test_capture_root_motion_option(source, root_motion):
+    api=Mock();ident='c'*32;prefix='/captures/'+ident
+    api.json.side_effect=[{'ready':True},None,{'id':ident},{'state':'finished'}, {}, {'recorded':True}]
+    api.request.return_value=b'vrma'
+    assert capture(api,source,30,None,threading.Event(),lambda:None,Mock(),Mock(),root_motion=root_motion)==b'vrma'
+    body=api.json.call_args_list[2].kwargs['body']
+    assert body['root_motion'] is root_motion
+    assert body['source']==source
+    assert body['record'] is True
+    api.json.assert_any_call(prefix+'/stop',method='POST',timeout=10)

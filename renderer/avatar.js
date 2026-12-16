@@ -24,6 +24,7 @@ import {HorizontalCameraFollow} from './camera_follow.js';
 import {idlePose} from './idle.js';
 import {capturePose,restorePose,blendPose} from './pose_transition.js';
 import {CaptureInterpolation} from './capture_interpolation.js';
+import {captureRootBasis,applyCaptureRoot} from './capture_root_motion.js';
 import {fromNormalizedPose,classifyStanding} from './pose_constraints.js';
 let idleReturnRevision=0;
 import * as THREE from 'three';
@@ -37,9 +38,14 @@ const avatarRoot=new THREE.Group();scene.add(avatarRoot);
 const ambientLight=new THREE.HemisphereLight(0xffffff,0x777788,2);scene.add(ambientLight);const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(2,4,3);scene.add(light);
 let streamBuffer=null;
 let vrm,mixer,action,bridge,modelGeneration=0,motionGeneration=0,scale=1,frameHeight=1.7,center=new THREE.Vector3(0,.85,0),mouth=0,mouthTarget=0,lastAudio=0,expression={},gaze=[0,0],blinkAt=3,blinkStart=-10,auto=true;
-let captureRest=null,captureToken=null;
+let captureRest=null,captureToken=null,captureBasis=null;
 const captureInterpolation=new CaptureInterpolation();
-function clearCapturePose(){captureRest=null;captureToken=null;captureInterpolation.reset();}
+function clearCapturePose(){captureRest=null;captureToken=null;captureBasis=null;captureInterpolation.reset();}
+function applyLiveCapture(now){
+    const pose=captureInterpolation.apply(now);
+    if(pose)applyCaptureRoot(avatarRoot,captureBasis,captureInterpolation.horizontal.output);
+    return pose;
+}
 let walkMode=false, walker=null, motionHipRest=null, motionNotify=true, heldPose=null, motionId=null, sampledPose=null;
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(1000,1000),new THREE.MeshBasicMaterial({visible:false,side:THREE.DoubleSide}));
 floor.rotation.x=-Math.PI/2;scene.add(floor);floor.updateMatrixWorld(true);
@@ -556,14 +562,16 @@ case 'capture_pose':{
     if(!vrm||!walkMode||!c.rotations||typeof c.rotations!=='object')return false;
     if(captureToken!==c.direct_motion_token){
         await command({op:'stop'});captureToken=c.direct_motion_token;gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];
-        idleAction?.stop();vrm.humanoid.resetNormalizedPose();captureRest=vrm.humanoid.getNormalizedBoneNode('hips')?.position.clone();
+        idleAction?.stop();vrm.humanoid.resetNormalizedPose();const hip=vrm.humanoid.getNormalizedBoneNode('hips');captureRest=hip?.position.clone();
+        captureBasis=c.root_motion===true&&hip?captureRootBasis(avatarRoot,hip,THREE.Vector3):null;
     }
     if(walker||action)return false;
     const now=performance.now();
     if(captureInterpolation.receive(vrm.humanoid,c.rotations,c.root,captureRest,now,{
         enabled:c.interpolate!==false,frame:c.frame,switches:c.person_switches,
+        rootMotion:!!captureBasis,rootScale:c.root_scale,
     })){
-        heldPose=captureInterpolation.apply(now);idleBlend=0;framePacer.invalidate();
+        heldPose=applyLiveCapture(now);idleBlend=0;framePacer.invalidate();
     }
     return true;
 }
@@ -612,7 +620,7 @@ function renderAvatar(){
     renderer.render(scene,camera);
 }
 function notifyFootstep(){bridge?.stageAction('footstep',String(stageSettings.footstepVolume));}
-function tick(now=performance.now()){requestAnimationFrame(tick);if(metrics.enabled)metrics.ticks++;const dt=Math.min(clock.getDelta(),.05);time+=dt;updateStageInput(dt);updateCameraMove();updateStroll();if(vrm){if(idleAction){if(!action&&!walker&&!heldPose&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!walker&&!action&&heldPose){if(captureToken!==null&&captureInterpolation.target)heldPose=captureInterpolation.apply(now);else restorePose(heldPose);}else if(!walker&&!action&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'?1:0;
+function tick(now=performance.now()){requestAnimationFrame(tick);if(metrics.enabled)metrics.ticks++;const dt=Math.min(clock.getDelta(),.05);time+=dt;updateStageInput(dt);updateCameraMove();updateStroll();if(vrm){if(idleAction){if(!action&&!walker&&!heldPose&&idleMode==="custom"&&auto){if(!idleAction.isRunning())idleAction.reset().play();}else if(idleAction.isRunning())idleAction.stop();}if(!walker&&!action&&heldPose){if(captureToken!==null&&captureInterpolation.target)heldPose=applyLiveCapture(now);else restorePose(heldPose);}else if(!walker&&!action&&!idleAction?.isRunning()){vrm.humanoid.resetNormalizedPose();const leftRest=armRestZ('left'),rightRest=armRestZ('right');bone('leftUpperArm',0,0,leftRest);bone('rightUpperArm',0,0,rightRest);const idleTarget=auto&&idleMode==='natural'?1:0;
 idleBlend+=(idleTarget-idleBlend)*Math.min(1,dt*3);
 const p=idlePose(time,idleStrength*idleBlend,idlePhase);
 

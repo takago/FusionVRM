@@ -83,3 +83,32 @@ test('missing bones retain target, malformed quaternion ignored, no overshoot af
     s.receive(humanoid,{hips:yaw(20)},null,rest,120);s.apply(200);near(angle(arm.quaternion),80);near(angle(hips.quaternion),20);
     s.apply(1000);near(angle(hips.quaternion),20);send(40,1000);assert.equal(s.duration,80);s.apply(1040);near(angle(hips.quaternion),30);
 });
+
+test('root motion off preserves horizontal hips and avatar offset, but vertical motion still works',()=>{
+    const {s,hips,send}=setup();send(0,0,{},[3,.95,4]);send(40,80,{},[4,1.15,5]);s.apply(160);
+    near(hips.position.x,0);near(hips.position.z,0);near(hips.position.y,1.15);assert.deepEqual(s.horizontal.output,[0,0]);
+});
+test('horizontal movement and pose share the interpolation clock, with a relative anchor and scale',()=>{
+    const {s,hips,send}=setup(),opts={rootMotion:true,rootScale:2};
+    send(0,0,opts,[2,.95,3]);s.apply(0);assert.deepEqual(s.horizontal.output,[0,0]);
+    send(80,80,opts,[2.12,1.15,2.92]);s.apply(120);
+    near(s.horizontal.output[0],.12);near(s.horizontal.output[1],-.08);near(angle(hips.quaternion),40);
+    near(hips.position.x,0);near(hips.position.z,0);near(hips.position.y,1.05);
+    s.apply(160);near(s.horizontal.output[0],.24);near(s.horizontal.output[1],-.16);
+    s.apply(1000);near(s.horizontal.output[0],.24);
+});
+test('person switch, long receive gap and new session do not teleport',()=>{
+    const {s,send}=setup(),opts={rootMotion:true, switches:0};
+    send(0,0,opts,[0,.95,0]);send(0,80,opts,[.16,.95,0]);s.apply(120);
+    send(40,120,{...opts,switches:1},[5,.95,2]);s.apply(120);near(s.horizontal.output[0],.08);near(s.horizontal.output[1],0);
+    send(40,200,{...opts,switches:1},[5.12,.95,2]);s.apply(280);near(s.horizontal.output[0],.2);
+    send(40,1000,{...opts,switches:1},[-10,.95,-6]);s.apply(1080);near(s.horizontal.output[0],.2);
+    s.reset();send(0,1100,opts,[4,.95,4]);s.apply(1100);assert.deepEqual(s.horizontal.output,[0,0]);
+});
+test('deadband, speed limiting, bad data and interpolation disabled',()=>{
+    const {s,send}=setup(),opts={rootMotion:true,enabled:false};
+    send(0,0,opts,[0,.95,0]);send(0,80,opts,[.01,.95,.01]);assert.deepEqual(s.horizontal.output,[0,0]);
+    send(0,160,opts,[10,.95,10]);near(Math.hypot(...s.horizontal.output),.24);
+    const last=s.horizontal.output.slice();send(0,240,opts,[NaN,.95,0]);assert.deepEqual(s.horizontal.output,last);
+    send(0,320,opts,[0,.95,0]);near(Math.hypot(...s.horizontal.output),0);
+});

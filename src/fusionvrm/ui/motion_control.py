@@ -26,7 +26,7 @@ class MotionControl(QDialog):
         super().__init__(owner, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.owner=owner;self.ctl=owner.ctl;self.job=None;self.last=None
         self.temp=temporary_motion_dir(prefix='fusionvrm-studio-')
-        self.setWindowTitle('Motion Control — ユーザ制御');self.resize(500,440)
+        self.setWindowTitle('Motion Control — ユーザ制御');self.resize(520,510)
         layout=QVBoxLayout(self);layout.setSpacing(10)
         title=QLabel('入力方式を選んでキャラクターを動かします．');title.setWordWrap(True);layout.addWidget(title)
         self.tabs=QTabWidget();layout.addWidget(self.tabs)
@@ -52,6 +52,11 @@ class MotionControl(QDialog):
         self.transport=QComboBox();self.transport.addItem('WebSocket（JPEG）','ws');self.transport.addItem('SRT（直接送信）','srt');form.addRow('伝送方式',self.transport)
         self.fps=QSpinBox();self.fps.setRange(5,30);form.addRow('送信FPS',self.fps)
         self.interpolate=QCheckBox('有効（SLERP・自動）');self.interpolate.setChecked(self.video_config.get('interpolate',True) is not False);self.interpolate.setToolTip('受信間隔に応じて30〜150 msの補間を行います．次回のキャプチャから適用されます．');form.addRow('姿勢補間',self.interpolate)
+        self.root_motion=QCheckBox('有効（水平方向の移動）');self.root_motion.setChecked(self.video_config.get('root_motion',False) is True);self.root_motion.setToolTip('固定カメラに対する人物の移動をキャラクターの空間位置に反映します．次回のキャプチャから適用されます．');form.addRow('空間移動',self.root_motion)
+        self.root_scale=QDoubleSpinBox();self.root_scale.setRange(.1,3.);self.root_scale.setSingleStep(.1);self.root_scale.setDecimals(1);self.root_scale.setSuffix(' 倍')
+        try:self.root_scale.setValue(float(self.video_config.get('root_scale',1.)))
+        except (TypeError,ValueError):self.root_scale.setValue(1.)
+        self.root_scale.setEnabled(self.root_motion.isChecked());self.root_scale.setToolTip('ライブ表示の水平移動だけに適用します．録画VRMAはEngineの元の移動量を使用します．');form.addRow('移動倍率',self.root_scale)
         self.srt_fields=QWidget();srt_form=QFormLayout(self.srt_fields);srt_form.setContentsMargins(0,0,0,0)
         self.srt_target=QLineEdit();self.srt_target.setPlaceholderText('srt://サーバのIP:9001');self.srt_target.setText(str(self.video_config.get('srt_url','')));srt_form.addRow('SRT送信先',self.srt_target)
         self.srt_source=QLineEdit(str(self.video_config.get('srt_source','camera')));srt_form.addRow('受信ソース名',self.srt_source)
@@ -66,6 +71,7 @@ class MotionControl(QDialog):
         self.transport.setCurrentIndex(max(0,self.transport.findData(self.video_config.get('transport','ws'))));self.transport_changed()
         self.transport.currentIndexChanged.connect(self.transport_changed)
         self.fps.valueChanged.connect(self.save_video_settings);self.interpolate.toggled.connect(self.save_video_settings)
+        self.root_motion.toggled.connect(self.root_scale.setEnabled);self.root_motion.toggled.connect(self.save_video_settings);self.root_scale.valueChanged.connect(self.save_video_settings)
         self.srt_target.editingFinished.connect(self.save_video_settings);self.srt_source.editingFinished.connect(self.save_video_settings)
         self.srt_encoder.currentIndexChanged.connect(self.save_video_settings);self.srt_resolution.currentIndexChanged.connect(self.save_video_settings);self.srt_latency.valueChanged.connect(self.save_video_settings)
         row=QHBoxLayout();self.video_start=QPushButton('カメラ開始');self.video_start.clicked.connect(self.start_camera);row.addWidget(self.video_start);self.video_file=QPushButton('動画ファイル…');self.video_file.clicked.connect(self.start_video_file);row.addWidget(self.video_file);v.addLayout(row)
@@ -92,7 +98,7 @@ class MotionControl(QDialog):
 
     def save_video_settings(self,*_):
         mode=self.transport.currentData()
-        self.video_config.update(transport=mode,interpolate=self.interpolate.isChecked(),srt_url=self.srt_target.text().strip(),
+        self.video_config.update(transport=mode,interpolate=self.interpolate.isChecked(),root_motion=self.root_motion.isChecked(),root_scale=self.root_scale.value(),srt_url=self.srt_target.text().strip(),
             srt_source=self.srt_source.text().strip(),encoder=self.srt_encoder.currentData(),
             resolution=self.srt_resolution.currentData(),latency=self.srt_latency.value())
         self.video_config[mode+'_fps']=self.fps.value()
@@ -102,7 +108,7 @@ class MotionControl(QDialog):
 
     def video_args(self):
         self.save_video_settings()
-        mode=self.transport.currentData();args={'fps':self.fps.value(),'transport':mode,'interpolate':self.interpolate.isChecked()}
+        mode=self.transport.currentData();args={'fps':self.fps.value(),'transport':mode,'interpolate':self.interpolate.isChecked(),'root_motion':self.root_motion.isChecked(),'root_scale':self.root_scale.value()}
         if mode=='srt':
             url=self.srt_target.text().strip();latency=self.srt_latency.value()
             srt_url(url,latency)
@@ -135,7 +141,8 @@ class MotionControl(QDialog):
     def sync(self):
         busy=self.job is not None
         for w in (self.prompt,self.duration,self.text_start,self.record,self.voice_file,
-                  self.camera,self.fps,self.video_file,self.refresh_devices,self.transport,self.interpolate,self.srt_fields):w.setEnabled(not busy)
+                  self.camera,self.fps,self.video_file,self.refresh_devices,self.transport,self.interpolate,self.root_motion,self.srt_fields):w.setEnabled(not busy)
+        self.root_scale.setEnabled(not busy and self.root_motion.isChecked())
         self.video_start.setEnabled(not busy and bool(self.camera.currentData()))
         self.stop_button.setEnabled(busy or bool(self.ctl.snapshot().get('motion')) or self.last is not None)
         self.replay.setEnabled(not busy and self.last is not None);self.save.setEnabled(not busy and self.last is not None)
@@ -212,11 +219,11 @@ class MotionControl(QDialog):
                     def pose(s):
                         if not job['finish'].is_set():
                             try:send('capture_pose',rotations=s['rotations'],root=s.get('root'),
-                                interpolate=args.get('interpolate',True),frame=s.get('frames'),person_switches=s.get('person_switches'))
+                                interpolate=args.get('interpolate',True),root_motion=args.get('root_motion',False),root_scale=args.get('root_scale',1.),frame=s.get('frames'),person_switches=s.get('person_switches'))
                             except RuntimeError:
                                 if not job['finish'].is_set():raise
                     if job['finish'].is_set():raise Cancelled('停止しました．')
-                    data=capture(api,source,fps,frames,job['finish'],check,pose,notify,sender=sender);check()
+                    data=capture(api,source,fps,frames,job['finish'],check,pose,notify,sender=sender,root_motion=args.get('root_motion',False));check()
                     if data:
                         validate_vrma(data);path=Path(self.temp.name)/f'capture-{token}.vrma';path.write_bytes(data)
                         result={'path':str(path),'name':path.stem,'prompt':'ビデオキャプチャ'}

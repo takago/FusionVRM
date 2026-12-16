@@ -1,6 +1,7 @@
 // Live capture only. Interpolate normalized, rest-relative LOCAL transforms.
 // No Euler angles, world positions, extrapolation or unbounded pose queue.
 import {capturePose, restorePose} from './pose_transition.js';
+import {CaptureRootMotion} from './capture_root_motion.js';
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const copyPose = pose => pose.map(({node, position, quaternion}) => ({
@@ -14,10 +15,11 @@ export class CaptureInterpolation {
         this.base = this.from = this.target = this.output = null;
         this.lastAt = null; this.lastFrame = null; this.lastSwitches = null;
         this.interval = 80; this.start = 0; this.duration = 0;
+        this.horizontal = new CaptureRootMotion();
     }
     // `now` is monotonic milliseconds on the renderer clock. Frame IDs identify
     // repeated HTTP polls; they are NOT assumed to be time in milliseconds.
-    receive(humanoid, rotations, root, rest, now, {enabled = true, frame, switches} = {}) {
+    receive(humanoid, rotations, root, rest, now, {enabled = true, frame, switches, rootMotion = false, rootScale = 1} = {}) {
         const frameId = Number.isSafeInteger(frame) && frame >= 0 ? frame : null;
         const person = Number.isSafeInteger(switches) && switches >= 0 ? switches : null;
         const switched = person !== null && this.lastSwitches !== null && person !== this.lastSwitches;
@@ -38,9 +40,9 @@ export class CaptureInterpolation {
         if (!valid) return false;
         const hips = byNode.get(humanoid.getNormalizedBoneNode('hips'));
         if (hips && rest && validVector(root, 3)) {
-            const x = rest.x + root[0]*rest.y/.95;
+            const x = rest.x;
             const y = rest.y + (root[1]-.95)*rest.y/.95;
-            const z = rest.z + root[2]*rest.y/.95;
+            const z = rest.z;
             if ([x,y,z].every(Number.isFinite)) hips.position.set(x,y,z);
         }
         // Preserve the displayed pose when a new target arrives early. On a
@@ -50,7 +52,13 @@ export class CaptureInterpolation {
         this.interval = first || switched || elapsed > 500 ? 80 :
             .7*this.interval + .3*clamp(elapsed,30,150);
         const snap = first || switched || !enabled;
-        this.from = snap ? copyPose(target) : copyPose(this.sample(now));
+        // Rebase on a long outage even if the server did not report a person switch.
+        // Start movement from the last displayed position, never an unseen target.
+        if (!first) this.sample(now);
+        if (rootMotion) this.horizontal.receive(root,rest?.y,rootScale,elapsed,first||switched||elapsed>500);
+        else this.horizontal.reset();
+        if (snap) this.horizontal.sample(1);
+        this.from = snap ? copyPose(target) : copyPose(this.output);
         this.target = target;
         this.output = copyPose(this.from);
         this.start = now;
@@ -64,6 +72,7 @@ export class CaptureInterpolation {
         if (!this.target) return null;
         if (!this.duration) return this.output;
         const t = clamp((now-this.start)/this.duration,0,1);
+        this.horizontal.sample(t);
         for (let i=0; i<this.output.length; i++) {
             const out = this.output[i], from = this.from[i], target = this.target[i];
             out.position.copy(from.position).lerp(target.position,t);
