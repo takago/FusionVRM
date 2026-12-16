@@ -86,5 +86,27 @@ def test_stage_toolbar_uniform_layout():
             assert bg.get_attribute('aria-expanded') == 'false'
             assert page.locator('#stage-toolbar > section:visible').count() == 0
             assert page.get_by_role('button',name='フォルダ',exact=True).count() == 0
+            owner=page.get_by_label('VRM制御主体')
+            owner.select_option('user')
+            assert page.evaluate('actions.at(-1)') == ['studio_owner','user']
+            page.evaluate("toolbar.studio(true,true,'カメラ使用中')")
+            assert page.get_by_role('button',name='モーション操作…').is_visible()
+            assert page.get_by_role('button',name='チャット',exact=True).is_disabled()
+            page.get_by_role('button',name='モーション操作…').click()
+            assert page.evaluate('actions.at(-1)') == ['studio_motion']
+            page.get_by_role('button',name='操作バーを表示・収納').click()
+            assert not bg.is_visible()
+            assert page.get_by_role('button',name='停止',exact=True).is_visible()
+            assert page.get_by_text('カメラ使用中').is_visible()
+            page.get_by_role('button',name='停止',exact=True).click()
+            assert page.evaluate('actions.at(-1)') == ['studio_stop']
+            page.get_by_role('button',name='操作バーを表示・収納').click()
+            page.evaluate("toolbar.studio(false,false,'')")
+            assert not page.get_by_role('button',name='モーション操作…').is_visible()
+            assert not page.get_by_role('button',name='チャット',exact=True).is_disabled()
+            bg.click()
+            # Controls must sit next to their labels rather than at the far edge.
+            gaps=page.locator('#stage-panel-bg label').evaluate_all("els=>els.map(e=>{const a=e.querySelector('span').getBoundingClientRect(),b=e.querySelector('input,select').getBoundingClientRect();return Math.abs(b.top-a.top)<12?b.left-a.right:0})")
+            assert all(0<=gap<=12 for gap in gaps)
         finally:
             browser.close()

@@ -67,6 +67,7 @@ class Controller(QObject):
         super().__init__(); self.bridge=Bridge(); self.bridge.received.connect(self.report); self.bridge.initialized.connect(self.ready)
         self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
         self._playing_prompt=None
+        self.direct_control=False;self.direct_seq=0
         self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['motion_api']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.music_playback=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
         self.idle_return=IdleReturn(self,auto_cfg)
@@ -75,6 +76,17 @@ class Controller(QObject):
         self.text_motion.stream_submit=self.submit
         self.text_motion.priority_callback=self.invalidate_idle_return
         self.idle_timer=QTimer(self);self.idle_timer.setInterval(250);self.idle_timer.timeout.connect(self.idle_return.tick);self.idle_timer.start()
+    def set_direct_control(self, enabled):
+        with self.lock:
+            self.direct_control=bool(enabled);self.direct_seq+=1
+    def new_direct_token(self):
+        with self.lock:
+            self.direct_seq+=1;return self.direct_seq
+    def invalidate_direct_token(self):
+        with self.lock:self.direct_seq+=1
+    def direct_valid(self, token):
+        with self.lock:return self.direct_control and token==self.direct_seq
+
     def get_body_pose(self):
         # Worker thread only: the QWebChannel result arrives on the GUI thread.
         f=self.submit('get_body_pose')
@@ -130,6 +142,8 @@ class Controller(QObject):
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
     def submit(self,op,**kwargs):
+        if 'direct_motion_token' in kwargs and not self.direct_valid(kwargs['direct_motion_token']):
+            f=Future();f.set_result({'ok':False,'error':'Studio control superseded'});return f
         jobs=getattr(self,'async_jobs',None)
         internal='continuous_motion_token' in kwargs or 'continuous_stop_token' in kwargs
         continuous=getattr(self,'continuous_motion',None)
@@ -158,6 +172,10 @@ class Controller(QObject):
             with self.lock:
                 item=self.pending.get(ident)
                 if item is None or item[0].cancelled():return
+        if (('direct_motion_token' in c and not self.direct_valid(c['direct_motion_token'])) or
+                (getattr(self,'direct_control',False) and (c.get('autonomous') or any(k in c for k in ('user_motion_token','idle_return_token','async_motion_job','continuous_motion_token'))))):
+            if ident:self.report(json.dumps(dict(event='result',id=ident,ok=False,error='Studio control superseded')))
+            return
         a=self.autonomous
         continuous=getattr(self,'continuous_motion',None)
         if ('continuous_motion_token' in c and (not continuous or not continuous.valid(c['continuous_motion_token']))) or ('continuous_stop_token' in c and (not continuous or not continuous.valid_stop(c['continuous_stop_token']))):
@@ -264,6 +282,8 @@ class Controller(QObject):
                     try:f.set_result(d)
                     except InvalidStateError:pass
     async def call(self,op,**kwargs):
+        if getattr(self,'direct_control',False) and op in ('motion','stop','load','reset_body_pose','reset_world_position','expression','reset_expression','gaze','auto','walk_home'):
+            return {'ok':False,'error':'Studio user control'}
         f=self.submit(op,**kwargs)
         try:return await asyncio.wait_for(asyncio.wrap_future(f),60)
         finally:

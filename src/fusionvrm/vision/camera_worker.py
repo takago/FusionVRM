@@ -15,8 +15,8 @@ def camera_reply(command, sample, backend, encode_capture):
     if image.isNull():
         raise ValueError('Invalid camera frame')
     data = b''
-    if command == 'CAPTURE':
-        image, data = encode_capture(image, stamp)
+    if command in ('CAPTURE','FRAME'):
+        image, data = encode_capture(image, stamp if command=='CAPTURE' else None)
     return dict(ok=True, sequence=seq, acquired_ns=ns, stamp=stamp,
                 width=image.width(), height=image.height(), backend=backend), data
 
@@ -30,9 +30,10 @@ def main():
         limit = 1280
         if max(image.width(), image.height()) > limit:
             image = image.scaled(limit, limit, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        painter = QPainter(image)
-        draw_timestamp(painter, QRectF(image.rect()), stamp)
-        painter.end()
+        if stamp is not None:
+            painter = QPainter(image)
+            draw_timestamp(painter, QRectF(image.rect()), stamp)
+            painter.end()
         for quality in (90, 70, 50):
             buf = QBuffer(); buf.open(QIODevice.OpenModeFlag.WriteOnly)
             if image.save(buf, 'JPEG', quality):
@@ -84,7 +85,7 @@ def main():
                 conn.settimeout(2.5)
                 try:
                     request,_=receive_packet(conn);cmd=request.get('command')
-                    if cmd not in ('PROBE','CAPTURE'):raise ValueError('Unknown camera command')
+                    if cmd not in ('PROBE','CAPTURE','FRAME'):raise ValueError('Unknown camera command')
                     capture=cmd=='CAPTURE'
                     after=max(time.monotonic_ns(),int(request.get('requested_ns',0))) if capture else None
                     sample=latest.get(after_ns=after,after_seq=int(request.get('after_seq',0)),timeout=1.8 if capture else .3)

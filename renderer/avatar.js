@@ -36,6 +36,7 @@ const avatarRoot=new THREE.Group();scene.add(avatarRoot);
 const ambientLight=new THREE.HemisphereLight(0xffffff,0x777788,2);scene.add(ambientLight);const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(2,4,3);scene.add(light);
 let streamBuffer=null;
 let vrm,mixer,action,bridge,modelGeneration=0,motionGeneration=0,scale=1,frameHeight=1.7,center=new THREE.Vector3(0,.85,0),mouth=0,mouthTarget=0,lastAudio=0,expression={},gaze=[0,0],blinkAt=3,blinkStart=-10,auto=true;
+let captureRest=null,captureToken=null;
 let walkMode=false, walker=null, motionHipRest=null, motionNotify=true, heldPose=null, motionId=null, sampledPose=null;
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(1000,1000),new THREE.MeshBasicMaterial({visible:false,side:THREE.DoubleSide}));
 floor.rotation.x=-Math.PI/2;scene.add(floor);floor.updateMatrixWorld(true);
@@ -102,7 +103,7 @@ function stageAction(op,value){
     switch(op){case 'mask':lastMask=-100;break;case 'options':stageChange(value,true);break;
     case 'clear_trail':stage.clearTrail();framePacer.invalidate();break;
     case 'home':stageRecenter();break;case 'camera':stagePreset(value);break;case 'capture':interruptStroll();stageCapture();break;
-    case 'board':case 'chat':interruptStroll();bridge?.stageAction(op,'');break;
+    case 'studio_owner':bridge?.stageAction(op,value);break;case 'studio_motion':case 'studio_stop':case 'board':case 'chat':interruptStroll();bridge?.stageAction(op,'');break;
     case 'exit':stageKeys.clear();bridge?.stageAction('exit','');break;case 'settings':case 'image':interruptStroll();bridge?.stageAction(op,'');break;}
 }
 function manualStop(immediate=true){if(manualWalking){if(immediate)endWalk();else walker?.brake();}}
@@ -543,9 +544,28 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'receive_progress':strollBlocked=c.stroll_blocked!==false;if(strollBlocked)interruptStroll();touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':return await load(c.url);case 'get_body_pose':return currentBodyPose();
+async function command(c){switch(c.op){case 'receive_progress':strollBlocked=c.stroll_blocked!==false;if(strollBlocked)interruptStroll();touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':captureRest=null;captureToken=null;return await load(c.url);case 'get_body_pose':return currentBodyPose();
 case 'get_current_pose':return snapshotPose(vrm?.humanoid);
+case 'studio_control':stageBar.studio(!!c.user,!!c.busy,c.status);if(!c.user){captureRest=null;captureToken=null;}lastMask=-100;break;
+case 'capture_pose':{
+    if(!vrm||!walkMode||!c.rotations||typeof c.rotations!=='object')return false;
+    if(captureToken!==c.direct_motion_token){
+        await command({op:'stop'});captureToken=c.direct_motion_token;gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];
+        idleAction?.stop();vrm.humanoid.resetNormalizedPose();captureRest=vrm.humanoid.getNormalizedBoneNode('hips')?.position.clone();
+    }
+    if(walker||action)return false;
+    for(const [name,q] of Object.entries(c.rotations)){
+        const node=vrm.humanoid.getNormalizedBoneNode(name);
+        if(node&&Array.isArray(q)&&q.length===4&&q.every(Number.isFinite)&&q.some(v=>Math.abs(v)>.00001))node.quaternion.fromArray(q).normalize();
+    }
+    const hips=vrm.humanoid.getNormalizedBoneNode('hips');
+    if(hips&&captureRest&&Array.isArray(c.root)&&c.root.length===3&&c.root.every(Number.isFinite)){
+        hips.position.copy(captureRest);hips.position.x+=c.root[0]*captureRest.y/.95;hips.position.y+=(c.root[1]-.95)*captureRest.y/.95;hips.position.z+=c.root[2]*captureRest.y/.95;
+    }
+    holdBodyPose();framePacer.invalidate();return true;
+}
 case 'invalidate_idle_return':++idleReturnRevision;break;case 'motion':{
+    captureRest=null;captureToken=null;
     const stream=c.piece?new MotionBuffer(c.stream_id):null;
     stream?.append(c.piece);
     return await motion(c.url,c.loop,c.fade,c.speed,c.id,!!c.autonomous,c.return_revision??null,stream);

@@ -90,6 +90,7 @@ def create_mcp(c, *, realtime=False):
     @m.tool()
     async def generate_motion(prompt:str="",play:bool=True,duration:float|None=None,save:bool=False,segments:list[MotionSegment]|None=None,continuous:bool=True,repeat:bool=False,total_duration:float|None=None)->dict:
         """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play as soon as motion data is available. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. For a sequence of up to 12 distinct actions, provide segments [{text: English action, duration: seconds}] with continuous=true and omit top-level duration. Single actions still use prompt. For sustained dancing/exercise use repeat=true with prompt and optional total_duration (1–3600 seconds; omit to continue until stop_motion). Do not combine repeat with segments, duration or save; music playback automatically generates singing gestures when enabled."""
+        if getattr(c,'direct_control',False):return {'ok':False,'error':'studio_user_control','retryable':False}
         controller=getattr(c,'continuous_motion',None)
         if repeat or total_duration is not None:
             if not repeat or segments is not None or duration is not None or save or not play or not continuous:

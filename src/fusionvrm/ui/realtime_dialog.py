@@ -6,9 +6,10 @@ import queue
 import threading
 from collections import deque
 from fusionvrm.audio.chat_capture import ChatCapture
-from fusionvrm.audio.voice_isolation import VoiceIsolation, SAMPLE
+from fusionvrm.audio.voice_isolation import SAMPLE
+from fusionvrm.audio.capture_session import CaptureSession
 from PySide6.QtCore import QTimer, Signal, Qt
-from fusionvrm.audio.realtime_audio import AudioIO, devices as audio_devices
+from fusionvrm.audio.realtime_audio import devices as audio_devices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLineEdit,QCheckBox,QComboBox,QSpinBox,QDoubleSpinBox,QPushButton,QLabel,QHBoxLayout,QMessageBox)
 from fusionvrm.realtime.realtime_client import Transport
 from fusionvrm.realtime.protocol import DEFAULTS, endpoint
@@ -27,7 +28,7 @@ class RealtimeDialog(QDialog):
     transport_finished=Signal(object,str)
     def __init__(self,window):
         super().__init__(window);self.window=window;self.ctl=window.ctl;self.setWindowTitle('リアルタイムチャット設定');self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True);self.resize(650,780)
-        self.capture_worker=None;self.isolation=None;self.enrolling=False;self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.owns_audio=False
+        self.capture_worker=None;self.capture_session=None;self.isolation=None;self.enrolling=False;self.transport=None;self.audio=None;self.ready=False;self.listening=False;self.response=None;self.blocked=RecentIds();self.last_diag=0;self.item=None;self.response_done=False;self.was_playing=False;self.owns_audio=False
         self.mic_muted=False;self.notice_history=deque(maxlen=100);self.notice_playback=False;self.notice_received_at=0.;self.notice_priority=''
         self.character=RealtimeCharacter(window)
         self.preamble=PlaybackGate()
@@ -92,6 +93,9 @@ class RealtimeDialog(QDialog):
         else:self.status.setText('設定の保存に失敗しました')
     def start(self, *, reconnect=False, mic_muted=False):
         if self.transport or self.enrolling:return
+        if getattr(self.window,'studio_user',False):return
+        panel=getattr(self.window,'motion_control',None)
+        if panel and panel.job:return
         cfg=self.config();key=self.key.text().strip()
         try:
             if not key:raise ValueError('APIキーを入力してください')
@@ -108,13 +112,12 @@ class RealtimeDialog(QDialog):
             self.cfg=cfg
             if self.window.lipsync_test:self.window.lipsync_test.stop()
             self.owns_audio=True;self.character.start();self.progress.clear()
-            if cfg['voxlock']:
-                if not SAMPLE.is_file():raise RuntimeError('VoxLockの登録音声がありません．先に録音してください．')
-                self.isolation=VoiceIsolation(device=cfg.get('voxlock_device','auto'),gpu_index=cfg.get('voxlock_gpu_index',0))
+            self.capture_session=CaptureSession(mic,speaker,cfg)
+            self.audio=self.capture_session.audio;self.isolation=self.capture_session.isolation
+            if self.isolation:
                 self.system_log.appendPlainText(f'VoxLock: ON ({self.isolation.backend} / PID {self.isolation.worker.pid})')
                 if self.isolation.fallback:self.system_log.appendPlainText('VoxLock: '+self.isolation.fallback+' → CPU')
                 if self.isolation.gpu_pid:self.system_log.appendPlainText(f'VoxLock CUDA PID: {self.isolation.gpu_pid}')
-            self.audio=AudioIO(mic,speaker,aec=cfg['aec'],aec_delay=cfg['aec_delay'],aec_monitor=cfg['aec_monitor'],aec_monitor_source=cfg['aec_monitor_source'].strip() or 'default',mic_gain=cfg['mic_gain'],speaker_gain=cfg['speaker_gain']);self.audio.start()
             self.system_log.appendPlainText('AEC3: '+('ON' if cfg['aec'] else 'OFF'));self.system_log.appendPlainText(f'音声形式：マイク {self.audio.in_fmt} / スピーカー {self.audio.out_fmt}')
             self.transport=transport
             # Access only thread-safe audio state and plain snapshot, not Qt widgets.
@@ -167,21 +170,18 @@ class RealtimeDialog(QDialog):
         self.timer.stop();self.ready=False;self.listening=False
         worker=self.capture_worker;self.capture_worker=None
         joined=worker is None or worker.close()
-        if not joined:
-            # Do not close native objects while the capture thread may be using them.
-            audio,isolation=self.audio,self.isolation
-            def release():
-                worker.thread.join()
-                if isolation:isolation.close()
-                if audio:audio.close()
-            threading.Thread(target=release,daemon=True,name='capture-cleanup').start()
-            self.system_log.appendPlainText('音声処理終了待ち：バックグラウンドで解放します')
-            self.audio=self.isolation=None
-        if self.isolation:self.isolation.close();self.isolation=None
-        if self.audio:
-            try:self.audio.close()
-            except Exception as e:self.system_log.appendPlainText("音声終了エラー: "+str(e))
-            finally:self.audio=None
+        session=self.capture_session;self.capture_session=None
+        self.audio=self.isolation=None
+        if session is not None:
+            if not joined:
+                # Keep the exclusive lease until the old native capture worker exits.
+                def release():
+                    worker.thread.join();session.close()
+                threading.Thread(target=release,daemon=True,name='capture-cleanup').start()
+                self.system_log.appendPlainText('音声処理終了待ち：バックグラウンドで解放します')
+            else:
+                try:session.close()
+                except Exception as e:self.system_log.appendPlainText('音声終了エラー: '+str(e))
         self.was_playing=False
         if self.owns_audio:self.character.stop();self.owns_audio=False
         self.set_fields_enabled(True);self.status.setText('停止');self.window.realtime_stopped()

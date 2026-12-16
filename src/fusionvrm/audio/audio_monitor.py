@@ -58,7 +58,9 @@ class Silero:
         self.np=np
         opts=ort.SessionOptions(); opts.intra_op_num_threads=1; opts.inter_op_num_threads=1
         self.session=ort.InferenceSession(str(path),sess_options=opts,providers=['CPUExecutionProvider'])
-        self.state=np.zeros((2,1,128),dtype=np.float32); self.context=np.zeros((1,64),dtype=np.float32)
+        self.reset()
+    def reset(self):
+        self.state=self.np.zeros((2,1,128),dtype=self.np.float32); self.context=self.np.zeros((1,64),dtype=self.np.float32)
     def __call__(self, pcm):
         np=self.np
         x=np.frombuffer(pcm,dtype='<i2').astype(np.float32).reshape(1,512)/32768

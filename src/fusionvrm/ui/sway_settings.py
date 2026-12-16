@@ -11,7 +11,7 @@ class SwaySettings(QDialog):
         form = QFormLayout(self)
         self.enabled = QCheckBox('待機中にカメラを左右にゆっくり旋回する')
         self.enabled.setChecked(opts['enabled'])
-        self.stage = QCheckBox('ステージモードでも有効にする')
+        self.stage = QCheckBox('スタジオモードでも有効にする')
         self.stage.setChecked(opts['stage'])
         form.addRow(self.enabled)
         form.addRow(self.stage)
