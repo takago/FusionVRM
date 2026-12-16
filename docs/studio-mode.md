@@ -1,6 +1,6 @@
-# Studio Mode（v0.37.2 開発版）
+# Studio Mode（v0.37.3 開発版）
 
-旧Stage ModeをStudio Modeに名称変更しました．内部の`walk_mode`，`stage_options`，設定ファイルのキー名は互換性のため維持しています．VRM-Motion-Engineのサーバ変更は不要です．本開発版はFusionVRM v0.36.2と同時に提供されたEngineのソースを基準にしています．
+旧Stage ModeをStudio Modeに名称変更しました．内部の`walk_mode`，`stage_options`，設定ファイルのキー名は互換性のため維持しています．ビデオ入力にはWebSocketのBearer認証に対応したVRM-Motion-Engine v0.10.2以降が必要です．Gateway経由の場合はバックエンドキーによる汎用WebSocket転送対応版を使用してください．カメラ接続時にHTTPと同じAuthorizationヘッダを送信し，接続後にAPIキーをJSONで送信しません．
 
 ## 使用方法
 

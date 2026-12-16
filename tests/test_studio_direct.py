@@ -35,7 +35,7 @@ def test_capture_camera_ack_pose_stop_and_download():
     frames=(x for x in [b'jpeg'])
     data=capture(api,'browser-camera',30,frames,threading.Event(),lambda:None,pose,status)
     assert data==b'vrma';pose.assert_called_once();ws.send.assert_any_call(b'jpeg')
-    assert json.loads(ws.send.call_args_list[0].args[0])=={'api_key':'token'}
+    ws.send.assert_called_once_with(b'jpeg')
     api.json.assert_any_call(prefix+'/stop',method='POST',timeout=10)
     api.request.assert_called_once()
 
@@ -85,3 +85,40 @@ def test_control_token_rejects_old_direct_result():
     ns['set_direct_control'](ctl,False)
     ns['set_direct_control'](ctl,True)
     assert not ns['direct_valid'](ctl,new)
+
+
+@pytest.mark.parametrize('scheme,ws_scheme', [('https','wss'), ('http','ws')])
+def test_camera_socket_bearer_header(monkeypatch, scheme, ws_scheme):
+    connect=Mock()
+    monkeypatch.setattr('websockets.sync.client.connect', connect)
+    monkeypatch.setattr('fusionvrm.motion.direct_control.resolve_proxy',lambda url: (None,''))
+    api=DirectAPI({'endpoint':scheme+'://example.test/v1/motions/generations','timeout':20},' secret ')
+    assert api.camera_socket('a'*32) is connect.return_value
+    connect.assert_called_once_with(ws_scheme+'://example.test/v1/motions/captures/'+'a'*32+'/camera',
+        additional_headers={'Authorization':'Bearer secret'},proxy=None,open_timeout=8,close_timeout=2,max_size=2*1024**2)
+
+def test_camera_real_websocket_bearer_and_binary(monkeypatch):
+    from websockets.sync.server import serve
+    from queue import Queue
+    received=Queue()
+    def handler(ws):
+        received.put(ws.request.headers.get('Authorization'))
+        ws.send('{"type":"ready"}')
+        received.put(ws.recv(timeout=3))
+        ws.send('{"type":"ack"}')
+    monkeypatch.setattr('fusionvrm.motion.direct_control.resolve_proxy', lambda url: (None,''))
+    with serve(handler,'127.0.0.1',0) as server:
+        port=server.socket.getsockname()[1]
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            api=DirectAPI({'endpoint':f'http://127.0.0.1:{port}/v1/motions/generations','timeout':20},'test-key')
+            with api.camera_socket('a'*32) as ws:
+                assert json.loads(ws.recv(timeout=3))=={'type':'ready'}
+                ws.send(b'jpeg')
+                assert json.loads(ws.recv(timeout=3))=={'type':'ack'}
+            assert received.get(timeout=3)=='Bearer test-key'
+            assert received.get(timeout=3)==b'jpeg'
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)

@@ -61,7 +61,9 @@ class DirectAPI:
         proxy, _ = resolve_proxy(url)
         if isinstance(proxy,str) and '://' not in proxy:
             proxy = 'http://' + proxy
-        return connect(url, proxy=proxy, open_timeout=8, close_timeout=2, max_size=2*1024**2)
+        headers = {'Authorization': 'Bearer ' + self.key} if self.key else {}
+        return connect(url, additional_headers=headers, proxy=proxy,
+                       open_timeout=8, close_timeout=2, max_size=2*1024**2)
 
 
 def read_audio(path):
@@ -182,7 +184,6 @@ def capture(api, source, fps, frames, finish, check, pose, status):
         check()
         if frames is not None:
             with api.camera_socket(ident) as ws:
-                ws.send(json.dumps({'api_key':api.key}))
                 if json.loads(ws.recv(timeout=6)).get('type')!='ready':raise RuntimeError('カメラ認証に失敗しました．')
                 for jpeg in frames:
                     check()

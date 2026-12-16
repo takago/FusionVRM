@@ -1,3 +1,7 @@
+## v0.37.3 — カメラWebSocketのBearer認証
+
+HTTPと同じAPIキーを接続時のAuthorizationヘッダで送信します．接続後のJSON認証は廃止しました．VRM-Motion-Engine v0.10.2以降と，必要に応じて汎用WebSocket転送対応のGatewayを使用します．実機の映像処理は要確認です．
+
 ## v0.37.2 — 音声入力処理の共通化
 
 Agent/UserでAudioIO・VoxLock・ChatCaptureと入力設定を共用します．User制御はローカルSilero VADで発話を区切り，推論中は入力をミュートします．音声処理の排他的な所有権を導入し，停止時や初期化失敗時に解放します．実際のマイク・AEC3・VoxLock推論は実機確認が必要です．
