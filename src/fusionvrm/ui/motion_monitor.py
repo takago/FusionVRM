@@ -242,7 +242,8 @@ class MotionMonitor(QDialog):
             session=getattr(self.ctl,'pose_session',None)
             caption=session.latest_caption() if session else None
             self.caption.setVisible(bool(session and session.recognize and not self.graph.compact))
-            self.caption.setText('認識：'+(caption['text'] if caption else '待機中'))
+            self.caption.setText('認識：'+(caption['text']+('（翻訳失敗・原文）' if caption.get('translation_error') else '') if caption else '待機中'))
+            self.caption.setToolTip(caption.get('original_text','') if caption else '')
             motion = state.get('motion')
             display, original = self.prompts.current(state, not self.graph.compact)
             prompt = f'プロンプト：{display}' if display else ''

@@ -157,7 +157,7 @@ class Autonomous:
                 if not text or not self.valid(epoch,stamp) or (epoch==self.last_epoch and text==self.last_text):continue
                 t=time.monotonic();prompt=self.prompt
                 if self.cfg['autonomous']['motion_enabled'] and self.cfg['motion_api']['enabled']:
-                    prompt+='\nARDYモード: 身体動作が必要なら motion_description に感情と具体的な控えめな動作を英語で記述してください．duration は1〜10秒（通常2〜4秒）です．'
+                    prompt+='\nARDYモード: 身体動作が必要なら motion_description に感情と具体的な控えめな動作を発話と同じ言語で記述してください．duration は1〜10秒（通常2〜4秒）です．'
                 if self.cfg['autonomous']['motion_enabled']:
                     prompt+='\n動作頻度の追加指示（通常指示より優先）: '+motion_frequency_prompt(self.cfg['autonomous']['motion_frequency'])
                 d=interpret(text,self.cfg['llm'],self.ctl.snapshot()['expressions'],prompt);self.log(f'LLM {time.monotonic()-t:.2f}s: '+json.dumps(d,ensure_ascii=False))

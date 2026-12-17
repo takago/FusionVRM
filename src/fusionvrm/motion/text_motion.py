@@ -96,7 +96,8 @@ class TextMotion:
             time.sleep(.05)
         try:
             started=time.monotonic()
-            payload = dict(model='ardy', input=prompt, response_format='vrma', steps=c.get('steps',4))
+            payload = dict(model='ardy', input=prompt, response_format='vrma')
+            if not c.get('server_steps',False):payload['steps']=c.get('steps',4)
             if c.get('low_latency'):
                 payload['low_latency'] = True
             if self.pose_conditioning is not None:

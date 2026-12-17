@@ -44,6 +44,7 @@
     "duration": 3.0,
     "timeout": 120.0,
     "pose_conditioning": true,
+    "server_steps": true,
     "steps": 4,
     "low_latency": true,
     "stream": true,

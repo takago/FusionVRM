@@ -71,10 +71,7 @@ def test_japanese_label_does_not_replace_generation_text():
     assert select_motion(auto,{'motion_api':{'enabled':True,'duration':3}})[1]=='Nod.'
 
 
-def test_fallback_uses_prompt_only():
-    import json
-    from fusionvrm.motion.prompt_label import translate_prompt
-    with patch('fusionvrm.motion.autonomous.request_json',return_value={
-            'choices':[{'message':{'content':'右手を振る'}}]}) as backend:
-        assert translate_prompt('Wave.',dict(DEFAULTS['llm'],model='test'))=='右手を振る'
-        assert json.loads(backend.call_args.args[1])['messages'][1]['content']=='Wave.'
+def test_classifier_requests_user_language_without_double_translation():
+    from fusionvrm.motion.user_motion import PROMPT
+    assert 'ユーザの発話と同じ言語' in PROMPT
+    assert 'motion_ja' not in PROMPT

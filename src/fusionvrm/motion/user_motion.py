@@ -9,9 +9,8 @@ from fusionvrm.motion.stream import MotionStream
 from fusionvrm.motion.prompt_label import japanese_text, label_for
 from fusionvrm.motion.continuous import validate_repeat
 
-PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt は具体的な英語の全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．複数の明確な連続動作は segments に順番に {"text":"英語の動作","duration":秒数} として指定してください（各1～10秒）．ダンスや体操の継続依頼は action=repeat，motion_prompt と total_duration（秒数，指定がなければnull）を使います．単一の動作は従来の motion_prompt と duration を使います．JSONのみ: 単一の場合 {"action":"none|motion|reset","motion_prompt":"","duration":3}，連続の場合 {"action":"motion","segments":[{"text":"Walk forward","duration":3},{"text":"Wave right hand","duration":2}]}，繰り返し生成の場合 {"action":"repeat","motion_prompt":"Dance energetically","total_duration":30}'''
+PROMPT = '''あなたは人形の身体動作指示の判定器です．入力はユーザの発話です．人形自身への明示的な身体動作依頼だけを判定してください．質問，説明，ユーザ自身の動作，引用，否定された指示は none．動作依頼は motion，動作を止めて元の待機姿勢に戻る依頼は reset．motion_prompt はユーザの発話と同じ言語の具体的な全身動作指示（左右や速度を保持）．動作終了後は最終姿勢を維持します．複数の明確な連続動作は segments に順番に {"text":"ユーザの言語での動作","duration":秒数} として指定してください（各1～10秒）．ダンスや体操の継続依頼は action=repeat，motion_prompt と total_duration（秒数，指定がなければnull）を使います．単一の動作は従来の motion_prompt と duration を使います．JSONのみ: 単一の場合 {"action":"none|motion|reset","motion_prompt":"","duration":3}，連続の場合 {"action":"motion","segments":[{"text":"前に歩く","duration":3},{"text":"右手を振る","duration":2}]}，繰り返し生成の場合 {"action":"repeat","motion_prompt":"元気よく踊る","total_duration":30}'''
 
-PROMPT += '\n動作がある場合はJSONの最上位に "motion_ja" も追加します．生成用の motion_prompt または segments の text は英語のままにし，motion_ja には左右，方向，順序を保った全動作の短い日本語訳だけを書きます．例：{"action":"motion","motion_prompt":"Wave your right hand.","motion_ja":"右手を振る","duration":3}'
 
 
 def classify(text, cfg):

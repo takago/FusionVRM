@@ -20,7 +20,7 @@ class BackendSettings(QDialog):
         layout=QVBoxLayout(self);scroll=QScrollArea();scroll.setWidgetResizable(True);layout.addWidget(scroll);panel=QWidget();scroll.setWidget(panel);form=QFormLayout(panel)
         self.sections=('llm','stt','autonomous','expression','mcp','websocket','debug') if kind=='llm' else ('motion_api',)
         labels={'llm':'LLM','stt':'STT','autonomous':'AIモーション','expression':'表情','mcp':'ローカルMCP','websocket':'WebSocket','debug':'診断ログ','motion_api':'VRM-Motion-API'}
-        names={'pose_stream':'骨格姿勢を常時送信','pose_recognition':'連続動作認識（推論負荷あり）','pose_fps':'姿勢送信 FPS','continuous_chunk_duration':'継続生成の既定区間（秒）','steps':'ARDY 拡散ステップ数','stream':'ARDY ストリーミング再生','low_latency':'ARDY 先読みを減らす','enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','duration':'モーションの既定の長さ（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート','pose_conditioning':'現在の姿勢から生成（ARDY）','idle_return':'自然な立ち姿への自動復帰（ARDY）','idle_return_delay':'自動復帰の待機時間（秒）'}
+        names={'server_steps':'生成ステップ数はサーバー標準値を使用','pose_stream':'骨格姿勢を常時送信','pose_recognition':'連続動作認識（推論負荷あり）','pose_fps':'姿勢送信 FPS','continuous_chunk_duration':'継続生成の既定区間（秒）','steps':'ARDY 拡散ステップ数','stream':'ARDY ストリーミング再生','low_latency':'ARDY 先読みを減らす','enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','duration':'モーションの既定の長さ（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート','pose_conditioning':'現在の姿勢から生成（ARDY）','idle_return':'自然な立ち姿への自動復帰（ARDY）','idle_return_delay':'自動復帰の待機時間（秒）'}
         for section in self.sections:
             form.addRow(QLabel('<b>'+labels[section]+'</b>'))
             values={**DEFAULTS[section],**owner.config.get(section,{})}
@@ -55,6 +55,17 @@ class BackendSettings(QDialog):
             for key in ('stream','pose_conditioning'):
                 self.fields['motion_api',key].toggled.connect(refresh_mode)
             refresh_mode()
+            server_steps=self.fields['motion_api','server_steps'];steps=self.fields['motion_api','steps']
+            server_steps.toggled.connect(lambda value:steps.setEnabled(not value));steps.setEnabled(not server_steps.isChecked())
+            def open_admin():
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+                from fusionvrm.motion.motion_api import generation_url
+                try:base=generation_url(url.text()).removesuffix('/v1/motions/generations')
+                except ValueError as exc:QMessageBox.warning(self,'URLエラー',str(exc));return
+                QDesktopServices.openUrl(QUrl(base+'/ui/settings.html'))
+            admin_button=QPushButton('Motion Engine 統合設定を開く');admin_button.clicked.connect(open_admin);form.addRow(admin_button)
+            admin_hint=QLabel('Gateway経由の場合は，Motion Engineの直接URLから統合設定を開いてください．');admin_hint.setWordWrap(True);form.addRow(admin_hint)
             motion_help = QLabel('自動復帰は「設定」→「姿勢復元設定…」で調整できます．')
             motion_help.setWordWrap(True)
             form.addRow(motion_help)

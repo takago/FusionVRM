@@ -687,3 +687,7 @@ v0.20.0を基準とする．メニュー・設定形式・音声FIFO・歩行/VR
 ## v0.39.0 — 共通姿勢セッション（開発版）
 
 骨格の連続送信とPoseConditioningを分離．認識結果をモーションモニターとMCPに追加．旧バンドルは再生成が必要です（make / make release）．Qt・GPU・実機の通信試験は未実施です．
+
+## v0.40.0 — Motion Engine managed languages
+
+Remove client-side motion-label translation, request motion descriptions in the user's language, consume Engine captions directly, and add the management UI link and server-step option. Requires VRM-Motion-Engine v0.12.0 for multilingual server behavior.

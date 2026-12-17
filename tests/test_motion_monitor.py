@@ -102,45 +102,16 @@ def test_prompt_ja_and_original_tooltip():
     dialog.close()
 
 
-def test_translation_never_overwrites_next_motion(monkeypatch):
-    import threading
-    from fusionvrm.ui import motion_prompts as mm
+def test_monitor_displays_supplied_language_without_translation():
+    from fusionvrm.ui.motion_prompts import MotionPrompts
     from PySide6.QtWidgets import QWidget
-    from PySide6.QtTest import QTest
     app = QApplication.instance() or QApplication([])
     parent = QWidget()
-    parent.auto_cfg = {'llm': {'enabled':True, 'model':'test'}}
-    c = Mock()
-    c.submit.return_value = Future()
-    c.snapshot.return_value = dict(model='a', ready=True, motion='stream/A', motion_id='A')
-    c.playing_prompt.return_value = 'Jump.'
-    started, release = threading.Event(), threading.Event()
-    calls = []
-    def translate(text, cfg):
-        calls.append(text)
-        started.set()
-        release.wait(2)
-        return 'ジャンプする'
-    monkeypatch.setattr(mm, 'translate_prompt', translate)
-    dialog = MotionMonitor(c, parent)
-    dialog.toggle.setChecked(False)
-    dialog.show()
-    dialog.poll()
-    assert started.wait(1)
-    c.snapshot.return_value.update(motion='stream/B',motion_id='B')
-    c.playing_prompt.return_value = '左を向く'
-    dialog.poll()
-    release.set()
-    for _ in range(100):
-        app.processEvents()
-        if dialog.prompts.translating is None:
-            break
-        QTest.qWait(5)
-    dialog.poll()
-    assert '左を向く' in dialog.prompt.text()
-    assert dialog.prompts.display_text('Jump.') == ('ジャンプする','Jump.')
-    assert calls == ['Jump.']
-    dialog.close()
+    ctl = Mock()
+    prompts = MotionPrompts(ctl,parent)
+    assert prompts.display_text('Jump.') == ('Jump.','Jump.')
+    assert prompts.display_text('右手を振る') == ('右手を振る','右手を振る')
+    assert prompts.display_text('Levez la main droite.') == ('Levez la main droite.','Levez la main droite.')
 
 
 def test_repeat_keeps_english_and_japanese_separate(ctl):
@@ -188,7 +159,7 @@ def test_foot_prompt_is_independent_of_pose_sampling():
     ctl.dispatch.emit.assert_called_with(dict(op='foot_prompt',motion_id='two',text='右手を振る'))
     ctl.playing_prompt.return_value = 'Untranslated.'
     prompts.refresh()
-    ctl.dispatch.emit.assert_called_with(dict(op='foot_prompt',motion_id=None,text=''))
+    ctl.dispatch.emit.assert_called_with(dict(op='foot_prompt',motion_id='two',text='Untranslated.'))
     prompts.set_enabled(False)
     assert not prompts.timer.isActive()
     ctl.submit.assert_not_called()
