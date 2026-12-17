@@ -80,7 +80,7 @@ class LatestFrame:
 
 class CameraProcess:
     """GUI-side handle. All socket operations and process shutdown run off GUI thread."""
-    def __init__(self, device_id):
+    def __init__(self, device_id, profile=None):
         root = os.environ.get('XDG_RUNTIME_DIR')
         if not root or not os.path.isdir(root):root = None
         self.directory = tempfile.TemporaryDirectory(prefix='fusionvrm-camera-', dir=root)
@@ -88,7 +88,11 @@ class CameraProcess:
         env = dict(os.environ)
         # main.py adds src to sys.path without installing the package.
         env['PYTHONPATH']=str(Path(__file__).resolve().parents[2])+(os.pathsep+env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
-        self.process = subprocess.Popen([sys.executable, '-m', 'fusionvrm.vision.camera_worker', self.path, device_id, str(os.getpid())], env=env, stdin=subprocess.DEVNULL)
+        if profile is None:
+            from fusionvrm.vision.camera_settings import load_profile
+            profile=load_profile(device_id)
+        env['FUSIONVRM_CAMERA_PROFILE']=json.dumps(profile)
+        self.process = subprocess.Popen([sys.executable, '-m', 'fusionvrm.vision.camera_worker', self.path, device_id, str(os.getpid())], env=env, stdin=subprocess.DEVNULL, start_new_session=True)
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='vision-ipc')
         self.closed = threading.Event()
 
@@ -116,7 +120,7 @@ class CameraProcess:
                 return header,data
         raise RuntimeError('Camera stopped')
 
-    def close(self):
+    def close(self, wait=False):
         if self.closed.is_set():return
         self.closed.set()
         self.executor.shutdown(wait=False,cancel_futures=True)
@@ -125,6 +129,11 @@ class CameraProcess:
             except ProcessLookupError:pass
         def reap():
             try:self.process.wait(timeout=2)
-            except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
+            except subprocess.TimeoutExpired:
+                import signal
+                try:os.killpg(self.process.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                self.process.wait()
             finally:self.directory.cleanup()
-        threading.Thread(target=reap, daemon=True).start()
+        if wait:reap()
+        else:threading.Thread(target=reap, daemon=True).start()

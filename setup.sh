@@ -30,6 +30,9 @@ for cmd in ffmpeg ffprobe; do
         break
     fi
 done
+if ! command -v v4l2-ctl >/dev/null 2>&1; then
+    echo 'カメラ対応モード・調整項目の自動取得には sudo apt install v4l-utils を実行してください．' >&2
+fi
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 if ! .venv/bin/voxlock download; then

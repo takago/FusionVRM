@@ -85,7 +85,7 @@ class RawFrame:
         return QImage(rgb.data,self.width,self.height,self.width*3,QImage.Format.Format_RGB888).copy()
 
 class V4L2Camera:
-    def __init__(self,path):
+    def __init__(self,path,mode=None):
         if platform.machine() not in ('x86_64','aarch64') or C.sizeof(Buffer)!=88 or C.sizeof(Format)!=208:
             raise RuntimeError('Unsupported V4L2 ioctl ABI')
         self.fd=None;self.maps=[];self.streaming=False
@@ -93,17 +93,27 @@ class V4L2Camera:
             self.fd=os.open(path,os.O_RDWR|os.O_NONBLOCK|os.O_CLOEXEC)
             c=ioctl(self.fd,0,Capability(),2);caps=c.device_caps if c.capabilities&0x80000000 else c.capabilities
             if not (caps&1 and caps&0x04000000):raise RuntimeError('Not a single-plane streaming camera')
-            for width,height,fmt in ((1280,720,MJPG),(1280,720,YUYV),(640,480,MJPG),(640,480,YUYV)):
+            candidates=((mode['width'],mode['height'],int.from_bytes(mode['format'].encode(),'little')),) if mode else ((1280,720,MJPG),(1280,720,YUYV),(640,480,MJPG),(640,480,YUYV))
+            for width,height,fmt in candidates:
                 f=Format();f.type=CAPTURE;f.fmt.pix[0]=width;f.fmt.pix[1]=height;f.fmt.pix[2]=fmt
                 try:ioctl(self.fd,5,f)
                 except OSError:continue
                 w,h,pixel,_,stride,size=f.fmt.pix[:6]
+                if mode and (w,h,pixel)!=(width,height,fmt):continue
                 if pixel in (MJPG,YUYV) and 0<w<=4096 and 0<h<=4096 and 0<size<=64*1024*1024 and (pixel==MJPG or (w%2==0 and stride>=w*2)):
                     self.width,self.height,self.format,self.stride=w,h,pixel,stride;break
             else:raise RuntimeError('Camera does not support MJPEG or YUYV')
-            sp=StreamParm();sp.type=CAPTURE;sp.data[2]=1;sp.data[3]=30
+            sp=StreamParm();sp.type=CAPTURE;from fractions import Fraction
+            rate=Fraction(str(mode['fps'] if mode else 30)).limit_denominator(1001)
+            sp.data[2]=rate.denominator;sp.data[3]=rate.numerator
             try:ioctl(self.fd,22,sp)
-            except OSError:pass # Frame-rate setting is optional.
+            except OSError:
+                if mode:raise
+                sp.data[2]=0
+            else:
+                if mode and (not sp.data[2] or abs(sp.data[3]/sp.data[2]-float(rate))>.1):
+                    raise RuntimeError('Camera rejected selected frame rate')
+            self.fps=sp.data[3]/sp.data[2] if sp.data[2] else None
             req=Request();req.count=4;req.type=CAPTURE;req.memory=MMAP;ioctl(self.fd,8,req)
             if not 2<=req.count<=32:raise RuntimeError('Unexpected V4L2 buffer count')
             for i in range(req.count):

@@ -4,8 +4,9 @@ class CameraHealth:
     TIMEOUT = 3.0
     MAX_FRAME_AGE = 0.5
 
-    def __init__(self, started):
+    def __init__(self, started, startup_timeout=None):
         self.started = started
+        self.startup_timeout = startup_timeout or self.TIMEOUT
         self.last_frame = None
         self.sequence = 0
 
@@ -25,4 +26,4 @@ class CameraHealth:
         return self.last_frame is not None and not self.expired(now)
 
     def expired(self, now):
-        return now - (self.started if self.last_frame is None else self.last_frame) >= self.TIMEOUT
+        return now - (self.started if self.last_frame is None else self.last_frame) >= (self.startup_timeout if self.last_frame is None else self.TIMEOUT)

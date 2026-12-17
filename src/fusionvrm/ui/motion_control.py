@@ -42,7 +42,7 @@ class MotionControl(QDialog):
         self.voice_file=QPushButton('音声ファイルから生成…');self.voice_file.clicked.connect(self.start_audio_file);v.addWidget(self.voice_file);v.addStretch();self.tabs.addTab(self.voice_page,'音声')
         self.video_page=QWidget();v=QVBoxLayout(self.video_page)
         hint=QLabel('映像の姿勢をキャラクターに反映します．停止後に録画VRMAを保存できます（最大5分）．');hint.setWordWrap(True);v.addWidget(hint)
-        row=QHBoxLayout();row.addWidget(QLabel('カメラ'));self.camera=QComboBox();row.addWidget(self.camera,1);v.addLayout(row)
+        row=QHBoxLayout();row.addWidget(QLabel('カメラ'));self.camera=QComboBox();row.addWidget(self.camera,1);self.camera_configure=QPushButton('設定…');self.camera_configure.clicked.connect(self.configure_camera);row.addWidget(self.camera_configure);v.addLayout(row)
         self.video_settings_path=CONFIG_DIR/'studio-video.json'
         try:
             self.video_config=json.loads(self.video_settings_path.read_text(encoding='utf-8'))
@@ -80,6 +80,7 @@ class MotionControl(QDialog):
         row=QHBoxLayout();self.stop_button=QPushButton('停止');self.stop_button.clicked.connect(self.stop);row.addWidget(self.stop_button);self.replay=QPushButton('前回を再生');self.replay.clicked.connect(self.play_previous);row.addWidget(self.replay);self.save=QPushButton('VRMAを保存…');self.save.clicked.connect(self.save_previous);row.addWidget(self.save);layout.addLayout(row)
         for button in self.findChildren(QPushButton):button.setAutoDefault(False);button.setDefault(False)
         self.progress.connect(self.on_progress);self.completed.connect(self.on_completed);self.produced.connect(self.on_produced)
+        self.camera.currentIndexChanged.connect(lambda *_:self.sync())
         self.devices();self.sync()
 
     def video_int(self,key,default,lo,hi):
@@ -128,6 +129,11 @@ class MotionControl(QDialog):
         if not self.camera.count():self.camera.addItem('カメラなし',None)
         self.camera.setCurrentIndex(max(0,self.camera.findData(old)));self.sync()
 
+    def configure_camera(self):
+        if self.job is not None:return
+        device=self.camera.currentData()
+        if device:self.owner.configure_camera_device(device)
+
     def refresh_voice_settings(self):
         d=self.owner.realtime_instance();cfg=d.config()
         self.mic.setText(d.devices['mic'].currentText())
@@ -141,9 +147,10 @@ class MotionControl(QDialog):
     def sync(self):
         busy=self.job is not None
         for w in (self.prompt,self.duration,self.text_start,self.record,self.voice_file,
-                  self.camera,self.fps,self.video_file,self.refresh_devices,self.transport,self.interpolate,self.root_motion,self.srt_fields):w.setEnabled(not busy)
+                  self.camera,self.camera_configure,self.fps,self.video_file,self.refresh_devices,self.transport,self.interpolate,self.root_motion,self.srt_fields):w.setEnabled(not busy)
         self.root_scale.setEnabled(not busy and self.root_motion.isChecked())
         self.video_start.setEnabled(not busy and bool(self.camera.currentData()))
+        self.camera_configure.setEnabled(not busy and bool(self.camera.currentData()))
         self.stop_button.setEnabled(busy or bool(self.ctl.snapshot().get('motion')) or self.last is not None)
         self.replay.setEnabled(not busy and self.last is not None);self.save.setEnabled(not busy and self.last is not None)
         self.owner.refresh_studio_controls()

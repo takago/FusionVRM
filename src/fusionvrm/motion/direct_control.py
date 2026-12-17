@@ -112,12 +112,15 @@ def voice_wav(raw):
 def camera_frames(device, check):
     from fusionvrm.vision.camera_ipc import CameraProcess
     camera=CameraProcess(device)
-    seq=0
+    seq=0;last=time.monotonic()
     try:
         while True:
             check()
-            header, jpeg = camera.request('FRAME',after_seq=seq).result(timeout=4)
-            seq=header['sequence']
+            try:header, jpeg = camera.request('FRAME',after_seq=seq).result(timeout=4)
+            except (TimeoutError,RuntimeError,OSError):
+                if camera.process.poll() is not None or time.monotonic()-last>20:raise
+                continue
+            last=time.monotonic();seq=header['sequence']
             yield jpeg
     finally:
         camera.close()

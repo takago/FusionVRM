@@ -31,7 +31,7 @@ def window():
     names={'toggle_camera','start_camera','stop_camera','camera_failed','camera_ready','tick','request_capture','finish_capture','fail_capture','on_event'}
     methods=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in names]
     camera=MagicMock();camera.process.poll.return_value=None
-    clock=[10.];ns={'CameraProcess':lambda _:camera,'CameraHealth':CameraHealth,'time':SimpleNamespace(monotonic=lambda:clock[0]),'decode_capture':None,'camera_devices':lambda:[('device','A'),('device2','B')],'preferred_camera':lambda settings:'device'}
+    clock=[10.];ns={'CameraProcess':lambda _:camera,'CameraHealth':CameraHealth,'time':SimpleNamespace(monotonic=lambda:clock[0]),'decode_capture':None,'profile_key':lambda key:key,'camera_devices':lambda:[('device','A'),('device2','B')],'preferred_camera':lambda settings:'device'}
     exec(compile(ast.Module(body=methods,type_ignores=[]),str(source),'exec'),ns)
     owner=MagicMock();owner.active_realtime.return_value=SimpleNamespace(ready=True,transport=object())
     w=SimpleNamespace(camera=None,camera_id=None,camera_health=None,next_probe=0.,settings=MagicMock(),owner=owner,capture_request=None,capture_future=None,probe_future=None,pending=None,play_capture_sound=MagicMock(),timer=MagicMock())
@@ -54,8 +54,9 @@ def test_hidden_camera_waits_for_frame_then_detects_loss(window):
     assert w.camera_ready()
     assert w.states==[False,True]
     clock[0]=13.2;w.tick()
-    assert not w.camera_ready() and w.camera is None
+    assert not w.camera_ready() and w.camera is not None
     assert w.states[-1] is False
+    clock[0]=30.2;w.tick();assert w.camera is None
     camera.close.assert_called_once()
     w.owner.ctl.dispatch.emit.assert_called_once()
 
@@ -66,11 +67,11 @@ def test_camera_failure_never_grants_permission(window,failure):
     if failure=='spawn':ns['CameraProcess']=MagicMock(side_effect=RuntimeError('failed'))
     w.toggle_camera()
     if failure=='exit':camera.process.poll.return_value=1;w.tick()
-    elif failure=='timeout':clock[0]=13.1;w.tick()
+    elif failure=='timeout':clock[0]=30.1;w.tick()
     elif failure=='invalid':
         f=Future();f.set_result((dict(header(10.1),ok=True),b'unexpected payload'))
         w.probe_future=f;clock[0]=10.2;w.tick();assert not w.camera_ready()
-        clock[0]=13.2;w.tick()
+        clock[0]=30.2;w.tick()
     elif failure=='cancel':w.toggle_camera()
     assert w.camera is None and not w.camera_ready()
     assert w.states and not any(w.states)

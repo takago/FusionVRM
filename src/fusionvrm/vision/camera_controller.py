@@ -7,16 +7,25 @@ from fusionvrm.vision.capture_sound import capture_pcm
 from fusionvrm.vision.protocol import attachment_event
 from fusionvrm.vision.camera_ipc import CameraProcess
 from fusionvrm.vision.camera_health import CameraHealth
+from fusionvrm.vision.camera_settings import profile_key
 
 def camera_devices():
     """Enumerate device IDs without starting a camera or opening a window."""
     from PySide6.QtMultimedia import QMediaDevices
-    return [(bytes(d.id()).hex(),d.description()) for d in QMediaDevices.videoInputs()]
+    from fusionvrm.vision.camera_settings import linux_devices,device_path
+    devices={bytes(d.id()).hex():d.description() for d in QMediaDevices.videoInputs()}
+    for key,label in linux_devices():devices.setdefault(key,label)
+    return [(key,label+(' — '+device_path(key) if device_path(key) and device_path(key) not in label else '')) for key,label in devices.items()]
 
 
 def preferred_camera(settings):
     devices=camera_devices()
     saved=str(settings.value('camera_id','') or '')
+    identity=str(settings.value('camera_identity','') or '')
+    if identity.startswith('/dev/v4l/'):
+        for key,_ in devices:
+            if profile_key(key)==identity:return key
+        raise ValueError('選択済みのカメラがありません．メニューから選択してください')
     if saved:
         if any(key==saved for key,_ in devices):return saved
         raise ValueError('選択済みのカメラがありません．メニューから選択してください')
@@ -60,9 +69,11 @@ class CameraController(QObject):
         try:
             if not any(key==device_id for key,_ in camera_devices()):raise ValueError('カメラがありません')
             if self.camera:self.stop_camera()
+            self.settings.setValue('camera_identity',profile_key(device_id))
             self.settings.setValue('camera_id',device_id);self.settings.sync()
             self.camera=CameraProcess(device_id);self.camera_id=device_id
-            self.camera_health=CameraHealth(time.monotonic());self.next_probe=0.
+            self.camera_health=CameraHealth(time.monotonic(), startup_timeout=20.);self.next_probe=0.
+            self.permission_lost=False
             self.timer.start()
             self.owner.camera_permission_changed()
         except Exception as e:self.camera_failed('カメラを利用できません（'+str(e)+'）')
@@ -74,14 +85,16 @@ class CameraController(QObject):
         self.stop_camera()
         self.owner.ctl.dispatch.emit(dict(op='show_message',text=message,duration=4.,style='normal'))
 
-    def stop_camera(self):
+    def stop_camera(self,wait=False):
         camera,self.camera=self.camera,None
         self.camera_id=None;self.camera_health=None;self.next_probe=0.
         self.owner.camera_permission_changed()
         self.fail_capture('Camera stopped')
         probe,self.probe_future=self.probe_future,None
         if probe:probe.cancel()
-        if camera:camera.close()
+        if camera:
+            if wait:camera.close(wait=True)
+            else:camera.close()
         if not self.pending:self.timer.stop()
 
     def fail_capture(self,message):
@@ -151,11 +164,13 @@ class CameraController(QObject):
             f,self.probe_future=self.probe_future,None
             try:
                 header,payload=f.result();health=self.camera_health
-                first=health is not None and health.last_frame is None
-                if health and not health.expired(time.monotonic()) and health.accept(header,header.get('ok') is True and not payload,time.monotonic()):
-                    if first:self.owner.camera_permission_changed()
+                first=health is not None and not health.ready(time.monotonic())
+                if health and health.accept(header,header.get('ok') is True and not payload,time.monotonic()):
+                    if first:self.permission_lost=False;self.owner.camera_permission_changed()
             except Exception:pass
-        if self.camera and self.camera_health.expired(time.monotonic()):
+        if self.camera and self.camera_health.expired(time.monotonic()) and not self.permission_lost:
+            self.permission_lost=True;self.owner.camera_permission_changed()
+        if self.camera and time.monotonic()-(self.camera_health.last_frame or self.camera_health.started)>=20.:
             self.camera_failed('カメラを利用できません（映像取得タイムアウト）')
         if self.camera and not self.probe_future and not self.capture_request and now>=self.next_probe:
             self.next_probe=now+.5

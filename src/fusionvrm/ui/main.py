@@ -295,6 +295,18 @@ class Window(QWebEngineView):
         for key,label in devices:
             action=menu.addAction(label);action.setCheckable(True);action.setChecked(key==current)
             action.triggered.connect(lambda checked=False,k=key:self.select_camera_device(k))
+        menu.addSeparator();configuration=menu.addMenu('カメラ設定…')
+        for key,label in devices:
+            configuration.addAction(label,lambda checked=False,k=key:self.configure_camera_device(k))
+    def configure_camera_device(self,device_id):
+        from fusionvrm.ui.camera_settings import CameraSettings
+        if getattr(self,'motion_control',None) and getattr(self.motion_control,'job',None):return
+        active=self.vision.camera_id if self.vision and self.vision.camera else None
+        if active:self.vision.stop_camera(wait=True)
+        try:CameraSettings(self,device_id).exec()
+        finally:
+            if active:self.vision.start_camera(active)
+            self.refresh_feedback()
     def select_camera_device(self,device_id):
         if self.studio_user:self.open_motion_control(tab=2);return
         if self.vision is None:
