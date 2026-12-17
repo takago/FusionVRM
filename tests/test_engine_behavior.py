@@ -44,3 +44,13 @@ def test_busy_stale_and_disabled():
 def test_config():
     assert validate_config({})['motion_api']['behavior_mode']=='off'
     with pytest.raises(ValueError):validate_config({'motion_api':{'behavior_mode':'invalid'}})
+
+
+def test_state_reports_engine_owned_playback(tmp_path,monkeypatch):
+    import tempfile
+    monkeypatch.setattr('fusionvrm.motion.idle_return.temporary_motion_dir',lambda **kw:tempfile.TemporaryDirectory(dir=tmp_path))
+    a,c,s,_,_=fixture();s.take_behavior.side_effect=[event(),None,None]
+    f=Future();c.submit.return_value=f
+    a.tick();assert s.set_behavior.call_args.args[0]['playing_id'] is None
+    f.set_result({'ok':True});a.tick();assert s.set_behavior.call_args.args[0]['playing_id']=='motion'
+    a.motion_done('finished');a.tick();assert s.set_behavior.call_args.args[0]['playing_id'] is None

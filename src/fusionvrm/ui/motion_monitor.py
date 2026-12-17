@@ -11,6 +11,13 @@ from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout, QWidget, QSizePolicy
 
 
 
+BEHAVIOR_LABELS={'busy':'他の動作の終了待ち','pose':'姿勢待ち','recognition':'認識待ち',
+    'stale_recognition':'再認識待ち','planning':'行動計画中','generation':'生成中',
+    'prefetch_planning':'次の行動を計画中','prefetch_generation':'次の動作を生成中',
+    'prefetched':'先読み完了','reconditioning':'姿勢を再確認・再生成','waiting':'意図的な待機','playback':'再生中'}
+BEHAVIOR_TIMES={'recognition_seconds':'認識','planning_seconds':'計画','generation_seconds':'生成','gap_seconds':'完了通知から次の送信'}
+
+
 ROWS = (
     ('腰の上下', 'cm', -15, 15, ('基準差',)),
     ('膝の曲がり', '°', 0, 180, ('左', '右')),
@@ -243,12 +250,24 @@ class MotionMonitor(QDialog):
             caption=session.latest_caption() if session else None
             self.caption.setVisible(bool(session and session.recognize and not self.graph.compact))
             self.caption.setText('認識：'+(caption['text']+('（翻訳失敗・原文）' if caption.get('translation_error') else '') if caption else '待機中'))
-            self.caption.setToolTip(caption.get('original_text','') if caption else '')
+            info=session.latest_behavior() if session else None
+            behavior_label=''
+            if info:
+                stage=info.get('stage','');behavior_label=BEHAVIOR_LABELS.get(stage,stage)
+                if info.get('type')=='behavior_error':behavior_label+='：'+str(info.get('detail',''))
+                elif stage=='waiting':behavior_label+=' '+str(info.get('detail',''))+'秒'
+                timing=' / '.join(f'{BEHAVIOR_TIMES[k]} {v:.2f}秒' for k,v in info.get('metrics',{}).items() if k in BEHAVIOR_TIMES and type(v) in (int,float))
+                detail=' ｜ '.join(x for x in (behavior_label, '次：'+info['next_prompt'] if info.get('next_prompt') else '',timing) if x)
+                self.caption.setText(self.caption.text()+'\n'+detail)
+                tip='\n'.join(x for x in (caption.get('original_text','') if caption else '', '目的：'+info['goal'] if info.get('goal') else '',detail) if x)
+                self.caption.setToolTip(tip);self.header.setToolTip(tip)
+            else:
+                self.caption.setToolTip(caption.get('original_text','') if caption else '');self.header.setToolTip('')
             motion = state.get('motion')
             display, original = self.prompts.current(state, not self.graph.compact)
             prompt = f'プロンプト：{display}' if display else ''
             title = motion or '待機・自由動作'
-            self.header.setText('直近60秒    '+title)
+            self.header.setText('直近60秒    '+title+(' ｜ '+behavior_label if behavior_label else ''))
             if self.prompt.text() != prompt:
                 self.prompt.setText(prompt)
             tooltip = '<qt>原文　'+html.escape(original)+'</qt>' if original else ''

@@ -8,14 +8,14 @@ class PoseSession:
         self.endpoint=settings['endpoint']; self.key=key.strip();self.recognize=settings.get('pose_recognition',False)
         self.enabled=settings.get('pose_stream',True);self.fps=settings.get('pose_fps',20)
         self.lock=threading.Lock();self.stop=threading.Event();self.changed=threading.Event();self.frame=None;self.frame_at=0.;self.sid=None;self.ack_at=0.;self.caption=None;self.caption_at=0.;self.error=None
-        self.thread=None;self.epoch=0;self.behavior_state=None;self.behavior_event=None;self.behavior_supported=False;self.behavior_acks=deque(maxlen=16)
+        self.thread=None;self.epoch=0;self.behavior_state=None;self.behavior_event=None;self.behavior_supported=False;self.behavior_info=None;self.behavior_acks=deque(maxlen=16)
         if self.enabled and self.key:
             self.thread=threading.Thread(target=self.run,name='motion-pose-session',daemon=True);self.thread.start()
     def publish(self, frame):
         with self.lock:self.frame=frame;self.frame_at=time.monotonic()
         self.changed.set()
     def reset(self):
-        with self.lock:self.epoch+=1;self.frame=None;self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_acks.clear()
+        with self.lock:self.epoch+=1;self.frame=None;self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_info=None;self.behavior_acks.clear()
         self.changed.set()
     def session_id(self, endpoint=None, key=None):
         if endpoint is not None and endpoint.rstrip('/')!=self.endpoint.rstrip('/'):return None
@@ -24,7 +24,14 @@ class PoseSession:
     def latest_caption(self):
         with self.lock:return {**self.caption,"received_age_seconds":round(time.monotonic()-self.caption_at,2)} if self.caption and self.sid and time.monotonic()-self.caption_at<30 else None
     def set_behavior(self, state):
-        with self.lock:self.behavior_state=state
+        with self.lock:
+            if self.behavior_state and self.behavior_state.get('revision')!=state.get('revision'):self.behavior_info=None
+            self.behavior_state=state
+    def latest_behavior(self):
+        with self.lock:
+            info=self.behavior_info
+            if not self.sid or not info or not self.behavior_state or self.behavior_state.get('mode')=='off' or info.get('revision')!=self.behavior_state.get('revision'):return None
+            return dict(info)
     def take_behavior(self):
         with self.lock:
             event=self.behavior_event;self.behavior_event=None;return event
@@ -70,12 +77,14 @@ class PoseSession:
                                 if event.get('type')=='pose_ready' and self.epoch==epoch and self.frame and self.frame['time']-event.get('time',-1)<.75:self.sid=sid;self.ack_at=time.monotonic()
                                 elif event.get('type')=='caption':self.caption=event;self.caption_at=time.monotonic()
                                 elif event.get('type')=='behavior_motion':self.behavior_event={**event,'session_id':sid,'received':time.monotonic()}
-                                elif event.get('type')=='behavior_error':self.error=event.get('detail')
+                                elif event.get('type') in ('behavior_status','behavior_error'):
+                                    self.behavior_info=event
+                                    if event.get('type')=='behavior_error':self.error=event.get('detail')
                                 elif event.get('type')=='recognition_error':self.error=event.get('detail')
             except Exception as exc:
                 with self.lock:self.error=type(exc).__name__
             finally:
-                with self.lock:self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_acks.clear();self.behavior_supported=False
+                with self.lock:self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_info=None;self.behavior_acks.clear();self.behavior_supported=False
             self.stop.wait(2)
 
 class PoseConditioning:

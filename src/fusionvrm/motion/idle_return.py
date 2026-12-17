@@ -70,7 +70,7 @@ class IdleReturn:
             if self.temp:self.temp.cleanup();self.temp=None
         if self.active and (self.active['revision']!=self.seq or session.session_id()!=self.active['session_id']):self.finish('stopped')
         available=self.available()
-        session.set_behavior({'type':'behavior_state','mode':self.mode(),'policy':self.cfg.get('behavior_policy',''),'revision':self.seq,'busy':not available or self.active is not None or self.future is not None})
+        session.set_behavior({'type':'behavior_state','mode':self.mode(),'policy':self.cfg.get('behavior_policy',''),'revision':self.seq,'playing_id':self.active['id'] if self.active and self.active.get('revision')==self.seq else None,'busy':not available or self.active is not None or self.future is not None})
         event=session.take_behavior()
         if not event:return
         if not available or self.active or self.future is not None or event.get('revision')!=self.seq or session.session_id()!=event.get('session_id') or self.clock()-event['received']>2:
