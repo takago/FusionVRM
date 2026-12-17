@@ -68,7 +68,7 @@ class Controller(QObject):
         super().__init__(); self.bridge=Bridge(); self.bridge.received.connect(self.report); self.bridge.initialized.connect(self.ready)
         self.dispatch.connect(self.send, Qt.ConnectionType.QueuedConnection)
         self._playing_prompt=None
-        self.direct_control=False;self.direct_seq=0
+        self.direct_control=False;self.direct_seq=0;self.engine_renderer_state=None;self.engine_ui_busy=True
         self.text_motion=TextMotion(connection=motion_config(auto_cfg),api_key=auto_cfg['motion_api']['api_key']); self.lock=threading.RLock(); self.pending={}; self.state={'ready':False,'model':None,'motion':None,'motion_id':None,'motion_loading':None,'expressions':[],'scale':1.0,'auto':True}; self.initial=None; self.view_window=None; self.local_lipsync=False; self.music_playback=False; self.audio_mode="monitor"; self.manual_until=0.; self.manual_seconds=8.; self.autonomous=None
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
         self.idle_return=IdleReturn(self,auto_cfg)
@@ -246,6 +246,7 @@ class Controller(QObject):
         d=json.loads(raw); event=d.get('event')
         if event=='pose_wire':
             if getattr(self,'pose_session',None):self.pose_session.publish(d['frame'])
+            self.engine_renderer_state=(time.monotonic(),d.get('eligible',False),d.get('revision'))
             return
         if event=='performance':
             print('[PERF] '+json.dumps({k:v for k,v in d.items() if k!='event'},ensure_ascii=True),flush=True)
@@ -253,6 +254,7 @@ class Controller(QObject):
         with self.lock:
             if event=='loaded':
                 if getattr(self,'pose_session',None):self.pose_session.reset()
+                self.engine_renderer_state=None
                 if getattr(self,'idle_return',None):self.idle_return.invalidate()
                 self._playing_prompt=None
                 self.state['expressions']=d.get('expressions',[]); self.state['motion']=None;self.state['motion_id']=None;self.state['motion_loading']=None
@@ -271,6 +273,7 @@ class Controller(QObject):
                     continuous=getattr(self,'continuous_motion',None)
                     token=getattr(self,'motion_continuous_token',None)
                     if token is not None and continuous:continuous.motion_done(token,name,d.get('reason','finished'))
+                    if getattr(self,'motion_is_idle_return',False) and getattr(self,'idle_return',None):self.idle_return.motion_done(d.get('reason','finished'))
                     if getattr(self,'idle_return',None) and d.get('reason','finished')=='finished' and not getattr(self,'motion_is_idle_return',False) and token is None and not (continuous and continuous.running()):self.idle_return.arm()
                     if self.autonomous:
                         self.autonomous.log(f"[MOTION] {ident} {d.get('reason','finished')} {name}")

@@ -218,7 +218,7 @@ class Window(QWebEngineView):
         a=m.addAction('チャット表示');a.setCheckable(True);a.setChecked(bool(chat and chat.isVisible()));a.triggered.connect(self.toggle_stage_chat)
         m.addAction('モーションモニター…', self.open_motion_monitor)
         m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('VRM-Motion-API設定…',lambda:self.open_backend_settings('motion'));settings.addAction('姿勢復元設定…',self.open_pose_recovery_settings)
+        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('VRM-Motion-API設定…',lambda:self.open_backend_settings('motion'));settings.addAction('自律モーション設定…',self.open_pose_recovery_settings)
         video_settings=board_settings()
         autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
         def save_autoplay(on):
@@ -578,15 +578,17 @@ class Window(QWebEngineView):
         touch=touch_settings(active(self.config) or {})
         chat=getattr(self,'text_input',None)
         motion_state=self.ctl.snapshot()
-        stroll_blocked=getattr(self,'studio_user',False) or should_pause_stroll(visible=self.isVisible() and not self._tray_hidden, switching=self.character_switching or self.quitting,
-            dialog=bool(QApplication.activeModalWidget() or QApplication.activePopupWidget() or (chat and chat.isActiveWindow())),
+        engine_blocked=getattr(self,'studio_user',False) or should_pause_stroll(visible=self.isVisible() and not self._tray_hidden, switching=self.character_switching or self.quitting,
+            dialog=bool(QApplication.activeModalWidget() or QApplication.activePopupWidget()),
             speaking=playing, listening=phase in ('listen','recognize') or bool(session and getattr(session,'listening',False)),
             busy=phase in BUSY_PHASES or bool(session and getattr(session.transport,'notice_active',False)),
             motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),
             priority=self.ctl.text_motion.priority_pending() or bool(self.ctl.autonomous and self.ctl.autonomous.motion_blocked()) or (
-                bool(stroll_options(self.config.get('stage_options'))['stroll']) and any(row.get('kind')=='motion' and row.get('state') in ('queued','running','converting','cancelling') for row in self.media.snapshot())),
+                any(row.get('kind')=='motion' and row.get('state') in ('queued','running','converting','cancelling') for row in self.media.snapshot())),
             manual=time.monotonic()<self.ctl.manual_until)
-        controls=dict(stroll_blocked=stroll_blocked,touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.group_active),chat=bool(chat and chat.isVisible()),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
+        self.ctl.engine_ui_busy=engine_blocked
+        stroll_blocked=engine_blocked or bool(chat and chat.isActiveWindow())
+        controls=dict(stroll_blocked=stroll_blocked or self.ctl.idle_return.mode()!='off',touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.group_active),chat=bool(chat and chat.isVisible()),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
         if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
             self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()
         state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))

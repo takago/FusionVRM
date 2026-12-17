@@ -196,7 +196,7 @@ function updateStroll(){
     if(strolling){const pos=horizontalAvatarPosition(),origin=strollSchedule.origin;if(time>strollDeadline||!strollVisible(pos)||(origin&&Math.hypot(pos.x-origin.x,pos.z-origin.z)>stageSettings.strollRadius+.25))interruptStroll();stageBar.stroll(strolling?'散歩中':'休憩中');return;}
     if(walker){strollSchedule.defer(time,3);stageBar.stroll('他の移動を優先');return;}
     // Never replace a fallen/sitting pose with walking; pose recovery wins.
-    if(heldPose&&time>=(strollSchedule.due??0)){try{if(!currentBodyPose().posture?.standing){strollSchedule.defer(time,2);return;}}catch(e){strollSchedule.defer(time,2);return;}}
+    if(heldPose&&time>=(strollSchedule.due??0)){try{if(!currentBodyPose(true).posture?.standing){strollSchedule.defer(time,2);return;}}catch(e){strollSchedule.defer(time,2);return;}}
     const pos=horizontalAvatarPosition(),target=strollSchedule.next(time,pos,stageSettings,strollVisible);
     stageBar.stroll(target?'散歩中':'休憩中／移動範囲を確認中');
     if(!target)return;
@@ -483,15 +483,14 @@ camera.layers.set(0);
 if(director.first){director.mode='free';switchCamera('fps');}
 const head=vrm.humanoid.getRawBoneNode('head');headTopOffset=head?Math.max(.04,box.max.y-head.getWorldPosition(headPoint).y):frameHeight*.1;framingBottom={};for(const name of ["hips","chest","head"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;if(walkMode){stageDesktopOffset.set(0,0,0);stageRecenter();}else fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
 function canIdleReturn(){return !!vrm&&!walker&&!action&&!poseTransition&&dragPointer===null&&!touchPhysics.active&&!msg.textContent;}
-function currentBodyPose(){
+function currentBodyPose(includeLegacyPosture=false){
     if(!vrm)throw Error('モデル未ロード');
     const h=vrm.humanoid;
     const pose=fromNormalizedPose(h.getNormalizedPose(),h.normalizedRestPose.hips.position[1]);
     // Horizontal displacement is committed to avatarRoot on replacement. Do not replay it twice.
     pose.hipsOffset[0]=0;pose.hipsOffset[2]=0;
-    const world=name=>h.getNormalizedBoneNode(name)?.getWorldPosition(new THREE.Vector3()).toArray();
-    const posture=classifyStanding(pose,world('hips'),world('neck')??world('head'));
-    return {pose,posture,idleReturnRevision,eligible:canIdleReturn()};
+    if(includeLegacyPosture){const world=name=>h.getNormalizedBoneNode(name)?.getWorldPosition(new THREE.Vector3()).toArray();return {pose,posture:classifyStanding(pose,world('hips'),world('neck')??world('head'))};}
+    return {pose,idleReturnRevision,eligible:canIdleReturn()};
 }
 async function motion(url,loop,fade,speed=1,id,autonomous=false,returnRevision=null,stream=null){
     if(!vrm)throw Error('モデル未ロード');
@@ -657,7 +656,7 @@ if(walker){try{if(walker.update(dt,walkMode&&stageSettings.footsteps&&stageSetti
 // Keep other bones, blink, facial expressions and lip sync independent.
 if(captureToken===null&&stageSettings.stroll&&stageSettings.strollLook&&!strollBlocked&&!walker&&!action&&!poseTransition&&!gazeHeld&&dragPointer===null&&!idleAction?.isRunning()){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head)head.rotateY(strollSchedule.look(time));}
 if(captureToken===null&&gazeHeld&&!walker){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}if(time>blinkAt){blinkStart=time;blinkAt=time+3+Math.random()*4;}for(const [n,v] of Object.entries(expression))if(!animatedExpression(n))expr(n,v);updateEmotion();if(auto)expr('blink',Math.max(expression.blink||0,Math.max(0,1-Math.abs((time-blinkStart)-.09)/.09)));if(time-lastAudio>.15)mouthTarget=0;mouth+=(mouthTarget-mouth)*Math.min(1,dt*18);expr('aa',Math.max(expression.aa||0,mouth));let restorePhysics=null;try{restorePhysics=touchPhysics.update(vrm,camera,hoverPoint,captureToken===null&&!walker&&!action&&!poseTransition&&dragPointer===null&&!msg.textContent,dt,performance.now(),innerWidth,innerHeight,bodyHover);}catch(e){console.warn('touch physics:',e);statusHUD.message('マウス接触反応（揺れ）エラー（設定を切り替えて再試行）',3,'normal');}try{vrm.update(dt);}finally{restorePhysics?.();}
-if(poseWireFPS&&bridge&&now-poseWireAt>=1000/poseWireFPS){poseWireAt=now;try{report({event:"pose_wire",frame:samplePose(vrm.humanoid,THREE.Vector3,++poseWireSeq,now/1000)});}catch(e){}}
+if(poseWireFPS&&bridge&&now-poseWireAt>=1000/poseWireFPS){poseWireAt=now;try{report({event:"pose_wire",eligible:canIdleReturn(),revision:idleReturnRevision,frame:samplePose(vrm.humanoid,THREE.Vector3,++poseWireSeq,now/1000)});}catch(e){}}
 const busy=!!(walker||action||poseTransition||frameTransition||cameraMove||dragPointer!==null);
 const quietMs=performance.now()-Math.max(desktopPadLastMove,lastMouseCamera);
 const swayEnabled=swayAllowed(swayOptions,walkMode,busy,quietMs);

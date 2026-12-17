@@ -10,64 +10,6 @@ from fusionvrm.core.config_store import DEFAULTS, validate_config
 from test_text_motion import glb
 
 
-def fake_controller():
-    tm=SimpleNamespace(busy=threading.Lock(),priority_pending=Mock(return_value=False),settings=Mock(return_value={'stream':True}),generate=Mock())
-    state={'ready':True,'model':'test.vrm','motion':None,'motion_loading':None}
-    c=SimpleNamespace(snapshot=lambda:state,text_motion=tm,manual_until=0,autonomous=None, get_body_pose=Mock(return_value={'pose':{'test':True},'eligible':True,'idleReturnRevision':3,'posture':{'standing':True}}),submit=Mock())
-    cfg={'motion_api':{**DEFAULTS['motion_api'],'enabled':True,'engine':'ardy'}}
-    clock=[0.]
-    idle=IdleReturn(c,cfg,clock=lambda:clock[0]);return c,state,clock,idle
-
-
-def test_timer_waits_then_consumes_one_shot():
-    c,state,clock,idle=fake_controller();idle.arm();assert idle.due==7
-    with patch('fusionvrm.motion.idle_return.threading.Thread') as thread:
-        clock[0]=6.99;idle.tick();thread.assert_not_called()
-        clock[0]=7;state['motion']='wave';idle.tick();thread.assert_not_called()
-        state['motion']=None;c.text_motion.priority_pending.return_value=True;idle.tick();thread.assert_not_called()
-        c.text_motion.priority_pending.return_value=False;idle.tick();thread.assert_called_once();assert idle.due is None
-        idle.running=False;idle.tick();thread.assert_called_once()
-
-
-def test_config_disabled():
-    c,state,clock,idle=fake_controller();idle.cfg['idle_return']=False;idle.arm();assert idle.due is None
-    idle.cfg['idle_return']=True;idle.cfg['pose_conditioning']=False;idle.arm();assert idle.due is None
-    idle.cfg['pose_conditioning']=True;idle.cfg['enabled']=False;idle.arm();assert idle.due is None
-    assert validate_config({})['motion_api']['idle_return_delay']==7
-
-
-def args_duration(mock):
-    return mock.call_args.args[1]
-
-def test_generation_passes_pose_and_discards_stale(tmp_path):
-    c,state,clock,idle=fake_controller();idle.arm();token=idle.seq
-    def generate(*args,**kw):
-        p=Path(kw['preview_dir'])/'test.vrma';p.write_bytes(glb());return {'path':str(p),'name':'preview/test'}
-    c.text_motion.generate.side_effect=generate
-    def submit(op,**kw):
-        assert kw['return_revision']==3 and kw['idle_return_token']==token
-        assert op=='motion' and kw['loop'] is False
-        f=Future();f.set_result({'ok':True});return f
-    c.submit.side_effect=submit
-    idle.run(token)
-    kw=c.text_motion.generate.call_args.kwargs
-    assert kw['initial_pose']=={'test':True} and 'planner' not in kw['override'] and kw['idle_return']
-    assert 'target_pose' not in kw
-    assert c.text_motion.generate.call_args.args[0]=='A person is standing in a relaxed posture.'
-    assert args_duration(c.text_motion.generate)==3.0
-    assert not Path(kw['preview_dir']).exists();c.submit.assert_called_once()
-    c.submit.reset_mock();idle.arm();token=idle.seq
-    def obsolete(*args,**kw):
-        idle.invalidate();return generate(*args,**kw)
-    c.text_motion.generate.side_effect=obsolete;idle.run(token);c.submit.assert_not_called()
-    assert not Path(c.text_motion.generate.call_args.kwargs['preview_dir']).exists()
-
-
-def test_renderer_ineligible_skips_generation():
-    c,state,clock,idle=fake_controller();idle.arm();c.get_body_pose.return_value['eligible']=False
-    idle.run(idle.seq);c.text_motion.generate.assert_not_called()
-
-
 def test_http_pose_payload(tmp_path):
     c=TextMotion(tmp_path/'config.json',tmp_path/'motions');c.update(engine='ardy')
     c.pose_provider=Mock(return_value={'pose':{'rotations':{},'hipsOffset':[0,0,0]}})

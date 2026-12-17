@@ -49,12 +49,11 @@
     "low_latency": true,
     "stream": true,
     "continuous_chunk_duration": 8.0,
-    "idle_return": true,
-    "idle_return_delay": 7.0,
-    "idle_return_standing_prompt": "A person is standing in a relaxed posture.",
-    "idle_return_other_prompt": "A person naturally gets up.",
-    "idle_return_standing_duration": 3.0,
-    "idle_return_other_duration": 3.0
+    "pose_stream": true,
+    "pose_recognition": false,
+    "pose_fps": 20,
+    "behavior_mode": "off",
+    "behavior_policy": ""
   },
   "expression": {
     "intensity": 0.7,

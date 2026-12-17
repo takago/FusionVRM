@@ -1,5 +1,6 @@
 """One latest-frame mailbox; networking never blocks the Qt/render thread."""
 import json, threading, time
+from collections import deque
 from fusionvrm.network.system_proxy import resolve_proxy
 
 class PoseSession:
@@ -7,14 +8,14 @@ class PoseSession:
         self.endpoint=settings['endpoint']; self.key=key.strip();self.recognize=settings.get('pose_recognition',False)
         self.enabled=settings.get('pose_stream',True);self.fps=settings.get('pose_fps',20)
         self.lock=threading.Lock();self.stop=threading.Event();self.changed=threading.Event();self.frame=None;self.frame_at=0.;self.sid=None;self.ack_at=0.;self.caption=None;self.caption_at=0.;self.error=None
-        self.thread=None;self.epoch=0
+        self.thread=None;self.epoch=0;self.behavior_state=None;self.behavior_event=None;self.behavior_supported=False;self.behavior_acks=deque(maxlen=16)
         if self.enabled and self.key:
             self.thread=threading.Thread(target=self.run,name='motion-pose-session',daemon=True);self.thread.start()
     def publish(self, frame):
         with self.lock:self.frame=frame;self.frame_at=time.monotonic()
         self.changed.set()
     def reset(self):
-        with self.lock:self.epoch+=1;self.frame=None;self.sid=None;self.caption=None;self.ack_at=0.
+        with self.lock:self.epoch+=1;self.frame=None;self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_acks.clear()
         self.changed.set()
     def session_id(self, endpoint=None, key=None):
         if endpoint is not None and endpoint.rstrip('/')!=self.endpoint.rstrip('/'):return None
@@ -22,6 +23,14 @@ class PoseSession:
         with self.lock:return self.sid if time.monotonic()-self.ack_at<.75 and time.monotonic()-self.frame_at<.75 else None
     def latest_caption(self):
         with self.lock:return {**self.caption,"received_age_seconds":round(time.monotonic()-self.caption_at,2)} if self.caption and self.sid and time.monotonic()-self.caption_at<30 else None
+    def set_behavior(self, state):
+        with self.lock:self.behavior_state=state
+    def take_behavior(self):
+        with self.lock:
+            event=self.behavior_event;self.behavior_event=None;return event
+    def ack_behavior(self,event,status):
+        with self.lock:
+            if event.get("session_id")==self.sid:self.behavior_acks.append({"type":"behavior_ack","id":event["id"],"revision":event["revision"],"status":status})
     def close(self):
         self.stop.set();self.changed.set()
         if self.thread:self.thread.join(timeout=2)
@@ -35,9 +44,11 @@ class PoseSession:
             try:
                 proxy,_=resolve_proxy(url)
                 if isinstance(proxy,str) and '://' not in proxy:proxy='http://'+proxy
-                with connect(url,additional_headers={'Authorization':'Bearer '+self.key},proxy=proxy,open_timeout=4,close_timeout=1,max_size=65536) as ws:
+                with connect(url,additional_headers={'Authorization':'Bearer '+self.key},proxy=proxy,open_timeout=4,close_timeout=1,max_size=12*1024*1024) as ws:
                     ws.send(json.dumps({'type':'start','version':1,'recognize':self.recognize}))
-                    ready=json.loads(ws.recv(timeout=5));sid=ready['session_id'];last=-1
+                    ready=json.loads(ws.recv(timeout=5));sid=ready['session_id'];last=-1;last_state=None;sent_at=0.
+                    supported='behavior-v1' in ready.get('features',[])
+                    with self.lock:self.behavior_supported=supported
                     while not self.stop.is_set():
                         self.changed.wait(.05);self.changed.clear()
                         with self.lock:frame=self.frame;age=time.monotonic()-self.frame_at;changed_model=self.epoch!=epoch
@@ -45,6 +56,12 @@ class PoseSession:
                         if age>2:break
                         if frame and frame['seq']!=last and age<.5:
                             ws.send(json.dumps(frame,separators=(',',':'),allow_nan=False));last=frame['seq']
+                        if self.recognize and supported:
+                            with self.lock:
+                                state=self.behavior_state;acks=list(self.behavior_acks);self.behavior_acks.clear()
+                            if state and (state!=last_state or time.monotonic()-sent_at>.4):
+                                ws.send(json.dumps(state));last_state=state;sent_at=time.monotonic()
+                            for ack in acks:ws.send(json.dumps(ack))
                         # ACK/caption receive is nonblocking, independent of sampling.
                         while True:
                             try:event=json.loads(ws.recv(timeout=0))
@@ -52,11 +69,13 @@ class PoseSession:
                             with self.lock:
                                 if event.get('type')=='pose_ready' and self.epoch==epoch and self.frame and self.frame['time']-event.get('time',-1)<.75:self.sid=sid;self.ack_at=time.monotonic()
                                 elif event.get('type')=='caption':self.caption=event;self.caption_at=time.monotonic()
+                                elif event.get('type')=='behavior_motion':self.behavior_event={**event,'session_id':sid,'received':time.monotonic()}
+                                elif event.get('type')=='behavior_error':self.error=event.get('detail')
                                 elif event.get('type')=='recognition_error':self.error=event.get('detail')
             except Exception as exc:
                 with self.lock:self.error=type(exc).__name__
             finally:
-                with self.lock:self.sid=None;self.caption=None;self.ack_at=0.
+                with self.lock:self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_acks.clear();self.behavior_supported=False
             self.stop.wait(2)
 
 class PoseConditioning:

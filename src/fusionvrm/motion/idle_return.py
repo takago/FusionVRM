@@ -1,16 +1,11 @@
-"""One-shot, low-priority ARDY return after a completed VRMA.
-The renderer also checks a revision and actual walk/pose state before playback.
-"""
-import threading
+"""Engine behavior playback adapter. No posture classification or generation."""
+import base64
 import math
 import time
+import threading
 from pathlib import Path
 from fusionvrm.core.paths import temporary_motion_dir
 
-# The fixed standing target is retained for explicit targetPose tests only.
-# Idle return uses the generated end pose instead.
-
-# The same canonical standing target as the successful B/C standalone tests.
 BONES = ('hips spine chest upperChest neck head leftShoulder leftUpperArm leftLowerArm leftHand rightShoulder rightUpperArm rightLowerArm rightHand leftUpperLeg leftLowerLeg leftFoot rightUpperLeg rightLowerLeg rightFoot').split()
 def standing_target():
     rotations={name:[0,0,0,1] for name in BONES}
@@ -19,92 +14,73 @@ def standing_target():
     return {'rotations':rotations,'hipsOffset':[0,0,0]}
 
 class IdleReturn:
+    """Legacy controller hook names retained while the server owns behavior."""
     def __init__(self, ctl, cfg, clock=time.monotonic):
         self.ctl=ctl;self.cfg=cfg['motion_api'];self.clock=clock
-        self.lock=threading.RLock();self.seq=0;self.due=None;self.running=False
+        self.seq=0;self.active=None;self.future=None;self.temp=None;self.hold_until=0.;self.lock=threading.RLock();self.renderer_revision=None
 
     def enabled(self):
-        return self.cfg.get('enabled') and self.cfg.get('pose_conditioning',True) and self.cfg.get('idle_return',True)
+        return self.cfg.get('enabled') and self.cfg.get('pose_stream',True) and self.cfg.get('pose_recognition',False)
+
+    def mode(self):
+        return self.cfg.get('behavior_mode','off') if self.enabled() else 'off'
 
     def invalidate(self):
-        with self.lock:self.seq+=1;self.due=None
+        with self.lock:self.seq+=1;self.hold_until=self.clock()+2
 
     def arm(self):
-        with self.lock:
-            self.seq+=1
-            self.due=self.clock()+float(self.cfg.get('idle_return_delay',7)) if self.enabled() else None
+        pass  # Engine observes idle state; no client recovery timer.
 
-    def available(self, *, check_busy=True):
-        s=self.ctl.snapshot();a=self.ctl.autonomous;tm=self.ctl.text_motion
-        return (not getattr(self.ctl,'direct_control',False) and self.enabled() and s.get('ready') and s.get('model') and not s.get('motion') and not s.get('motion_loading')
-                and (not a or (not a.closed and not a.motion_blocked() and not a.motion_busy))
-                and not (getattr(self.ctl,'continuous_motion',None) and self.ctl.continuous_motion.running())
-                and not tm.priority_pending() and (not check_busy or not tm.busy.locked()) and self.clock()>=self.ctl.manual_until)
+    def available(self):
+        c=self.ctl;s=c.snapshot();a=c.autonomous;tm=c.text_motion
+        rs=c.engine_renderer_state
+        if not rs or not rs[1] or type(rs[2]) is not int or self.clock()-rs[0]>.75 or c.engine_ui_busy:return False
+        return (self.mode()!='off' and s.get('ready') and s.get('model') and not s.get('motion') and not s.get('motion_loading')
+                and not c.direct_control and (not c.local_lipsync or bool(a and a.realtime)) and not c.music_playback
+                and not (a and (a.closed or a.motion_blocked() or a.motion_busy))
+                and not c.continuous_motion.running() and not tm.priority_pending() and not tm.busy.locked()
+                and self.clock()>=max(c.manual_until,self.hold_until))
 
     def valid(self, token):
-        with self.lock:current=token==self.seq
-        return current and self.available(check_busy=False)
-
-    def tick(self):
-        with self.lock:
-            if self.running or self.due is None or self.clock()<self.due:return
-        if not self.available():return
-        with self.lock:
-            if self.running or self.due is None or self.clock()<self.due:return
-            self.due=None;self.running=True;token=self.seq
-        threading.Thread(target=self.run,args=(token,),daemon=True).start()
+        return token==self.seq and self.available() and self.active is not None and self.ctl.pose_session.session_id()==self.active['session_id'] and self.ctl.engine_renderer_state[2]==self.active.get('renderer_revision')
 
     def update_settings(self, values):
-        """Apply only recovery settings; invalidate an obsolete pending result."""
         with self.lock:
-            if all(self.cfg.get(k)==v for k,v in values.items()):return
-            pending=self.due is not None or self.running
-            self.cfg.update(values);self.seq+=1
-            self.due=self.clock()+float(self.cfg['idle_return_delay']) if pending and self.enabled() else None
+            if any(self.cfg.get(k)!=v for k,v in values.items()):
+                self.cfg.update(values);self.ctl.invalidate_idle_return()
 
-    def request_now(self):
-        """Manual test using the same priority/revision guards as auto return."""
-        if not self.available():return False
-        with self.lock:
-            if self.running:return False
-            self.seq+=1;self.due=self.clock()
-        self.tick()
-        return True
+    def finish(self, status):
+        if self.active:self.ctl.pose_session.ack_behavior(self.active,status)
+        self.active=None
 
-    def log(self, msg):
-        if self.ctl.autonomous:self.ctl.autonomous.log(msg)
+    def motion_done(self, reason):
+        self.finish('finished' if reason=='finished' else 'stopped')
 
-    def run(self, token):
-        temp=None
+    def tick(self):
+        session=self.ctl.pose_session
+        rs=self.ctl.engine_renderer_state
+        if rs and self.renderer_revision!=rs[2]:
+            if self.renderer_revision is not None:self.invalidate()
+            self.renderer_revision=rs[2]
+        if self.future and self.future.done():
+            try:
+                if not self.future.result().get('ok'):self.finish('rejected')
+            except Exception:self.finish('rejected')
+            self.future=None
+            if self.temp:self.temp.cleanup();self.temp=None
+        if self.active and (self.active['revision']!=self.seq or session.session_id()!=self.active['session_id']):self.finish('stopped')
+        available=self.available()
+        session.set_behavior({'type':'behavior_state','mode':self.mode(),'policy':self.cfg.get('behavior_policy',''),'revision':self.seq,'busy':not available or self.active is not None or self.future is not None})
+        event=session.take_behavior()
+        if not event:return
+        if not available or self.active or self.future is not None or event.get('revision')!=self.seq or session.session_id()!=event.get('session_id') or self.clock()-event['received']>2:
+            session.ack_behavior(event,'rejected');return
         try:
-            if not self.valid(token):return
-            state=self.ctl.get_body_pose()
-            if not state.get('eligible'):
-                # Temporary obstruction: retry after it clears unless superseded.
-                with self.lock:
-                    if token==self.seq:self.due=self.clock()+1
-                return
-            if not self.valid(token):return
-            temp=temporary_motion_dir(prefix='fusionvrm-idle-return-')
-            settings=self.ctl.text_motion.settings()
-            posture=state.get('posture')
-            if not isinstance(posture,dict) or not isinstance(posture.get('standing'),bool):
-                self.log('自動復帰モーション見送り: 立位判定不可');return
-            kind='standing' if posture['standing'] else 'other'
-            from fusionvrm.core.config_store import DEFAULTS
-            defaults=DEFAULTS['motion_api']
-            with self.lock:
-                if token!=self.seq:return
-                prompt=self.cfg.get('idle_return_'+kind+'_prompt',defaults['idle_return_'+kind+'_prompt'])
-                duration=float(self.cfg.get('idle_return_'+kind+'_duration',defaults['idle_return_'+kind+'_duration']))
-            self.log(f"自動復帰モーション生成開始 ({'立位' if posture['standing'] else '非立位'}, {duration:g}秒): {prompt}")
-            r=self.ctl.text_motion.generate(prompt,duration,override=settings,initial_pose=state['pose'],save=False,preview_dir=temp.name,autonomous=True,idle_return=True)
-            if not self.valid(token):return
-            f=self.ctl.submit('motion',idle_return_token=token,return_revision=state['idleReturnRevision'],url=Path(r['path']).as_uri(),name=r['name'],loop=False,fade=.6,speed=1.)
-            f.add_done_callback(lambda _,directory=temp:directory.cleanup());temp=None
-            result=f.result(timeout=60)
-            self.log('自動復帰モーション再生開始' if result.get('ok') else '自動復帰モーション見送り')
-        except Exception as exc:self.log('自動復帰モーション見送り: '+str(exc)[:200])
-        finally:
-            if temp:temp.cleanup()
-            with self.lock:self.running=False
+            data=base64.b64decode(event['vrma'],validate=True)
+            if not data.startswith(b'glTF') or len(data)>8*1024**2:raise ValueError('Invalid VRMA')
+            self.temp=temporary_motion_dir(prefix='fusionvrm-engine-');p=Path(self.temp.name)/'behavior.vrma';p.write_bytes(data)
+            self.active={**event,'renderer_revision':rs[2]}
+            self.future=self.ctl.submit('motion',idle_return_token=self.seq,return_revision=rs[2],url=p.as_uri(),name='Engine behavior',motion_prompt=event['prompt'],loop=False,fade=.6,speed=1.)
+        except Exception:
+            self.active=event;self.finish('rejected')
+            if self.temp:self.temp.cleanup();self.temp=None

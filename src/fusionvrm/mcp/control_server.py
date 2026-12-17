@@ -50,6 +50,16 @@ def create_mcp(c, *, realtime=False):
         result=session.latest_caption() if session else None
         return {'ok':True,**result} if result else {'ok':False,'error':'motion_caption_unavailable'}
     @m.tool()
+    async def set_motion_behavior(mode:Literal['off','recovery','autonomous'],policy:str='')->dict:
+        """Set a continuing physical behavior, e.g. 散歩していて, relaxed waiting, or exercise until stopped. Pass the user's natural-language goal, not a sequence of individual gestures. One-off gestures use generate_motion. No persisted settings are modified. Requires Engine pose streaming and recognition."""
+        adapter=getattr(c,'idle_return',None)
+        if not adapter or getattr(c,'direct_control',False):return {'ok':False,'error':'behavior_unavailable','retryable':False}
+        if len(policy)>2000 or (mode=='autonomous' and not policy.strip()):return {'ok':False,'error':'invalid_behavior_policy','retryable':False}
+        if mode!='off' and (not adapter.enabled() or not c.pose_session.behavior_supported or not c.pose_session.session_id()):return {'ok':False,'error':'enable_engine_pose_recognition','retryable':False}
+        adapter.update_settings({'behavior_mode':mode,'behavior_policy':policy.strip()})
+        if mode=='off' and getattr(c,'motion_is_idle_return',False) and c.snapshot().get('motion'):await c.call('stop',fade=.25)
+        return {'ok':True,'mode':mode,'status':'accepted'}
+    @m.tool()
     async def show_message(text:str, duration:float=5.0, style:Literal['normal','summary','comic']='normal')->dict:
         """Show a short overhead message (1–40 characters, 1–15 seconds). normal: reaction or notification; summary: key point; comic: playful sound effect such as ガーン！. Optional visual expression, not speech. Replaces previous message."""
         return await c.call('show_message',**validate_message(text,duration,style))
@@ -177,7 +187,10 @@ def create_mcp(c, *, realtime=False):
         if not p:raise ValueError('unknown character')
         return await c.call('load',url=p.as_uri(),model=p.name)
     @m.tool()
-    async def stop_motion(fade:float=.25)->dict:return await c.call('stop',fade=bounded(fade,0,5))
+    async def stop_motion(fade:float=.25)->dict:
+        adapter=getattr(c,'idle_return',None)
+        if adapter:adapter.update_settings({'behavior_mode':'off'})
+        return await c.call('stop',fade=bounded(fade,0,5))
     @m.tool()
     async def set_expression(name:str,value:float)->dict:
         if name not in c.snapshot()['expressions']:raise ValueError('expression not supported')

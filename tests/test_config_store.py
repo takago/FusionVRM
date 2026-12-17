@@ -18,8 +18,10 @@ class ConfigStoreTests(unittest.TestCase):
                 self.assertNotIn('engine',settings)
                 self.assertEqual(settings['url'], 'http://127.0.0.1:28003/v1/motions/generations')
                 self.assertEqual(settings['steps'], 4)
-                for key in ('low_latency', 'stream', 'pose_conditioning', 'idle_return'):
+                for key in ('low_latency', 'stream', 'pose_conditioning', 'pose_stream'):
                     self.assertIs(settings[key], True)
+                self.assertEqual(settings['behavior_mode'],'off')
+                self.assertIs(settings['pose_recognition'],False)
             for saved, expected in [
                 ({}, (4, True, True)),
                 ({'steps': 10, 'low_latency': False, 'stream': False}, (10, False, False)),

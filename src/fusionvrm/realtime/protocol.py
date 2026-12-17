@@ -27,6 +27,8 @@ def session_update(cfg, tools=None, controlled_audio=None):
             session['instructions'] += '\n自分の現在の姿勢や手足の位置を聞かれたら get_current_pose を一度呼び，取得した瞬間の姿勢を自分自身の左右で簡潔に答えてください．過去の結果やカメラを使わず，動きや意図を推測しないでください．姿勢の質問だけでモーションを生成しないでください．'
         if any(tool.get('name')=='generate_motion' for tool in tools):
             session['instructions'] += '\n身体動作の依頼には必ず generate_motion で新しいモーションを生成して再生してください．登録済みモーションの検索・再生は行わないでください．ダンスや体操など継続動作は repeat=true を使い，時間指定があれば total_duration に秒数を指定してください．repeat と duration/segments は併用しないでください．歌唱時の動作は楽曲再生と自動連動するため別途指示しないでください．停止・待機姿勢への復帰には stop_motion を使ってください．身体動作は事前の声かけを挟まずにツールを呼び出してください．status=queued は受付のみで，再生の開始や完了は未確認です．成功時は受付，生成，待ち時間，再生予定，完了などの進捗を実況せず，依頼に合う自然な一言だけを一度返してください．例えば手を振る依頼には「やっほー！」，お辞儀の依頼には「よろしくね！」などです．一緒に質問された場合はその回答を優先してください．自動ポーリングや再送をしないでください．生成に失敗したら別の登録済み動作を探さず，失敗を短く伝えてください．'
+        if any(tool.get('name')=='set_motion_behavior' for tool in tools):
+            session['instructions'] += '\n継続的な行動目的（例：散歩していて，自由に体操していて）を指定された場合は，単発動作の生成や repeat ではなく set_motion_behavior(mode=autonomous,policy=ユーザの行動指針) を使ってください．秒数や具体的な回数の指定がある動作には従来の generate_motion を使います．行動の終了指示には stop_motion を使ってください．'
         if any(tool.get('name')=='board_show_url' for tool in tools):
             session['instructions'] += '\nMCPなどから取得した直接の画像・動画URLは board_show_url に渡してください．署名付きURLはクエリを含めて一切書き換えず，HTMLのvideoタグなどで代用しないでください．URLの署名を読み上げないでください．status=queued はダウンロード後の変換・表示待ちであり，表示済みと伝えないでください．同じURLを自動再試行・連続呼び出ししないでください．'
         if any(tool.get('name')=='board_list' for tool in tools):

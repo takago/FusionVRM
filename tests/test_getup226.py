@@ -4,7 +4,6 @@ from fusionvrm.core.paths import RESOURCES
 from fusionvrm.motion.text_motion import TextMotion, validate_vrma
 from fusionvrm.motion.idle_return import standing_target
 from test_text_motion import glb
-from test_idle_return225 import fake_controller
 
 
 def test_fixtures():
@@ -25,11 +24,3 @@ def test_target_http(tmp_path):
         assert body['initialPose']==target and body['targetPose']==target and body['duration']==6
         tm.generate('wave',initial_pose=target)
         assert 'targetPose' not in json.loads(read.call_args.args[0].data)
-
-
-def test_ineligible_return_is_deferred():
-    c,state,clock,idle=fake_controller();idle.arm();clock[0]=10
-    c.get_body_pose.return_value['eligible']=False
-    idle.run(idle.seq)
-    assert idle.due==11 and not idle.running
-    c.text_motion.generate.assert_not_called()
