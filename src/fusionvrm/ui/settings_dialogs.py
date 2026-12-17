@@ -20,7 +20,7 @@ class BackendSettings(QDialog):
         layout=QVBoxLayout(self);scroll=QScrollArea();scroll.setWidgetResizable(True);layout.addWidget(scroll);panel=QWidget();scroll.setWidget(panel);form=QFormLayout(panel)
         self.sections=('llm','stt','autonomous','expression','mcp','websocket','debug') if kind=='llm' else ('motion_api',)
         labels={'llm':'LLM','stt':'STT','autonomous':'AIモーション','expression':'表情','mcp':'ローカルMCP','websocket':'WebSocket','debug':'診断ログ','motion_api':'VRM-Motion-API'}
-        names={'continuous_chunk_duration':'継続生成の既定区間（秒）','steps':'ARDY 拡散ステップ数','stream':'ARDY ストリーミング再生','low_latency':'ARDY 先読みを減らす','enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','duration':'モーションの既定の長さ（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート','pose_conditioning':'現在の姿勢から生成（ARDY）','idle_return':'自然な立ち姿への自動復帰（ARDY）','idle_return_delay':'自動復帰の待機時間（秒）'}
+        names={'pose_stream':'骨格姿勢を常時送信','pose_recognition':'連続動作認識（推論負荷あり）','pose_fps':'姿勢送信 FPS','continuous_chunk_duration':'継続生成の既定区間（秒）','steps':'ARDY 拡散ステップ数','stream':'ARDY ストリーミング再生','low_latency':'ARDY 先読みを減らす','enabled':'有効','api_key':'APIキー','base_url':'API Base URL','url':'API URL','model':'モデル','timeout':'タイムアウト（秒）','temperature':'Temperature','reasoning_effort':'Reasoning effort','language':'言語','duration':'モーションの既定の長さ（秒）','motion_enabled':'自律モーション生成','emotion_enabled':'自律表情','host':'待ち受け（localhostのみ）','port':'ポート','pose_conditioning':'現在の姿勢から生成（ARDY）','idle_return':'自然な立ち姿への自動復帰（ARDY）','idle_return_delay':'自動復帰の待機時間（秒）'}
         for section in self.sections:
             form.addRow(QLabel('<b>'+labels[section]+'</b>'))
             values={**DEFAULTS[section],**owner.config.get(section,{})}
@@ -31,7 +31,7 @@ class BackendSettings(QDialog):
                 elif key=='model' and section in ('llm','stt'):w=QComboBox();w.setEditable(True);w.setCurrentText(str(value))
                 elif key in ('reasoning_effort','motion_frequency'):
                     options={'reasoning_effort':['none','low','medium','high','auto'],'motion_frequency':['low','normal','high']}[key];w=QComboBox();w.addItems(options);w.setCurrentText(str(value))
-                elif isinstance(default,int):w=QSpinBox();w.setRange(1,10 if key=="steps" else 65535);w.setValue(int(value))
+                elif isinstance(default,int):w=QSpinBox();w.setRange(5,60) if key=="pose_fps" else w.setRange(1,10 if key=="steps" else 65535);w.setValue(int(value))
                 elif isinstance(default,float):w=QDoubleSpinBox();w.setDecimals(3);w.setRange(1,300) if key=='idle_return_delay' else w.setRange(1,10) if key=='continuous_chunk_duration' else w.setRange(0,1800);w.setValue(float(value))
                 else:
                     w=QLineEdit(str(value))

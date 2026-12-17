@@ -1,0 +1,71 @@
+"""One latest-frame mailbox; networking never blocks the Qt/render thread."""
+import json, threading, time
+from fusionvrm.network.system_proxy import resolve_proxy
+
+class PoseSession:
+    def __init__(self, settings, key):
+        self.endpoint=settings['endpoint']; self.key=key.strip();self.recognize=settings.get('pose_recognition',False)
+        self.enabled=settings.get('pose_stream',True);self.fps=settings.get('pose_fps',20)
+        self.lock=threading.Lock();self.stop=threading.Event();self.changed=threading.Event();self.frame=None;self.frame_at=0.;self.sid=None;self.ack_at=0.;self.caption=None;self.caption_at=0.;self.error=None
+        self.thread=None;self.epoch=0
+        if self.enabled and self.key:
+            self.thread=threading.Thread(target=self.run,name='motion-pose-session',daemon=True);self.thread.start()
+    def publish(self, frame):
+        with self.lock:self.frame=frame;self.frame_at=time.monotonic()
+        self.changed.set()
+    def reset(self):
+        with self.lock:self.epoch+=1;self.frame=None;self.sid=None;self.caption=None;self.ack_at=0.
+        self.changed.set()
+    def session_id(self, endpoint=None, key=None):
+        if endpoint is not None and endpoint.rstrip('/')!=self.endpoint.rstrip('/'):return None
+        if key is not None and key.strip()!=self.key:return None
+        with self.lock:return self.sid if time.monotonic()-self.ack_at<.75 and time.monotonic()-self.frame_at<.75 else None
+    def latest_caption(self):
+        with self.lock:return {**self.caption,"received_age_seconds":round(time.monotonic()-self.caption_at,2)} if self.caption and self.sid and time.monotonic()-self.caption_at<30 else None
+    def close(self):
+        self.stop.set();self.changed.set()
+        if self.thread:self.thread.join(timeout=2)
+    def run(self):
+        from websockets.sync.client import connect
+        url='ws'+self.endpoint[4:].rsplit('/',1)[0]+'/poses/realtime'
+        while not self.stop.is_set():
+            self.changed.wait(.25)
+            with self.lock:available=self.frame is not None and time.monotonic()-self.frame_at<1;epoch=self.epoch
+            if not available: self.changed.clear();continue
+            try:
+                proxy,_=resolve_proxy(url)
+                if isinstance(proxy,str) and '://' not in proxy:proxy='http://'+proxy
+                with connect(url,additional_headers={'Authorization':'Bearer '+self.key},proxy=proxy,open_timeout=4,close_timeout=1,max_size=65536) as ws:
+                    ws.send(json.dumps({'type':'start','version':1,'recognize':self.recognize}))
+                    ready=json.loads(ws.recv(timeout=5));sid=ready['session_id'];last=-1
+                    while not self.stop.is_set():
+                        self.changed.wait(.05);self.changed.clear()
+                        with self.lock:frame=self.frame;age=time.monotonic()-self.frame_at;changed_model=self.epoch!=epoch
+                        if changed_model:break
+                        if age>2:break
+                        if frame and frame['seq']!=last and age<.5:
+                            ws.send(json.dumps(frame,separators=(',',':'),allow_nan=False));last=frame['seq']
+                        # ACK/caption receive is nonblocking, independent of sampling.
+                        while True:
+                            try:event=json.loads(ws.recv(timeout=0))
+                            except TimeoutError:break
+                            with self.lock:
+                                if event.get('type')=='pose_ready' and self.epoch==epoch and self.frame and self.frame['time']-event.get('time',-1)<.75:self.sid=sid;self.ack_at=time.monotonic()
+                                elif event.get('type')=='caption':self.caption=event;self.caption_at=time.monotonic()
+                                elif event.get('type')=='recognition_error':self.error=event.get('detail')
+            except Exception as exc:
+                with self.lock:self.error=type(exc).__name__
+            finally:
+                with self.lock:self.sid=None;self.caption=None;self.ack_at=0.
+            self.stop.wait(2)
+
+class PoseConditioning:
+    """One decision point for generated motions and capture starts."""
+    def __init__(self, session, provider):self.session=session;self.provider=provider
+    def fields(self, settings, key, explicit=None, enabled=True):
+        if explicit is False:return {}
+        if explicit is not None:return {'initialPose':explicit}
+        if not enabled:return {}
+        sid=self.session.session_id(settings['endpoint'],key)
+        if sid:return {'session_id':sid}
+        return {'initialPose':self.provider()['pose']}

@@ -155,7 +155,7 @@ def video_frames(path, fps, check):
         p.stdout.close()
 
 
-def capture(api, source, fps, frames, finish, check, pose, status, *, sender=None, root_motion=False):
+def capture(api, source, fps, frames, finish, check, pose, status, *, sender=None, root_motion=False, pose_fields=None):
     """Own only a session created here. Never stop another client's capture."""
     health=api.json('/captures/health')
     if not health.get('ready'):raise RuntimeError('Videoバックエンドが準備できていません．')
@@ -166,7 +166,7 @@ def capture(api, source, fps, frames, finish, check, pose, status, *, sender=Non
         raise RuntimeError('サーバで別のキャプチャが実行中です．')
     check()
     session=api.json('/captures',method='POST',body={'source':source,'fps':fps,'chunk_duration':.5,
-        'root_motion':bool(root_motion),'record':True,'max_duration':300,'preview':False})
+        'root_motion':bool(root_motion),'record':True,'max_duration':300,'preview':False,**(pose_fields() if pose_fields else {})})
     ident=session['id']
     if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):
         raise ValueError('キャプチャIDが不正です．')

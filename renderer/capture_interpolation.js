@@ -19,7 +19,7 @@ export class CaptureInterpolation {
     }
     // `now` is monotonic milliseconds on the renderer clock. Frame IDs identify
     // repeated HTTP polls; they are NOT assumed to be time in milliseconds.
-    receive(humanoid, rotations, root, rest, now, {enabled = true, frame, switches, rootMotion = false, rootScale = 1} = {}) {
+    receive(humanoid, rotations, root, rest, now, {enabled = true, frame, switches, rootMotion = false, rootScale = 1, blendFirst = false} = {}) {
         const frameId = Number.isSafeInteger(frame) && frame >= 0 ? frame : null;
         const person = Number.isSafeInteger(switches) && switches >= 0 ? switches : null;
         const switched = person !== null && this.lastSwitches !== null && person !== this.lastSwitches;
@@ -51,14 +51,14 @@ export class CaptureInterpolation {
         const elapsed = this.lastAt === null ? 80 : now-this.lastAt;
         this.interval = first || switched || elapsed > 500 ? 80 :
             .7*this.interval + .3*clamp(elapsed,30,150);
-        const snap = first || switched || !enabled;
+        const snap = (first && !blendFirst) || switched || !enabled;
         // Rebase on a long outage even if the server did not report a person switch.
         // Start movement from the last displayed position, never an unseen target.
         if (!first) this.sample(now);
         if (rootMotion) this.horizontal.receive(root,rest?.y,rootScale,elapsed,first||switched||elapsed>500);
         else this.horizontal.reset();
         if (snap) this.horizontal.sample(1);
-        this.from = snap ? copyPose(target) : copyPose(this.output);
+        this.from = snap ? copyPose(target) : copyPose(first ? this.base : this.output);
         this.target = target;
         this.output = copyPose(this.from);
         this.start = now;

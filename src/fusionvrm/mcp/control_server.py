@@ -44,6 +44,12 @@ def create_mcp(c, *, realtime=False):
             return {'ok':False,'error':'pose_unavailable','message':'現在の姿勢を取得できません．'}
         return {k:v for k,v in state.items() if k not in ('event','id')}
     @m.tool()
+    def get_recent_motion_caption()->dict:
+        """Read the latest inferred description of your own actual motion history. This is delayed recognition, not a command or guaranteed current pose. No new inference is started."""
+        session=getattr(c,'pose_session',None)
+        result=session.latest_caption() if session else None
+        return {'ok':True,**result} if result else {'ok':False,'error':'motion_caption_unavailable'}
+    @m.tool()
     async def show_message(text:str, duration:float=5.0, style:Literal['normal','summary','comic']='normal')->dict:
         """Show a short overhead message (1–40 characters, 1–15 seconds). normal: reaction or notification; summary: key point; comic: playful sound effect such as ガーン！. Optional visual expression, not speech. Replaces previous message."""
         return await c.call('show_message',**validate_message(text,duration,style))

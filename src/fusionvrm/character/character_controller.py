@@ -9,6 +9,7 @@ from concurrent.futures import Future
 from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer
 from fusionvrm.core.config_store import motion_config
 from fusionvrm.motion.text_motion import TextMotion
+from fusionvrm.motion.pose_session import PoseSession, PoseConditioning
 from fusionvrm.motion.idle_return import IdleReturn
 from fusionvrm.motion.continuous import ContinuousMotion
 
@@ -72,7 +73,10 @@ class Controller(QObject):
         self.pending_deadlines={};self.pending_timer=QTimer(self);self.pending_timer.setInterval(5000);self.pending_timer.timeout.connect(self.expire_pending);self.pending_timer.start()
         self.idle_return=IdleReturn(self,auto_cfg)
         self.continuous_motion=ContinuousMotion(self,auto_cfg['motion_api'])
+        self.pose_session=PoseSession({**motion_config(auto_cfg),'pose_stream':auto_cfg['motion_api'].get('enabled',False) and auto_cfg['motion_api'].get('pose_stream',True)},auto_cfg['motion_api']['api_key'])
+        self.pose_conditioning=PoseConditioning(self.pose_session,self.get_body_pose)
         self.text_motion.pose_provider=self.get_body_pose
+        self.text_motion.pose_conditioning=self.pose_conditioning
         self.text_motion.stream_submit=self.submit
         self.text_motion.priority_callback=self.invalidate_idle_return
         self.idle_timer=QTimer(self);self.idle_timer.setInterval(250);self.idle_timer.timeout.connect(self.idle_return.tick);self.idle_timer.start()
@@ -141,6 +145,7 @@ class Controller(QObject):
             self._last_mouth_value=None
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
+        if getattr(self,'pose_session',None) and self.pose_session.thread:self.dispatch.emit({'op':'pose_wire_config','fps':self.pose_session.fps})
     def submit(self,op,**kwargs):
         if 'direct_motion_token' in kwargs and not self.direct_valid(kwargs['direct_motion_token']):
             f=Future();f.set_result({'ok':False,'error':'Studio control superseded'});return f
@@ -239,11 +244,15 @@ class Controller(QObject):
     @Slot(str)
     def report(self,raw):
         d=json.loads(raw); event=d.get('event')
+        if event=='pose_wire':
+            if getattr(self,'pose_session',None):self.pose_session.publish(d['frame'])
+            return
         if event=='performance':
             print('[PERF] '+json.dumps({k:v for k,v in d.items() if k!='event'},ensure_ascii=True),flush=True)
             return
         with self.lock:
             if event=='loaded':
+                if getattr(self,'pose_session',None):self.pose_session.reset()
                 if getattr(self,'idle_return',None):self.idle_return.invalidate()
                 self._playing_prompt=None
                 self.state['expressions']=d.get('expressions',[]); self.state['motion']=None;self.state['motion_id']=None;self.state['motion_loading']=None

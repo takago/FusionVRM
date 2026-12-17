@@ -36,7 +36,7 @@ DEFAULTS = {
     'autonomous': dict(enabled=False, emotion_enabled=False, motion_enabled=False, analysis_interval=1.5, motion_interval=3., motion_frequency="normal", max_audio_seconds=12., silence_seconds=.45, stale_seconds=5., manual_override_seconds=8., motion_cache=False, disposable=True),
     'stt': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', language='ja', timeout=30.),
     'llm': dict(enabled=True, api_key='', base_url='http://127.0.0.1:8000/v1', model='', temperature=.2, reasoning_effort='auto', timeout=30.),
-    'motion_api': dict(enabled=False, api_key='', url=MOTION_API_URL, duration=3., timeout=120., pose_conditioning=True, steps=4, low_latency=True, stream=True, continuous_chunk_duration=8., idle_return=True, idle_return_delay=7., idle_return_standing_prompt="A person is standing in a relaxed posture.", idle_return_other_prompt="A person naturally gets up.", idle_return_standing_duration=3., idle_return_other_duration=3.),
+    'motion_api': dict(enabled=False, api_key='', url=MOTION_API_URL, duration=3., timeout=120., pose_conditioning=True, pose_stream=True, pose_recognition=False, pose_fps=20, steps=4, low_latency=True, stream=True, continuous_chunk_duration=8., idle_return=True, idle_return_delay=7., idle_return_standing_prompt="A person is standing in a relaxed posture.", idle_return_other_prompt="A person naturally gets up.", idle_return_standing_duration=3., idle_return_other_duration=3.),
     'expression': dict(intensity=.7, fade_in=.4, fade_out=.8, duration=4.),
     'mcp': dict(enabled=False, host='127.0.0.1', port=17869),
     'websocket': dict(enabled=False),
@@ -154,7 +154,7 @@ def validate_config(raw):
     if m['host']!='127.0.0.1' or not 1<=int(m['port'])<=65535: raise ValueError('Only localhost MCP is supported')
     steps=cfg['motion_api']['steps']
     if type(steps) is not int or not 1<=steps<=10:raise ValueError('ARDY steps must be 1–10')
-    for key in ('pose_conditioning','idle_return','stream','low_latency'):
+    for key in ('pose_conditioning','idle_return','stream','low_latency','pose_stream','pose_recognition'):
         if not isinstance(cfg['motion_api'][key],bool):raise ValueError('motion_api.'+key+' must be boolean')
     if not 1<=float(cfg['motion_api']['continuous_chunk_duration'])<=10:raise ValueError('motion_api.continuous_chunk_duration must be 1–10 seconds')
     if not 1<=float(cfg['motion_api']['idle_return_delay'])<=300:raise ValueError('motion_api.idle_return_delay must be 1–300 seconds')
@@ -164,6 +164,7 @@ def validate_config(raw):
         if not isinstance(m[key],str) or not 1<=len(m[key].strip())<=4000:raise ValueError('motion_api.'+key+' must contain 1–4000 characters')
         key='idle_return_'+kind+'_duration'
         if not 1<=float(m[key])<=10:raise ValueError('motion_api.'+key+' must be 1–10 seconds')
+    if type(cfg['motion_api']['pose_fps']) is not int or not 5<=cfg['motion_api']['pose_fps']<=60:raise ValueError('pose_fps must be 5–60')
     TextMotion.validate(motion_config(cfg))
     return cfg
 
@@ -171,7 +172,7 @@ def motion_config(cfg):
     m = {**DEFAULTS['motion_api'], **cfg['motion_api']}
     return dict(endpoint=m['url'], duration=m['duration'], timeout=m['timeout'],
                 steps=m['steps'], low_latency=m['low_latency'], stream=m['stream'],
-                pose_conditioning=m['pose_conditioning'])
+                pose_conditioning=m['pose_conditioning'], pose_stream=m['pose_stream'],pose_recognition=m['pose_recognition'],pose_fps=m['pose_fps'])
 
 def check_url(url):
     u=urlsplit(url)

@@ -1303,6 +1303,7 @@ def main(argv=None):
         if w.board:w.board.shutdown()
         w.music_player.stop()
         w.ctl.continuous_motion.close()
+        w.ctl.pose_session.close()
         if not w.media.close():print('メディア処理が終了していないため一時ファイルを保持します',flush=True)
         if w.realtime_dialog:w.realtime_dialog.stop()
         w.autonomy.close();w.tray.hide()

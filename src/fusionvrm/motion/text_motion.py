@@ -35,6 +35,7 @@ class TextMotion:
         self.connection = dict(connection) if connection is not None else None
         self.api_key = api_key
         self.pose_provider = None
+        self.pose_conditioning = None
         self.stream_submit = None
         self.priority_callback = None
         self.return_inflight = False
@@ -98,10 +99,12 @@ class TextMotion:
             payload = dict(model='ardy', input=prompt, response_format='vrma', steps=c.get('steps',4))
             if c.get('low_latency'):
                 payload['low_latency'] = True
-            if initial_pose is None and continuous and c.get('pose_conditioning',True) and self.pose_provider is not None:
-                initial_pose = self.pose_provider()['pose']
-            if initial_pose is not None and initial_pose is not False:
-                payload['initialPose'] = initial_pose
+            if self.pose_conditioning is not None:
+                payload.update(self.pose_conditioning.fields(c,self.api_key if api_key is None else api_key,initial_pose,continuous and c.get('pose_conditioning',True)))
+            else:
+                if initial_pose is None and continuous and c.get('pose_conditioning',True) and self.pose_provider is not None:
+                    initial_pose = self.pose_provider()['pose']
+                if initial_pose is not None and initial_pose is not False:payload['initialPose'] = initial_pose
             if target_pose is not None:
                 payload['targetPose'] = target_pose
             if sequence is not None:
@@ -122,7 +125,7 @@ class TextMotion:
             ext=doc['extensions']['VRMC_vrm_animation']
             expressions=ext.get('expressions',{})
             names=sorted(set(expressions.get('preset',{})) | set(expressions.get('custom',{})))
-            result=dict(elapsed=elapsed,expressions=names,duration=duration,prompt=prompt,pose_conditioned=('initialPose' in payload or 'targetPose' in payload))
+            result=dict(elapsed=elapsed,expressions=names,duration=duration,prompt=prompt,pose_conditioned=(any(k in payload for k in ('initialPose','targetPose','session_id'))))
             if live and playback.started:
                 playback.check()
                 asyncio.run(playback.send('stream_end'))

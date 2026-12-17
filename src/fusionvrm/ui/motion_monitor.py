@@ -166,6 +166,7 @@ class MotionMonitor(QDialog):
         self.graph = History()
         self.prompts = getattr(parent,'motion_prompts',None) or MotionPrompts(ctl,parent or self)
         self.prompt = QLabel()
+        self.caption = QLabel(); self.caption.setTextFormat(Qt.PlainText); self.caption.setWordWrap(True); self.caption.hide()
         for label in (self.header, self.prompt):
             label.setTextFormat(Qt.PlainText)
         self.prompt.setWordWrap(True)
@@ -173,7 +174,7 @@ class MotionMonitor(QDialog):
         self.prompt.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.prompt.setFixedHeight(self.fontMetrics().lineSpacing()*3+10)
         self.prompt.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        for widget in (self.header, self.graph, self.prompt):
+        for widget in (self.header, self.graph, self.prompt, self.caption):
             layout.addWidget(widget, 1 if widget is self.graph else 0)
         self.toggle.toggled.connect(self.compact)
         self.toggle.setChecked(self.settings.value('compact',False,type=bool))
@@ -235,8 +236,13 @@ class MotionMonitor(QDialog):
             self.header.setText('モデルの読み込み待ち')
             self.prompt.clear()
             self.prompt.setToolTip('')
+            self.caption.hide()
             return
         if self.isVisible():
+            session=getattr(self.ctl,'pose_session',None)
+            caption=session.latest_caption() if session else None
+            self.caption.setVisible(bool(session and session.recognize and not self.graph.compact))
+            self.caption.setText('認識：'+(caption['text'] if caption else '待機中'))
             motion = state.get('motion')
             display, original = self.prompts.current(state, not self.graph.compact)
             prompt = f'プロンプト：{display}' if display else ''

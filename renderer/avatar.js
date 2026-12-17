@@ -1,3 +1,4 @@
+import {samplePose} from './pose_wire.js';
 import {FootPrompt} from './foot_prompt.js';
 import {CameraDirector,automaticMode} from './camera_modes.js';
 import {FrontFollow,chestHeading} from './front_follow.js';
@@ -27,6 +28,7 @@ import {CaptureInterpolation} from './capture_interpolation.js';
 import {captureRootBasis,applyCaptureRoot} from './capture_root_motion.js';
 import {fromNormalizedPose,classifyStanding} from './pose_constraints.js';
 let idleReturnRevision=0;
+let poseWireFPS=0,poseWireAt=-Infinity,poseWireSeq=0;
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
@@ -555,20 +557,20 @@ function updateEmotion(){
     for(const n of keys){if(n==='neutral')continue;emotional[n]=((e.from[n]||0)*(1-f)+(n===e.name?e.value*f:0))*decay;if(!animatedExpression(n))expr(n,Math.max(expression[n]||0,emotional[n]));}
     if(decay===0){emotional={};emotionTransition=null;}
 }
-async function command(c){switch(c.op){case 'receive_progress':strollBlocked=c.stroll_blocked!==false;if(strollBlocked)interruptStroll();touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':clearCapturePose();return await load(c.url);case 'get_body_pose':return currentBodyPose();
+async function command(c){switch(c.op){case 'receive_progress':strollBlocked=c.stroll_blocked!==false;if(strollBlocked)interruptStroll();touchPhysics.configure(c.touch_physics);touchEnabled=!!c.touch_enabled;touchAvailable=!!c.touch_available;touchDwell.configure(c.touch_dwell,c.touch_cooldown);if(!touchEnabled)touchDwell.reset();if(receiveText.textContent!==(c.text||''))receiveText.textContent=c.text||'';updateControls(c);updateTasks(c.task_count);statusHUD.notice(c.notice||'');statusHUD.activity(c.activity||'');break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':clearCapturePose();return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'pose_wire_config':poseWireFPS=Math.max(0,Math.min(60,Number(c.fps)||0));break;
 case 'get_current_pose':return snapshotPose(vrm?.humanoid);
 case 'studio_control':stageBar.studio(!!c.user,!!c.busy,c.status);if(!c.user||!c.busy)clearCapturePose();lastMask=-100;break;
 case 'capture_pose':{
     if(!vrm||!walkMode||!c.rotations||typeof c.rotations!=='object')return false;
     if(captureToken!==c.direct_motion_token){
         await command({op:'stop'});captureToken=c.direct_motion_token;gazeHeld=false;gaze=[0,0];gazeCurrent=[0,0];
-        idleAction?.stop();vrm.humanoid.resetNormalizedPose();const hip=vrm.humanoid.getNormalizedBoneNode('hips');captureRest=hip?.position.clone();
+        idleAction?.stop();heldPose=capturePose(vrm.humanoid);const hip=vrm.humanoid.getNormalizedBoneNode('hips');captureRest=hip?.position.clone();if(captureRest)captureRest.fromArray(vrm.humanoid.normalizedRestPose.hips.position);
         captureBasis=c.root_motion===true&&hip?captureRootBasis(avatarRoot,hip,THREE.Vector3):null;
     }
     if(walker||action)return false;
     const now=performance.now();
     if(captureInterpolation.receive(vrm.humanoid,c.rotations,c.root,captureRest,now,{
-        enabled:c.interpolate!==false,frame:c.frame,switches:c.person_switches,
+        enabled:c.interpolate!==false,blendFirst:true,frame:c.frame,switches:c.person_switches,
         rootMotion:!!captureBasis,rootScale:c.root_scale,
     })){
         heldPose=applyLiveCapture(now);idleBlend=0;framePacer.invalidate();
@@ -655,6 +657,7 @@ if(walker){try{if(walker.update(dt,walkMode&&stageSettings.footsteps&&stageSetti
 // Keep other bones, blink, facial expressions and lip sync independent.
 if(captureToken===null&&stageSettings.stroll&&stageSettings.strollLook&&!strollBlocked&&!walker&&!action&&!poseTransition&&!gazeHeld&&dragPointer===null&&!idleAction?.isRunning()){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head)head.rotateY(strollSchedule.look(time));}
 if(captureToken===null&&gazeHeld&&!walker){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}if(time>blinkAt){blinkStart=time;blinkAt=time+3+Math.random()*4;}for(const [n,v] of Object.entries(expression))if(!animatedExpression(n))expr(n,v);updateEmotion();if(auto)expr('blink',Math.max(expression.blink||0,Math.max(0,1-Math.abs((time-blinkStart)-.09)/.09)));if(time-lastAudio>.15)mouthTarget=0;mouth+=(mouthTarget-mouth)*Math.min(1,dt*18);expr('aa',Math.max(expression.aa||0,mouth));let restorePhysics=null;try{restorePhysics=touchPhysics.update(vrm,camera,hoverPoint,captureToken===null&&!walker&&!action&&!poseTransition&&dragPointer===null&&!msg.textContent,dt,performance.now(),innerWidth,innerHeight,bodyHover);}catch(e){console.warn('touch physics:',e);statusHUD.message('マウス接触反応（揺れ）エラー（設定を切り替えて再試行）',3,'normal');}try{vrm.update(dt);}finally{restorePhysics?.();}
+if(poseWireFPS&&bridge&&now-poseWireAt>=1000/poseWireFPS){poseWireAt=now;try{report({event:"pose_wire",frame:samplePose(vrm.humanoid,THREE.Vector3,++poseWireSeq,now/1000)});}catch(e){}}
 const busy=!!(walker||action||poseTransition||frameTransition||cameraMove||dragPointer!==null);
 const quietMs=performance.now()-Math.max(desktopPadLastMove,lastMouseCamera);
 const swayEnabled=swayAllowed(swayOptions,walkMode,busy,quietMs);

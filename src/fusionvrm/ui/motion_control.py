@@ -223,7 +223,7 @@ class MotionControl(QDialog):
                             except RuntimeError:
                                 if not job['finish'].is_set():raise
                     if job['finish'].is_set():raise Cancelled('停止しました．')
-                    data=capture(api,source,fps,frames,job['finish'],check,pose,notify,sender=sender,root_motion=args.get('root_motion',False));check()
+                    data=capture(api,source,fps,frames,job['finish'],check,pose,notify,sender=sender,root_motion=args.get('root_motion',False),pose_fields=lambda:self.ctl.pose_conditioning.fields(settings,key,enabled=settings.get('pose_conditioning',True)));check()
                     if data:
                         validate_vrma(data);path=Path(self.temp.name)/f'capture-{token}.vrma';path.write_bytes(data)
                         result={'path':str(path),'name':path.stem,'prompt':'ビデオキャプチャ'}
