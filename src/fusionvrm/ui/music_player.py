@@ -37,7 +37,7 @@ class MusicPlayer(QObject):
     def enqueue(self, row, board_id=1, display_css=''):
         display = display_options(dict(board_id=board_id, display_css=display_css))
         path = Path(row.get('result') or ''); ident = row['id']
-        if not (path.is_absolute() and path.name == 'song.flac' and path.parent.name == ident and
+        if not (path.is_absolute() and path.name in ('song.flac', 'song.mp3', 'song.wav') and path.parent.name == ident and
                 path.parent.parent.name == 'music' and path.is_file() and not path.is_symlink() and not path.parent.is_symlink()):
             raise ValueError('楽曲ファイルがありません')
         if self.current == path:

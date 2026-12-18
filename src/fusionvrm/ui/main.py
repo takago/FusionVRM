@@ -254,11 +254,11 @@ class Window(QWebEngineView):
         if request['action']=='resume':self.music_player.resume();return
         if request['action']!='play':return
         try:
-            row=next(r for r in self.media.history_rows() if r['id']==request['id'] and r['kind']=='music' and r['state']=='completed')
+            row=next(r for r in self.media.history_rows() if r['id']==request['id'] and r['kind'] in ('music','music_download','music_mcp') and r['state']=='completed')
             self.music_player.enqueue(row, **{k:request[k] for k in ('board_id','display_css') if k in request})
         except (StopIteration,ValueError,OSError):self.ctl.dispatch.emit(dict(op='show_message',text='楽曲が見つかりません',duration=3.,style='normal'))
     def show_job_result(self,row):
-        if row['kind']=='music':self.on_music_request({'action':'play','id':row['id']})
+        if row['kind'] in ('music','music_download','music_mcp'):self.on_music_request({'action':'play','id':row['id']})
         elif row['kind']=='motion':
             # Historical temporary motions are not replayed as fresh body commands.
             self.ctl.dispatch.emit(dict(op='show_message',text='モーションは完了時に再生されます',duration=3.,style='normal'))

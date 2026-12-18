@@ -21,4 +21,6 @@ def register_builtin(bridge, jobs):
             policies[name] = policy
     register_music(bridge, jobs)
     policies['music'] = SubmissionPolicy('music_timeout')
+    policies['music_mcp'] = SubmissionPolicy('music_timeout')
+    policies['music_download'] = SubmissionPolicy('music_timeout')
     return policies

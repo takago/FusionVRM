@@ -14,6 +14,8 @@ from .io import watch
 
 
 def validate_config(cfg):
+    if cfg.get('music_external_enabled') and not 30 <= cfg['music_timeout'] <= 7200:
+        raise JobError('音楽取得タイムアウトが不正です')
     if not cfg.get('music_enabled'):
         return
     try:
@@ -145,3 +147,73 @@ def register_music(bridge, jobs):
         return Prepared(dict(bridge.cfg), {'prompt': args['lyrics'], 'song_title': args.get('title', 'オリジナル曲')})
     jobs.add_lane('music')
     jobs.register_executor('music', lambda job: execute_music(bridge, job), lane='music', title='音楽生成', prepare=prepare)
+    from . import music_mcp
+    jobs.register_executor('music_mcp', lambda job: music_mcp.execute(bridge, job), lane='music', title='MCP音楽生成', prepare=lambda request, private: music_mcp.prepare(bridge, request, private))
+    jobs.register_executor('music_download', lambda job: execute_download(bridge, job), lane='music', title='楽曲取得', prepare=lambda request, private: prepare_download(bridge, request, private))
+
+
+def prepare_download(bridge, request, private):
+    from fusionvrm.media.client import result_url
+    if not bridge.cfg.get('music_external_enabled'):
+        raise JobError('外部音源の取得が無効です')
+    args = request['arguments']
+    if set(args) != {'title', 'lyrics'} or not isinstance(private, dict) or set(private) != {'url'}:
+        raise JobError('外部音源の引数が不正です')
+    for key, limit in [('title', 200), ('lyrics', 12000)]:
+        value = args[key]
+        if not isinstance(value, str) or len(value) > limit or '\x00' in value:
+            raise JobError('曲名または歌詞が不正です')
+    url = private['url']
+    if not isinstance(url, str) or len(url) > 16384 or not url.startswith(('http://', 'https://')):
+        raise JobError('絶対HTTP(S)音源URLを指定してください')
+    # Reuse the media downloader's origin policy without trusting the configured
+    # generation server or inheriting any credentials. Private LAN is intentional.
+    cfg = dict(bridge.cfg, base_url='https://external-music.invalid', timeout=bridge.cfg['music_timeout'])
+    url = result_url(url, cfg['base_url'], cfg)
+    return Prepared({'cfg': cfg, 'url': url}, {'song_title': args['title'] or '外部楽曲', 'prompt': args['lyrics']})
+
+
+def audio_type(path):
+    with path.open('rb') as f:
+        head = f.read(12)
+    if head.startswith(b'fLaC'):
+        return 'flac', 'audio/flac'
+    if len(head) >= 12 and head[:4] in (b'RIFF', b'RF64') and head[8:12] == b'WAVE':
+        return 'wav', 'audio/wav'
+    if (len(head) >= 10 and head.startswith(b'ID3')) or (len(head) >= 4 and head[0] == 255 and head[1] & 0xe0 == 0xe0 and head[1] & 0x06 != 0 and head[2] & 0xf0 not in (0, 0xf0)):
+        return 'mp3', 'audio/mpeg'
+    raise JobError('取得したファイルはMP3・FLAC・WAVではありません')
+
+
+def execute_download(manager, j):
+    from fusionvrm.media.client import download_result
+    cfg = j.private['cfg']; url = j.private['url']
+    async def fetch(dest):
+        j.progress('running', '楽曲をダウンロード中')
+        await watch(download_result(cfg, url, cfg['base_url'], {}, dest, 512*1024**2), j.check)
+        return False
+    return publish_download(manager,j,cfg,fetch)
+
+
+def publish_download(manager,j,cfg,fetch):
+    """Single atomic local publication path for imported and MCP-generated music."""
+    args=j.arguments
+    root = manager.output_root(cfg) / 'music'; root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stage = Path(tempfile.mkdtemp(prefix='.music-', dir=root)); final = root / j.id; published = False
+    try:
+        dest = stage / 'audio.download'
+        truncated = asyncio.run(fetch(dest)); j.check()
+        ext, mime = audio_type(dest)
+        name = 'song.' + ext; dest.rename(stage / name)
+        metadata = {'title': args['title'] or '外部楽曲', 'lyrics': args['lyrics'], 'truncated': bool(truncated)}
+        (stage / 'song.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding='utf-8')
+        artifacts = [{'role': 'music', 'path': str(final / name), 'mime_type': mime},
+                     {'role': 'metadata', 'path': str(final / 'song.json'), 'mime_type': 'application/json'}]
+        result = {'artifacts': artifacts, **metadata}
+        def commit():
+            nonlocal published
+            stage.rename(final); published = True
+        j.complete(result, summary=artifacts[0]['path'], commit=commit)
+        return result
+    finally:
+        if not published: shutil.rmtree(stage, ignore_errors=True)

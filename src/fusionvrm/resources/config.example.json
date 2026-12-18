@@ -90,6 +90,8 @@
     "multiple_edits": false,
     "result_origins": "",
     "music_enabled": false,
+    "music_external_enabled": false,
+    "external_mcp_servers": [],
     "music_base_url": "http://127.0.0.1:48002/v1",
     "music_api_key": "",
     "music_timeout": 1200,

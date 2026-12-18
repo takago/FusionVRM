@@ -46,9 +46,10 @@ ALLOWED = frozenset(('get_state','get_current_pose','board_show_url','board_show
                      'set_expression','reset_expression','look_at','show_message'))
 
 class LocalTools:
-    def __init__(self, registry, camera_request=None, media_tools=None, camera_enabled=True):
+    def __init__(self, registry, camera_request=None, media_tools=None, camera_enabled=True, external_tools=None):
         self.registry = registry
         self.media_tools=media_tools;self.media_names=set()
+        self.external_tools=external_tools;self.external_names=set()
         self.camera_request=camera_request
         self._camera_enabled=threading.Event()
         self.set_camera_enabled(camera_enabled)
@@ -82,6 +83,11 @@ class LocalTools:
             result.append(dict(type='function',name='get_current_time',description='Return current local system date and time. Use for time questions, never camera timestamps.',parameters={'type':'object','properties':{},'additionalProperties':False}))
         if self.media_tools:
             extra=self.media_tools.definitions();self.media_names={t['name'] for t in extra};result.extend(extra)
+        if self.external_tools:
+            extra=await self.external_tools.definitions()
+            existing={t['name'] for t in result}
+            extra=[t for t in extra if t['name'] not in existing]
+            self.external_names={t['name'] for t in extra};result.extend(extra)
         self.names = {t['name'] for t in result}
         self.schemas = {t['name']: t['parameters'] for t in result}
         return result
@@ -117,6 +123,11 @@ class LocalTools:
                     missing = [k for k in schema.get('required', []) if k not in args]
                     return encode_failure('missing_argument', 'Required fields: '+', '.join(missing), True)
                 return encode_failure('invalid_argument', f'Field {field}: violates schema constraint {err.validator}. Correct according to the tool schema.', True)
+            if name in self.external_names:
+                try:
+                    return json.dumps(await self.external_tools.execute(name,args),ensure_ascii=False,allow_nan=False)
+                except Exception:
+                    return encode_failure('external_mcp_failed','External MCP operation failed. Check the service or local task list; do not resubmit automatically.')
             if name in self.media_names:
                 return json.dumps(self.media_tools.execute(name,args),ensure_ascii=False,allow_nan=False)
             if name=='get_current_time':

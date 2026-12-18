@@ -2,7 +2,7 @@
 from asyncjob import ACTIVE, JsonHistory
 
 MAX_HISTORY_ROWS = 300
-HISTORY_KINDS = frozenset(('image', 'edit', 'video', 'music', 'motion'))
+HISTORY_KINDS = frozenset(('image', 'edit', 'video', 'music', 'music_download', 'music_mcp', 'motion'))
 STATUS_FIELDS = ('id', 'kind', 'title', 'state', 'stage', 'created', 'started', 'ended', 'progress', 'media_id', 'song_title')
 
 
@@ -54,7 +54,7 @@ def history_projection(row):
     if row['kind'].startswith('import_'):
         return None
     omitted = {'job_result', 'job_context', 'remote_id'}
-    if row['kind'] == 'music':
+    if row['kind'] in ('music', 'music_download', 'music_mcp'):
         omitted.remove('job_result')
     if row['kind'] == 'video':
         omitted.remove('remote_id')

@@ -15,7 +15,7 @@ class MediaSettings(QDialog):
         super().__init__(owner);self.owner=owner;self.setWindowTitle('生成・非同期処理設定');self.resize(640,560)
         root=QVBoxLayout(self);scroll=QScrollArea(self);scroll.setWidgetResizable(True);body=QWidget();form=QFormLayout(body);scroll.setWidget(body);root.addWidget(scroll,1);self.fields={}
         stored=owner.config.get('media',{});raw={k:stored[k] if isinstance(stored,dict) and k in stored and type(stored[k]) is type(v) else v for k,v in DEFAULTS.items()}
-        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('auto_show','完成したメディアをボードに表示'),('music_enabled','音楽生成を有効にする'),('music_base_url','YuE2-Turbo Base URL（/v1まで）'),('music_api_key','YuE2 APIキー'),('music_timeout','音楽生成タイムアウト（秒）'),('music_cot','YuE2-Turbo CoT'),('music_auto_play','再生指定がない場合の自動再生')]:
+        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('auto_show','完成したメディアをボードに表示'),('music_enabled','内蔵音楽生成（YuE2互換API）を有効にする'),('music_external_enabled','外部音源のダウンロード・ローカル再生（MCP等）を有効にする'),('music_base_url','YuE2-Turbo Base URL（/v1まで）'),('music_api_key','YuE2 APIキー'),('music_timeout','音楽生成・取得タイムアウト（秒）'),('music_cot','YuE2-Turbo CoT'),('music_auto_play','再生指定がない場合の自動再生')]:
             v=raw[k]
             if isinstance(v,bool):w=QCheckBox();w.setChecked(v)
             elif k in ('timeout','parallel','music_timeout'):
@@ -28,8 +28,10 @@ class MediaSettings(QDialog):
                 w=QLineEdit(str(v))
                 if k in ('api_key','music_api_key'):w.setEchoMode(QLineEdit.EchoMode.Password)
                 if k=='output_dir':w.setPlaceholderText(str(owner.media.output_dir()))
-                if k=='result_origins':w.setPlaceholderText('空欄：生成APIが返すHTTP(S) URLを許可')
+                if k=='result_origins':w.setPlaceholderText('空欄：HTTP(S)結果URLを許可（ローカル等は制限）')
             self.fields[k]=w;form.addRow(label,w)
+        self.external_servers=list(raw['external_mcp_servers'])
+        mcp_manage=QPushButton('外部MCPサーバ管理…');mcp_manage.clicked.connect(self.manage_mcp);form.addRow(mcp_manage)
         self.custom_guides=dict(raw['prompt_presets']);self.guide_fields={}
         for key,label in zip(KEYS,('画像生成ガイド','画像編集ガイド','動画生成ガイド','初期画像付き動画ガイド')):
             combo=QComboBox();self.guide_fields[key]=combo;form.addRow(label,combo)
@@ -38,8 +40,11 @@ class MediaSettings(QDialog):
         row=QHBoxLayout();root.addLayout(row);browse=QPushButton('保存フォルダを選択…');row.addWidget(browse);browse.clicked.connect(self.browse)
         self.fetch=QPushButton('モデル一覧取得');row.addWidget(self.fetch);self.fetch.clicked.connect(self.fetch_models);self.models_received.connect(self.on_models)
         self.fetch_status=QLabel(owner.media.cfg_error or '');self.fetch_status.setWordWrap(True);root.addWidget(self.fetch_status)
-        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．音楽はYuE2-TurboのHTTP APIを使用します．GatewayのPassthrough Keyを利用できます．歌声分離や歌唱モーションは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
+        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．内蔵音楽生成はYuE2互換HTTP APIを使用します．MCP利用時は内蔵音楽生成を無効にし，外部音源の取得・再生を有効にしてください．外部音源の取得先は結果URLの許可先で限定できます．外部音源にAPIキーは送信しません．歌声分離や歌唱モーションは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);root.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject)
+    def manage_mcp(self):
+        dialog=ExternalMCPSettings(self,self.external_servers)
+        if dialog.exec():self.external_servers=dialog.servers
     def refresh_guides(self,selected=None):
         selected=selected or {k:w.currentData() for k,w in self.guide_fields.items()}
         for k,w in self.guide_fields.items():
@@ -54,7 +59,7 @@ class MediaSettings(QDialog):
         if p:self.fields['output_dir'].setText(p)
     def values(self):
         values={k:(w.isChecked() if isinstance(w,QCheckBox) else w.value() if isinstance(w,QSpinBox) else w.currentText().strip() if isinstance(w,QComboBox) else w.text().strip()) for k,w in self.fields.items()}
-        return {**values,'prompt_presets':dict(self.custom_guides),**{k:w.currentData() for k,w in self.guide_fields.items()}}
+        return {**values,'external_mcp_servers':self.external_servers,'prompt_presets':dict(self.custom_guides),**{k:w.currentData() for k,w in self.guide_fields.items()}}
     def fetch_models(self):
         try:cfg=validate(settings(self.values(),self.owner.config.get('llm',self.owner.auto_cfg['llm'])))
         except Exception as e:self.fetch_status.setText(str(e));return
@@ -74,7 +79,7 @@ class MediaSettings(QDialog):
         raw=self.values()
         try:
             cfg=validate(settings(raw,self.owner.config.get('llm',self.owner.auto_cfg['llm'])))
-            if self.owner.media.temp_error and (cfg['enabled'] or cfg['music_enabled']):raise RuntimeError(self.owner.media.temp_error)
+            if self.owner.media.temp_error and (cfg['enabled'] or cfg['music_enabled'] or cfg['music_external_enabled']):raise RuntimeError(self.owner.media.temp_error)
             self.owner.media.prepare_output(cfg)
             old=self.owner.config.get('media');self.owner.config['media']=raw
             if not self.owner.save_view():
@@ -83,6 +88,50 @@ class MediaSettings(QDialog):
                 raise RuntimeError('設定の保存に失敗しました')
             self.owner.media.configure(raw,self.owner.config.get('llm',self.owner.auto_cfg['llm']));self.accept()
         except Exception as e:QMessageBox.warning(self,'設定エラー',str(e))
+
+class ExternalMCPSettings(QDialog):
+    """Explicit server opt-in; keys are never shown in the server list."""
+    def __init__(self,parent,servers):
+        super().__init__(parent);self.setWindowTitle('外部MCPサーバ管理');self.resize(650,400)
+        self.servers=[dict(s) for s in servers];root=QVBoxLayout(self)
+        note=QLabel('FusionVRMから直接接続します．音楽非同期プロファイルでは，生成・状態・結果・中止を自動管理します．Gateway側の同じツールは無効にしてください．');note.setWordWrap(True);root.addWidget(note)
+        self.table=QTableWidget(0,3);self.table.setHorizontalHeaderLabels(['ID','URL','用途']);self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);root.addWidget(self.table)
+        row=QHBoxLayout();root.addLayout(row)
+        for label,slot in [('追加…',lambda:self.edit(-1)),('編集…',lambda:self.edit(self.table.currentRow())),('削除',self.remove)]:
+            b=QPushButton(label);b.clicked.connect(slot);row.addWidget(b)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);root.addWidget(buttons);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);self.refresh()
+    def refresh(self):
+        self.table.setRowCount(len(self.servers))
+        for i,s in enumerate(self.servers):
+            for j,t in enumerate((s['id'],s['url'],('音楽非同期' if s.get('music') else '汎用') if s.get('enabled',True) else '無効')):self.table.setItem(i,j,QTableWidgetItem(t))
+        self.table.resizeColumnsToContents()
+    def remove(self):
+        i=self.table.currentRow()
+        if i>=0:self.servers.pop(i);self.refresh()
+    def edit(self,i):
+        from fusionvrm.mcp.external import MUSIC_DEFAULTS,server_settings
+        old=self.servers[i] if i>=0 else {}
+        d=QDialog(self);d.setWindowTitle('MCPサーバ設定');form=QFormLayout(d);fields={}
+        for k,label,value in [('id','ID','ace-music'),('url','MCP URL',''),('api_key','Bearer APIキー',''),('tools','追加で許可するツール（カンマ区切り）','')]:
+            v=old.get(k,value);w=QLineEdit(','.join(v) if isinstance(v,list) else v);fields[k]=w;form.addRow(label,w)
+            if k=='api_key':w.setEchoMode(QLineEdit.EchoMode.Password)
+        enabled=QCheckBox();enabled.setChecked(old.get('enabled',True));form.addRow('有効',enabled)
+        music=QCheckBox();music.setChecked(old.get('music',True));form.addRow('音楽非同期プロファイル',music)
+        mapped={}
+        for k,name in MUSIC_DEFAULTS.items():
+            w=QLineEdit(old.get('music_tools',{}).get(k,name));mapped[k]=w;form.addRow('音楽ツール：'+k,w)
+        note=QLabel('音楽プロファイルは標準Tasksではなく，job_id/status/audio_url を返す従来の非同期ツール契約です．汎用ツールは明示的に許可した名前のみLLMに公開します．');note.setWordWrap(True);form.addRow(note)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);form.addRow(buttons);buttons.rejected.connect(d.reject)
+        def save():
+            raw={k:w.text().strip() for k,w in fields.items()};raw.update(enabled=enabled.isChecked(),music=music.isChecked(),tools=[n.strip() for n in raw['tools'].split(',') if n.strip()],music_tools={k:w.text().strip() for k,w in mapped.items()})
+            candidate=list(self.servers)
+            if i<0:candidate.append(raw)
+            else:candidate[i]=raw
+            try:self.servers=server_settings(candidate)
+            except Exception as e:QMessageBox.warning(d,'設定エラー',str(e));return
+            d.accept()
+        buttons.accepted.connect(save)
+        if d.exec():self.refresh()
 
 class GuideManager(QDialog):
     def __init__(self,parent,custom):

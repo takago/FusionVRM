@@ -230,3 +230,11 @@ def test_obsolete_motion_button_is_ignored(music):
     m.board_control('track1','motion_on')
     m.owner.ctl.set_music_motion.assert_not_called()
     assert m.playing.is_set() and m.current==path and p.play.call_count==1
+
+@pytest.mark.parametrize('ext',['mp3','wav'])
+def test_external_music_local_playback(music,ext):
+    m,p,b,s,path=music
+    other=path.parent.parent/'external'/('song.'+ext);other.parent.mkdir();other.touch()
+    m.enqueue({'id':'external','result':str(other)});m.finish();m.tick()
+    assert m.current==other
+    p.setSource.assert_called_with(str(other))

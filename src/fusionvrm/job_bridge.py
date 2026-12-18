@@ -51,7 +51,7 @@ class TaskManager:
         self._policies = register_builtin(self, self.engine) if self.temp else {}
 
     def _disable_generation(self, message):
-        self.cfg.update(enabled=False, music_enabled=False)
+        self.cfg.update(enabled=False, music_enabled=False, music_external_enabled=False)
         self.cfg_error = message
 
     def register_motion(self, tm):
@@ -103,7 +103,7 @@ class TaskManager:
         return self.engine.is_current(ident, group)
 
     def configure(self, raw, llm=None):
-        if self.temp_error and isinstance(raw, dict) and (raw.get('enabled') or raw.get('music_enabled')):
+        if self.temp_error and isinstance(raw, dict) and (raw.get('enabled') or raw.get('music_enabled') or raw.get('music_external_enabled')):
             raise MediaError(self.temp_error)
         cfg = settings(raw, llm)
         validate(cfg)
@@ -138,6 +138,19 @@ class TaskManager:
     def _history_error(self):
         self.errors.append('タスク履歴の保存失敗')
         self.errors = self.errors[-10:]
+
+    def download_music(self, url, *, title="外部楽曲", lyrics="", display=None):
+        # Keep expiring access URLs out of persistent arguments and events.
+        return self._submit({'executor': 'music_download',
+                             'arguments': {'title': title, 'lyrics': lyrics},
+                             'context': {'action': 'play_music', 'announce': True, **(display or {})}},
+                            private={'url': url})
+
+    def submit_mcp_music(self, server, args, *, title, autoplay, display):
+        return self._submit({'executor':'music_mcp',
+                             'arguments':{'title':title,'lyrics':args.get('lyrics','')},
+                             'context':{'action':'play_music' if autoplay else 'none','announce':True,**display}},
+                            private={'server':server,'remote_args':args})
 
     def import_files(self, paths, *, remote_token=None):
         results = []

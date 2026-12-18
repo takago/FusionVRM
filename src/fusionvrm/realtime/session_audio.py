@@ -65,7 +65,9 @@ def make_local_tools(owner, config):
         return None
     from fusionvrm.mcp.control_server import create_mcp
     from fusionvrm.mcp.realtime_tools import LocalTools
+    from fusionvrm.mcp.external import ExternalTools
     return LocalTools(create_mcp(owner.ctl, realtime=True),
                       camera_request=owner.request_vision_capture,
                       media_tools=owner.media_tools,
-                      camera_enabled=owner.camera_tool_enabled())
+                      camera_enabled=owner.camera_tool_enabled(),
+                      external_tools=ExternalTools(owner.media) if getattr(owner, "media", None) else None)

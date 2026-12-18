@@ -20,6 +20,8 @@ class JobEventDispatcher:
         for kind in ('image', 'edit', 'video', 'import_image', 'import_video'):
             self.register(kind, self._media)
         self.register('music', self._music)
+        self.register('music_download', self._music)
+        self.register('music_mcp', self._music)
         self.register('motion', self._motion)
 
     def register(self, executor, handler):
@@ -95,6 +97,8 @@ class JobEventDispatcher:
         title = (event.get('result') or {}).get('title', '') if state == 'completed' else ''
         truncated = (event.get('result') or {}).get('truncated', False) if state == 'completed' else False
         text = ('楽曲生成が完了しました' + ('（途中まで）' if truncated else '')) if state == 'completed' else ('楽曲生成を中止しました' if state == 'cancelled' else '楽曲生成に失敗しました')
+        if row['kind'] == 'music_download':
+            text = {'completed': '楽曲の保存が完了しました', 'cancelled': '楽曲の取得を中止しました', 'failed': '楽曲の取得に失敗しました'}.get(state, text)
         self._message(text)
         if ctx.get('announce', True):
             self._notice(row, 'music-task', text + ('．曲名：'+title if title else ''))
