@@ -90,8 +90,12 @@ class Transport:
         async with connect(self.url,proxy=self.proxy,additional_headers={'Authorization':'Bearer '+self.key},open_timeout=10,close_timeout=1,max_size=4*1024*1024) as ws:
             from fusionvrm.mcp.realtime_tools import ToolTurns
             turns=ToolTurns(self.tools) if self.tools else None
+            external=getattr(self.tools,"external_tools",None)
+            published_config=external.configuration_key() if external else None
             definitions=await self.tools.definitions() if self.tools else None
             pending=None
+            discovery_task=None
+            discovery_key=None
             # Keep audio turn ownership stable across camera toggles.
             controlled_audio=not self.cfg.get('text_test') and (self.cfg.get('client_audio_turns') or self.notifications is not None or bool(getattr(self.tools,'camera_request',None)) or any(d.get('name')=='camera_capture' for d in (definitions or [])))
             tool_update_lock=asyncio.Lock()
@@ -175,12 +179,12 @@ class Transport:
             touch_items=RecentIds()
             start_timeout=float(self.cfg.get('response_start_timeout',45))
             idle_timeout=float(self.cfg.get('response_idle_timeout',120))
-            async def refresh_camera_tools(initial=False):
+            async def refresh_camera_tools(initial=False,force=False):
                 nonlocal definitions,published_camera
                 async with tool_update_lock:
                     enabled=getattr(self.tools,'camera_enabled',None)
-                    if not initial and (not session_ready or enabled is None or enabled==published_camera):return
-                    if self.tools and enabled is not None:
+                    if not initial and (not session_ready or (not force and (enabled is None or enabled==published_camera))):return
+                    if self.tools and (enabled is not None or force):
                         definitions=await self.tools.definitions()
                         enabled=any(d.get('name')=='camera_capture' for d in definitions)
                     update=session_update(self.cfg,definitions,controlled_audio=controlled_audio)
@@ -190,7 +194,33 @@ class Transport:
                         update['session']={k:session[k] for k in ('instructions','tools','tool_choice') if k in session}
                     await ws.send(json.dumps(update))
                     published_camera=enabled
-                    if not initial:LOG.add(source,'カメラツール更新',enabled=enabled)
+                    if not initial:LOG.add(source,'ツール定義更新',enabled=enabled)
+            async def refresh_external_tools():
+                nonlocal published_config,discovery_task,discovery_key
+                ext=getattr(self.tools,'external_tools',None)
+                if not ext or not session_ready:return
+                key=ext.configuration_key()
+                if discovery_task is None and key!=published_config:
+                    discovery_key=key
+                    async def discover():
+                        candidate=ext.fresh()
+                        await candidate.definitions()
+                        return candidate
+                    discovery_task=asyncio.create_task(discover())
+                if discovery_task is None or not discovery_task.done():return
+                if user_busy or text_sending or response_state.current_response or response_state.continuation_requested or (pending and not pending.done()) or (turn_task and not turn_task.done()):return
+                task=discovery_task;discovery_task=None
+                if discovery_key!=key:
+                    await asyncio.gather(task,return_exceptions=True);return
+                try:candidate=task.result()
+                except Exception:
+                    published_config=key
+                    LOG.add(source,'外部MCP更新失敗');return
+                self.tools.external_tools=candidate
+                await refresh_camera_tools(force=True)
+                published_config=key
+                LOG.add(source,'外部MCP設定更新',failed_servers=candidate.errors)
+
             async def request_response(event):
                 await refresh_camera_tools()
                 event=dict(event)
@@ -560,6 +590,7 @@ class Transport:
                 while True:
                     self.send_wakeup.clear()
                     await refresh_camera_tools()
+                    await refresh_external_tools()
                     try:e=self.out.get_nowait()
                     except queue.Empty:
                         await dispatch_notice()
@@ -739,6 +770,7 @@ class Transport:
                 done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
                 for t in done:t.result()
             finally:
+                if discovery_task:tasks.append(discovery_task)
                 if pending:tasks.append(pending)
                 if cleanup_task:tasks.append(cleanup_task)
                 if turn_task:tasks.append(turn_task)

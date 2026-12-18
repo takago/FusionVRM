@@ -89,6 +89,16 @@ async def call_remote(server, name, arguments):
     return data
 
 
+async def test_connection(server, list_fn=list_remote):
+    """Initialize and list tools only; do not call any generation tool."""
+    tools = await list_fn(server)
+    names = sorted({t.name for t in tools if isinstance(t.name,str) and TOOL.fullmatch(t.name)})
+    expected = set(server['tools'])
+    if server['music']:
+        expected.update(server['music_tools'][k] for k in ('start','status','result','cancel'))
+    return names, sorted(expected-set(names))
+
+
 def function_name(sid,name):
     base='mcp_'+sid.replace('-','_')+'__'+re.sub(r'[^A-Za-z0-9_-]','_',name)
     # Avoid collisions caused by punctuation, truncation, or equivalent server IDs.
@@ -98,6 +108,13 @@ def function_name(sid,name):
 class ExternalTools:
     def __init__(self,manager,*,list_fn=list_remote,call_fn=call_remote):
         self.manager=manager;self.list_fn=list_fn;self.call_fn=call_fn;self.routes={};self.cached=None;self.errors=[]
+
+    def configuration_key(self):
+        cfg=self.manager.cfg
+        return (getattr(self.manager,"config_revision",0), bool(cfg.get("music_external_enabled")), server_settings(cfg.get("external_mcp_servers",[])))
+
+    def fresh(self):
+        return ExternalTools(self.manager,list_fn=self.list_fn,call_fn=self.call_fn)
 
     async def definitions(self):
         if self.cached is not None: return copy.deepcopy(self.cached)
@@ -130,8 +147,8 @@ class ExternalTools:
                 desc=str(tool.description or name)[:10000]
                 if is_music:
                     if LOCAL in schema.get('properties',{}): continue
-                    schema.setdefault('properties',{})[LOCAL]={'type':'object','properties':{'title':{'type':'string','maxLength':200},'autoplay':{'type':'boolean','description':'True when requested to sing/play; false for creation only.'},**DISPLAY_PROPERTIES},'additionalProperties':False,'description':'Local display and playback settings, not sent to the generator.'}
-                    desc+='\nFusionVRM manages this asynchronous generation automatically. Only call on an explicit music request. Returns a LOCAL task ID immediately. Do not call remote status/result tools, poll, download, or play the result yourself; FusionVRM saves it locally and notifies on completion. Set fusionvrm_playback.autoplay according to the user request. Use the guide tool before unfamiliar prompts.'
+                    schema.setdefault('properties',{})[LOCAL]={'type':'object','properties':{'title':{'type':'string','maxLength':200},'autoplay':{'type':'boolean','description':'True when requested to sing/play; false for creation only.'},**DISPLAY_PROPERTIES},'additionalProperties':False,'description':'Local display and playback settings, not sent to the generator. For new songs normally include visual_html even if visuals were not explicitly requested; omit visuals if the user requests none.'}
+                    desc+='\nFusionVRM manages this asynchronous generation automatically. Only call on an explicit music request. Returns a LOCAL task ID immediately. Do not call remote status/result tools, poll, download, or play the result yourself; FusionVRM saves it locally and notifies on completion. Set fusionvrm_playback.autoplay according to the user request. Use the guide tool before unfamiliar prompts. For every new song, normally include fusionvrm_playback.visual_html with non-empty original visuals matching the lyrics, musical style, mood and user request, even if the user has not explicitly requested visuals. This also applies when autoplay=false so the design is saved for later playback. Omit visuals if the user requests none. Freely decide the visual content, type, size, placement and animation. Use live playback and audio analysis data when useful. No particular illustration, layout or visual style is required. Use display_css for layout and typography if desired. Keep the background transparent. Lyrics, seek bar, time display and playback controls are handled exclusively by FusionVRM; do not draw duplicates. No audio element or external resources.'
                 fn=function_name(server['id'],name)
                 definitions.append(dict(type='function',name=fn,description=desc,parameters=schema))
                 self.routes[fn]=(server,name,is_music)
@@ -142,8 +159,8 @@ class ExternalTools:
         server,remote,is_music=self.routes[name]
         # Configuration changes take effect on reconnect. Revocation also blocks
         # further calls from an already connected session.
-        if server not in server_settings(self.manager.cfg.get('external_mcp_servers',[])):
-            raise JobError('外部MCP設定が変更されました．再接続してください')
+        if server not in server_settings(self.manager.cfg.get('external_mcp_servers',[])) or (is_music and not self.manager.cfg.get('music_external_enabled')):
+            raise JobError('外部MCP設定が変更されました．ツール一覧の更新を待ってください')
         if is_music:
             args=dict(args); local=args.pop(LOCAL,{})
             display=display_options(local)

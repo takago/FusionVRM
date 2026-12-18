@@ -29,7 +29,7 @@ def prepare_download(bridge, request, private):
     # generation server or inheriting any credentials. Private LAN is intentional.
     cfg = dict(bridge.cfg, base_url='https://external-music.invalid', timeout=bridge.cfg['music_timeout'])
     url = result_url(url, cfg['base_url'], cfg)
-    return Prepared({'cfg': cfg, 'url': url}, {'song_title': args['title'] or '外部楽曲', 'prompt': args['lyrics']})
+    return Prepared({'cfg': cfg, 'url': url,'display':request.get('context',{})}, {'song_title': args['title'] or '外部楽曲', 'prompt': args['lyrics']})
 
 
 def execute_download(manager, j):

@@ -1,7 +1,9 @@
 """Isolated browser surface. All Qt operations run on the GUI thread."""
 import re
+import json
 import sys
 from fusionvrm.board.settings import board_settings
+from fusionvrm.board.appearance import DEFAULT_OPACITY, initial_appearance, scrollbar_script
 from fusionvrm.board.icons import vector_icon
 from fusionvrm.ui.window_controls import CornerGrip, position_grips
 from fusionvrm.ui.x11_transient import publish_parent
@@ -23,7 +25,10 @@ def validate_url(url):
 
 
 class RestrictedRequests(QWebEngineUrlRequestInterceptor):
+    music_only=False
     def interceptRequest(self, info):
+        if self.music_only and info.requestUrl().scheme() not in ('data','about','blob'):
+            info.block(True);return
         if info.requestUrl().scheme() not in ('http', 'https', 'data', 'blob', 'about'):
             info.block(True)
 
@@ -32,6 +37,7 @@ class BoardPage(QWebEnginePage):
     def __init__(self, *args):
         super().__init__(*args)
         self.console_log = deque(maxlen=100)
+        self.music_only=False
 
     def javaScriptConsoleMessage(self, level, message, line, source):
         # Keep diagnostics local and bounded; do not include source URLs.
@@ -46,7 +52,7 @@ class BoardPage(QWebEnginePage):
         error.rejectCertificate()
 
     def acceptNavigationRequest(self, url, kind, main):
-        return url.scheme() in ('http', 'https', 'data', 'blob', 'about')
+        return url.scheme() in (('data','about','blob') if self.music_only else ('http', 'https', 'data', 'blob', 'about'))
 
     def createWindow(self, kind):
         return None
@@ -100,10 +106,10 @@ class MiniBrowser(QWidget):
         self.handle.setCursor(Qt.CursorShape.SizeAllCursor)
         header.addWidget(self.handle, 1)
         self.opacity_slider=QSlider(Qt.Orientation.Horizontal,panel)
-        self.opacity_slider.setRange(0,100);self.opacity_slider.setValue(0)
+        self.opacity_slider.setRange(0,100);self.opacity_slider.setValue(DEFAULT_OPACITY)
         self.opacity_slider.setFixedWidth(70);self.opacity_slider.setAccessibleName('ボード背景の不透明度')
         self.opacity_slider.setToolTip('ボード背景の不透明度（0–100%，文字・画像は変化しません）')
-        self.opacity_label=QLabel('0%',panel);self.opacity_label.setFixedWidth(36)
+        self.opacity_label=QLabel(f'{DEFAULT_OPACITY}%',panel);self.opacity_label.setFixedWidth(36)
         self.opacity_slider.valueChanged.connect(self.set_background_opacity)
         header.addWidget(self.opacity_slider);header.addWidget(self.opacity_label)
         self.add_button=QPushButton('＋',panel);self.add_button.setFixedSize(28,24)
@@ -130,7 +136,10 @@ class MiniBrowser(QWidget):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda checked=False, a=action: self.music_clicked(a))
             music_row.addWidget(button); self.music_buttons[action] = button
-        music_row.addWidget(self.music_label); music_row.addStretch(1)
+        self.music_seek=QSlider(Qt.Orientation.Horizontal,self.music_controls);self.music_seek.setRange(0,0);self.music_seek.setEnabled(False)
+        self.music_seek.setToolTip('再生位置');self.music_seek.sliderReleased.connect(lambda:self.music_clicked('seek:'+str(self.music_seek.value())))
+        self.music_clock=QLabel('0:00 / 0:00',self.music_controls)
+        music_row.addWidget(self.music_label);music_row.addWidget(self.music_seek,1);music_row.addWidget(self.music_clock)
         self.music_controls.setStyleSheet('QFrame#musicControls { background: rgba(24,43,58,100); border-radius: 6px; } QPushButton:hover { background: rgba(235,242,255,48); border-radius: 4px; }')
         content.addWidget(self.music_controls); self.music_controls.hide()
         self.content_layout = content
@@ -177,6 +186,13 @@ class MiniBrowser(QWidget):
           if (m instanceof HTMLMediaElement) console.warn('[FusionVRM media] ' + JSON.stringify({code:m.error?.code, message:m.error?.message, networkState:m.networkState, readyState:m.readyState}));
         }, true);""")
         self.page().scripts().insert(script)
+        scrollbar = QWebEngineScript()
+        scrollbar.setName('fusionvrm-board-scrollbar')
+        scrollbar.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentReady)
+        scrollbar.setWorldId(QWebEngineScript.ScriptWorldId.ApplicationWorld)
+        scrollbar.setRunsOnSubFrames(True)
+        scrollbar.setSourceCode(scrollbar_script())
+        self.page().scripts().insert(scrollbar)
         self.status = '未表示'
         self.revision = 0
         self.source_kind = 'empty'
@@ -184,9 +200,9 @@ class MiniBrowser(QWidget):
         # request keyboard focus. Automatic Board display does not steal focus.
         self.handle.installEventFilter(self)
         self.geometry_settings=board_settings()
-        if board_number!=1:self.geometry_settings.beginGroup(f'layer_{board_number}')
+        opacity, frame = initial_appearance(self.geometry_settings, board_number)
         self.geometry_timer=QTimer(self);self.geometry_timer.setSingleShot(True);self.geometry_timer.setInterval(300);self.geometry_timer.timeout.connect(self.save_board_geometry)
-        self.appearance(self.geometry_settings.value('opacity',0,type=int),self.geometry_settings.value('frame',True,type=bool))
+        self.appearance(opacity,frame)
         saved=self.geometry_settings.value('geometry')
         if isinstance(saved,QRect) and saved.width()>=320 and saved.height()>=210 and any(screen.availableGeometry().intersected(saved).width()>=80 and screen.availableGeometry().intersected(saved).height()>=40 for screen in QApplication.screens()):
             self.setGeometry(saved);self._positioned=True
@@ -422,16 +438,34 @@ class MiniBrowser(QWidget):
 
     def clear_music_controls(self):
         self.music_id = None; self.music_seq = None; self.music_controls.hide()
+        self.interceptor.music_only=False;self.page().music_only=False
 
     def show_music_controls(self, ident, seq):
         self.music_id = ident; self.music_seq = seq
+        self.music_seek.setRange(0,0);self.music_seek.setEnabled(False);self.music_clock.setText('0:00 / 0:00')
         self.music_controls.show(); self.update_music_controls(ident, seq, 'playing')
+
+    def update_music_frame(self,ident,seq,data):
+        if (ident,seq)!=(self.music_id,self.music_seq) or not self.active:return
+        duration=max(0,min(3600000,int(data['duration']*1000)))
+        self.music_seek.setRange(0,duration);self.music_seek.setEnabled(duration>0 and data.get('seekable',False))
+        if not self.music_seek.isSliderDown():self.music_seek.setValue(max(0,min(duration,int(data['position']*1000))))
+        def fmt(ms):
+            seconds=max(0,int(ms)//1000)
+            return f'{seconds//60}:{seconds%60:02d}'
+        clock=fmt(self.music_seek.value())+' / '+fmt(duration)
+        if self.music_clock.text()!=clock:self.music_clock.setText(clock)
+        payload=json.dumps(data,ensure_ascii=True,allow_nan=False)
+        self.page().runJavaScript('if(window.fusionMusicFrame)window.fusionMusicFrame('+payload+');')
 
     def update_music_controls(self, ident, seq, state):
         if (ident, seq) != (self.music_id, self.music_seq): return
         labels = {'playing':'再生中', 'paused':'一時停止中', 'waiting':'会話終了待ち', 'stopped':'停止中'}
         if state not in labels: return
         self.music_label.setText(labels[state])
+        if state=='stopped':
+            self.music_seek.setRange(0,0);self.music_seek.setEnabled(False);self.music_clock.setText('0:00 / 0:00')
+            self.page().runJavaScript('if(window.fusionMusicFrame)window.fusionMusicFrame({type:"fusionvrm.music",position:0,duration:0,playing:false,volume:0,rms:0,spectrum:Array(32).fill(0),waveform:Array(64).fill(0),analysis_available:false});')
         self.music_buttons['play'].setEnabled(state in ('paused','stopped'))
         self.music_buttons['pause'].setEnabled(state in ('playing','waiting'))
         self.music_buttons['stop'].setEnabled(state != 'stopped')
@@ -468,7 +502,7 @@ class MiniBrowser(QWidget):
         self.view.setUrl(u)
         self.show_board()
 
-    def html(self, source):
+    def html(self, source, *, music=False):
         if len(source.encode('utf-8')) > MAX_HTML: raise ValueError('HTML exceeds 512 KiB')
         self.clear_media()
         self.exit_fullscreen()
@@ -477,6 +511,7 @@ class MiniBrowser(QWidget):
         self.revision += 1
         self.source_kind = 'html'
         self.original_html=source
+        self.interceptor.music_only=music;self.page().music_only=music
         self.appearance(self._opacity,self._frame)
         self.view.setHtml(source)
         self.show_board()
@@ -547,7 +582,7 @@ class BrowserTest(QDialog):
         settings=board_settings()
         row=QHBoxLayout();root.addLayout(row)
         row.addWidget(QLabel('ボードの背景不透明度'))
-        opacity=QSlider(Qt.Orientation.Horizontal);opacity.setRange(0,100);opacity.setValue(settings.value('opacity',0,type=int));row.addWidget(opacity)
+        opacity=QSlider(Qt.Orientation.Horizontal);opacity.setRange(0,100);opacity.setValue(settings.value('opacity',DEFAULT_OPACITY,type=int));row.addWidget(opacity)
         percent=QLabel(f'{opacity.value()}%');row.addWidget(percent)
         frame=QCheckBox('フレームを表示');frame.setChecked(settings.value('frame',True,type=bool));root.addWidget(frame)
         def appearance(*args):

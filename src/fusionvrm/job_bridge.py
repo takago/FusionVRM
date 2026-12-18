@@ -31,6 +31,7 @@ class TaskManager:
         self.catalog = MediaCatalog(self.cv)
         self.generator = generator
         self.cfg_error = None
+        self.config_revision = 0
         try:
             self.cfg = validate(settings(raw, llm))
         except (ValueError, TypeError, JobError):
@@ -110,6 +111,7 @@ class TaskManager:
         self.prepare_output(cfg)
         with self.cv:
             self.cfg = cfg
+            self.config_revision += 1
             self.cfg_error = None
             self.engine.wake()
 

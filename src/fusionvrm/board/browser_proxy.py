@@ -28,7 +28,7 @@ class BrowserProxy(QObject):
     def send(self,op,**kw):
         number=board_id(kw.get("board_id",1))
         if self.process.state()==QProcess.ProcessState.NotRunning:
-            if op in ('hide','group_hide','follow','quit','suppress','music_state','parent'): return
+            if op in ('hide','group_hide','follow','quit','suppress','music_state','music_frame','parent'): return
             self.buffer=b''
             env=QProcessEnvironment.systemEnvironment()
             package_parent=str(Path(__file__).resolve().parents[2])
@@ -82,7 +82,9 @@ class BrowserProxy(QObject):
                     valid=(self.music_id is not None and d.get('music_id')==self.music_id and d.get('music_seq')==self.display_seq and self.source_kind=='html' and self.desired_visible)
                 else:
                     valid=(self.layer_music.get(number)==(d.get('music_id'),d.get('music_seq')) and number in self.desired_board_ids)
-                if valid and d['music_action'] in ('play','pause','stop') and not self.owner.quitting:
+                action=d['music_action']
+                seek=isinstance(action,str) and action.startswith('seek:') and action[5:].isascii() and action[5:].isdigit() and len(action)<=12
+                if valid and (action in ('play','pause','stop') or seek) and not self.owner.quitting:
                     self.owner.music_player.board_control(d['music_id'],d['music_action'],board_id=number)
                 continue
             ack=d.get('display_ack')
@@ -240,6 +242,13 @@ class BrowserProxy(QObject):
             entry=self.layer_music.get(board_id)
             seq=entry[1] if entry and entry[0]==ident else None
         if seq is not None:self.send('music_state',music_id=ident,music_seq=seq,state=state,board_id=board_id)
+    def music_frame(self,ident,data,board_id=1):
+        if self.process.state()==QProcess.ProcessState.NotRunning:return
+        if board_id==1:
+            seq=self.display_seq if ident==self.music_id and self.source_kind=='html' else None
+        else:
+            entry=self.layer_music.get(board_id);seq=entry[1] if entry and entry[0]==ident else None
+        if seq is not None and self.process.bytesToWrite()<65536:self.send('music_frame',music_id=ident,music_seq=seq,frame=data,board_id=board_id)
     def media(self,path,kind,ident,name=None):
         self.cancel_remote()
         self.status='メディア表示要求';self.send('media',path=str(path),kind=kind,media_id=ident,name=name)

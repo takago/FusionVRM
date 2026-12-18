@@ -216,7 +216,7 @@ def test_default_lyrics_use_responsive_columns_and_custom_css_can_override(music
     m, _, b, _, path = music
     source = b.music_html.call_args.args[0]
     assert 'column-width:18em;column-count:3;column-gap:2em;column-fill:balance' in source
-    assert '<main><h1>' in source and '</h1><pre>' in source
+    assert '<main><h1>' in source and '<pre>' in source and '<pre hidden>' not in source
     css = 'pre{column-count:1;column-width:auto}'
     m.enqueue({'id':'track1','result':str(path)},display_css=css)
     updated = b.music_html.call_args.args[0]
@@ -237,3 +237,20 @@ def test_external_music_local_playback(music,ext):
     m.enqueue({'id':'external','result':str(other)});m.finish();m.tick()
     assert m.current==other
     p.setSource.assert_called_with(str(other))
+
+
+def test_visual_design_is_saved_and_reloaded(music):
+    m,p,b,s,path=music
+    fragment='<canvas></canvas><script>window.test=1</script>'
+    m.enqueue({'id':'track1','result':str(path)},visual_html=fragment)
+    page=b.music_html.call_args.args[0]
+    assert 'sandbox="allow-scripts"' in page and '&lt;script&gt;' in page
+    assert '歌詞を表示' not in page and '歌詞を隠す' not in page
+    assert '<pre>' in page and '<pre hidden>' not in page and '標準表示に切替' not in page
+    assert 'standard-scene' not in page and '<progress' not in page and 'id="clock"' not in page
+    assert json.loads(path.with_name('display.json').read_text())['visual_html']==fragment
+    m.finish();m.enqueue({'id':'track1','result':str(path)});m.tick()
+    assert m.current_display['visual_html']==fragment
+    p.isSeekable.return_value=True;p.duration.return_value=10000
+    m.board_control('track1','seek:20000');p.setPosition.assert_called_once_with(10000)
+    m.board_control('other','seek:10');assert p.setPosition.call_count==1

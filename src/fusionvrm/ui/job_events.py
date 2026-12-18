@@ -93,7 +93,7 @@ class JobEventDispatcher:
         ctx = event.get('context', {})
         state = row['state']
         if state == 'completed' and ctx.get('action') == 'play_music':
-            self.window.on_music_request({'action': 'play', 'id': row['id'], **{k:ctx[k] for k in ('board_id','display_css') if k in ctx}})
+            self.window.on_music_request({'action': 'play', 'id': row['id'], **{k:ctx[k] for k in ('board_id','display_css','visual_html') if k in ctx}})
         title = (event.get('result') or {}).get('title', '') if state == 'completed' else ''
         truncated = (event.get('result') or {}).get('truncated', False) if state == 'completed' else False
         text = ('楽曲生成が完了しました' + ('（途中まで）' if truncated else '')) if state == 'completed' else ('楽曲生成を中止しました' if state == 'cancelled' else '楽曲生成に失敗しました')

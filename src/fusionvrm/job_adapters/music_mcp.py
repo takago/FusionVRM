@@ -17,7 +17,7 @@ def prepare(bridge, request, private):
     for k,limit in [('title',200),('lyrics',12000)]:
         if not isinstance(meta[k],str) or len(meta[k])>limit or '\0' in meta[k]: raise JobError('曲名・歌詞が不正です')
     cfg=dict(bridge.cfg,base_url=server['url'],timeout=bridge.cfg['music_timeout'])
-    return Prepared({'cfg':cfg,'server':server,'remote_args':args},{'song_title':meta['title'],'prompt':meta['lyrics']})
+    return Prepared({'cfg':cfg,'server':server,'remote_args':args,'display':request.get('context',{})},{'song_title':meta['title'],'prompt':meta['lyrics']})
 
 
 async def fetch_song(cfg,server,args,j,dest,call=None):

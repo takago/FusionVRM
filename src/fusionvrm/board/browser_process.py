@@ -140,7 +140,7 @@ class Commands(QObject):
             try:
                 if op=='navigate':b.navigate(d['url'])
                 else:
-                    b.html(d['html'])
+                    b.html(d['html'],music=bool(d.get('music_id')))
                     if d.get('music_id'):b.show_music_controls(d['music_id'],d['display_seq'])
             except Exception:
                 self.cancel_layer_request(number,'page request failed');raise
@@ -219,6 +219,10 @@ class Commands(QObject):
                 if d.get('remap') is True and not self.suppressed:
                     for layer in self.boards():layer.remap_after_mode_change()
                 return
+            if op=='music_frame':
+                target=b if number==1 else self.layers.get(number)
+                if target is not None:target.update_music_frame(d['music_id'],d['music_seq'],d['frame'])
+                return
             if op=='music_state':
                 target=b if number==1 else self.layers.get(number)
                 if target is not None:target.update_music_controls(d['music_id'],d['music_seq'],d['state'])
@@ -240,7 +244,7 @@ class Commands(QObject):
                 self.load_request=d.get('request')
                 if op=='navigate':b.navigate(d['url'])
                 else:
-                    b.html(d['html'])
+                    b.html(d['html'],music=bool(d.get('music_id')))
                     if d.get('music_id'):b.show_music_controls(d['music_id'],d['display_seq'])
                 request=self.load_request
                 if request is not None:

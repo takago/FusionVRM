@@ -39,7 +39,7 @@ class MediaSettings(QDialog):
         row=QHBoxLayout();root.addLayout(row);browse=QPushButton('保存フォルダを選択…');row.addWidget(browse);browse.clicked.connect(self.browse)
         self.fetch=QPushButton('モデル一覧取得');row.addWidget(self.fetch);self.fetch.clicked.connect(self.fetch_models);self.models_received.connect(self.on_models)
         self.fetch_status=QLabel(owner.media.cfg_error or '');self.fetch_status.setWordWrap(True);root.addWidget(self.fetch_status)
-        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．音楽生成は外部MCPサーバ管理で設定できます．外部音源の取得先は結果URLの許可先で限定できます．外部音源にAPIキーは送信しません．歌声分離や歌唱モーションは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
+        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にすると利用できます．外部MCP設定は保存後，会話の区切りで自動反映します．音楽生成は外部MCPサーバ管理で設定できます．外部音源の取得先は結果URLの許可先で限定できます．外部音源にAPIキーは送信しません．歌声分離や歌唱モーションは行いません．参照画像はユーザの指示がある場合だけ送信します．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);root.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject)
     def manage_mcp(self):
         dialog=ExternalMCPSettings(self,self.external_servers)
@@ -89,16 +89,39 @@ class MediaSettings(QDialog):
         except Exception as e:QMessageBox.warning(self,'設定エラー',str(e))
 
 class ExternalMCPSettings(QDialog):
+    test_received=Signal(object,object,object)
     """Explicit server opt-in; keys are never shown in the server list."""
     def __init__(self,parent,servers):
         super().__init__(parent);self.setWindowTitle('外部MCPサーバ管理');self.resize(650,400)
         self.servers=[dict(s) for s in servers];root=QVBoxLayout(self)
+        self.test_received.connect(self.on_test)
         note=QLabel('FusionVRMから直接接続します．音楽非同期プロファイルでは，生成・状態・結果・中止を自動管理します．Gateway側の同じツールは無効にしてください．');note.setWordWrap(True);root.addWidget(note)
         self.table=QTableWidget(0,3);self.table.setHorizontalHeaderLabels(['ID','URL','用途']);self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);root.addWidget(self.table)
         row=QHBoxLayout();root.addLayout(row)
-        for label,slot in [('追加…',lambda:self.edit(-1)),('編集…',lambda:self.edit(self.table.currentRow())),('削除',self.remove)]:
+        for label,slot in [('追加…',lambda:self.edit(-1)),('編集…',lambda:self.edit(self.table.currentRow())),('削除',self.remove),('接続テスト',self.test_selected)]:
             b=QPushButton(label);b.clicked.connect(slot);row.addWidget(b)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);root.addWidget(buttons);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);self.refresh()
+    def test_selected(self):
+        i=self.table.currentRow()
+        if i>=0:self.start_test(self.servers[i],self)
+        else:QMessageBox.information(self,"接続テスト","サーバを選択してください．")
+    def start_test(self,server,target):
+        from fusionvrm.mcp.external import test_connection
+        target.setEnabled(False)
+        def run():
+            try:result=asyncio.run(test_connection(server));error=None
+            except Exception as e:result=None;error=type(e).__name__
+            try:self.test_received.emit(target,result,error)
+            except RuntimeError:pass
+        threading.Thread(target=run,daemon=True,name="mcp-test").start()
+    def on_test(self,target,result,error):
+        try:target.setEnabled(True)
+        except RuntimeError:return
+        if error:QMessageBox.warning(target,"MCP接続テスト","接続失敗："+error+"．URL・認証・サーバログを確認してください．");return
+        names,missing=result
+        msg=f"接続成功：{len(names)}ツール\n"+", ".join(names)
+        if missing:QMessageBox.warning(target,"MCP接続テスト",msg+"\n不足する設定済みツール："+", ".join(missing))
+        else:QMessageBox.information(target,"MCP接続テスト",msg)
     def refresh(self):
         self.table.setRowCount(len(self.servers))
         for i,s in enumerate(self.servers):
@@ -121,14 +144,21 @@ class ExternalMCPSettings(QDialog):
             w=QLineEdit(old.get('music_tools',{}).get(k,name));mapped[k]=w;form.addRow('音楽ツール：'+k,w)
         note=QLabel('音楽プロファイルは標準Tasksではなく，job_id/status/audio_url を返す従来の非同期ツール契約です．汎用ツールは明示的に許可した名前のみLLMに公開します．');note.setWordWrap(True);form.addRow(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);form.addRow(buttons);buttons.rejected.connect(d.reject)
-        def save():
+        def draft():
             raw={k:w.text().strip() for k,w in fields.items()};raw.update(enabled=enabled.isChecked(),music=music.isChecked(),tools=[n.strip() for n in raw['tools'].split(',') if n.strip()],music_tools={k:w.text().strip() for k,w in mapped.items()})
             candidate=list(self.servers)
             if i<0:candidate.append(raw)
             else:candidate[i]=raw
-            try:self.servers=server_settings(candidate)
+            return server_settings(candidate)
+        def save():
+            try:self.servers=draft()
             except Exception as e:QMessageBox.warning(d,'設定エラー',str(e));return
             d.accept()
+        def test():
+            try:server=draft()[i if i>=0 else -1]
+            except Exception as e:QMessageBox.warning(d,'設定エラー',str(e));return
+            self.start_test(server,d)
+        test_button=QPushButton('接続テスト');form.addRow(test_button);test_button.clicked.connect(test)
         buttons.accepted.connect(save)
         if d.exec():self.refresh()
 

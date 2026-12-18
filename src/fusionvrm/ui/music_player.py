@@ -9,17 +9,27 @@ from PySide6.QtCore import QObject, QUrl
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 
-def lyrics_html(title, lyrics, truncated=False, display_css=''):
+def lyrics_html(title, lyrics, truncated=False, display_css='', visual_html=''):
     css = display_options({'display_css': display_css})['display_css']
+    # The generated fragment has an opaque origin and no parent DOM or IPC access.
+    child = ('<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" '
+             'content="default-src \x27none\x27; script-src \x27unsafe-inline\x27; style-src \x27unsafe-inline\x27; '
+             'img-src data:; connect-src \x27none\x27; frame-src \x27none\x27; form-action \x27none\x27; base-uri \x27none\x27">'
+             '<style>html,body{margin:0;background:transparent;overflow:hidden;color:white}</style>'
+             '<script>addEventListener("error",()=>parent.postMessage({type:"fusionvrm.visualError"},"*"));addEventListener("unhandledrejection",()=>parent.postMessage({type:"fusionvrm.visualError"},"*"));</script>'+visual_html)
+    visual = ('<iframe id="visual" sandbox="allow-scripts" referrerpolicy="no-referrer" title="楽曲演出" srcdoc="'+html.escape(child,quote=True)+'"></iframe>') if visual_html else ''
     return ('<!doctype html><html lang="ja"><meta charset="utf-8">'
-            '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;">'
+            '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; script-src &#39;unsafe-inline&#39;; frame-src about: data:; img-src data:; connect-src &#39;none&#39;; form-action &#39;none&#39;; base-uri &#39;none&#39;">'
             '<style>html,body{background:transparent;color:#fff;font-family:sans-serif;}'
-            'main{background:transparent;padding:.5em}'
+            'main{background:transparent;padding:.5em;position:relative;z-index:1}'
             'h1{font-size:1.2em;margin-top:0;color:#fff;text-shadow:0 2px 8px #000}'
             'pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#fff;line-height:1.5;text-shadow:0 2px 8px #000;column-width:18em;column-count:3;column-gap:2em;column-fill:balance}'
-            + css + '</style><main><h1>'+html.escape(title)+'</h1>'
+            '#visual{position:fixed;inset:0;width:100%;height:100%;z-index:0;border:0;background:transparent;pointer-events:none}#visual[hidden]{display:none!important}'
+            + css + 'pre{display:block!important;visibility:visible!important;opacity:1!important}</style>' + visual + '<main><h1>'+html.escape(title)+'</h1>'
             + ('<p>途中まで生成された楽曲です．</p>' if truncated else '')
-            + '<pre>'+html.escape(lyrics)+'</pre></main></html>')
+            + '<pre>'+html.escape(lyrics)+'</pre>'
+            + '</main>'
+            + "<script>\nconst vf=document.getElementById('visual');\nwindow.addEventListener('message',e=>{if(vf&&e.source===vf.contentWindow&&e.data&&e.data.type==='fusionvrm.visualError')vf.hidden=true;});\nwindow.fusionMusicFrame=d=>{if(vf&&!vf.hidden)vf.contentWindow.postMessage(d,'*');};\n</script></html>")
 
 
 class MusicPlayer(QObject):
@@ -33,13 +43,65 @@ class MusicPlayer(QObject):
         self.queue_display = {}; self.board_tracks = {}; self.current_display = display_options({})
         self.player.mediaStatusChanged.connect(self.status)
         self.player.errorOccurred.connect(self.error)
+        self.analysis = {}
+        self.buffer_output = None
+        try:
+            from PySide6.QtMultimedia import QAudioBufferOutput
+            self.buffer_output=QAudioBufferOutput(self)
+            self.buffer_output.audioBufferReceived.connect(self.audio_buffer)
+            self.player.setAudioBufferOutput(self.buffer_output)
+        except (ImportError, AttributeError, TypeError, RuntimeError):
+            self.buffer_output=None
+        try:
+            from PySide6.QtCore import QTimer
+            self.visual_timer=QTimer(self);self.visual_timer.setInterval(50)
+            self.visual_timer.timeout.connect(self.publish_frame);self.visual_timer.start()
+        except ImportError:pass
 
-    def enqueue(self, row, board_id=1, display_css=''):
+    def audio_buffer(self, buffer):
+        if self.current is None or self.paused:return
+        try:
+            from fusionvrm.media.music_analysis import analyze_pcm
+            fmt=buffer.format()
+            if not buffer.isValid():self.analysis={};return
+            if buffer.isValid():
+                self.analysis=analyze_pcm(bytes(buffer.constData() if hasattr(buffer,'constData') else buffer.data()),fmt.sampleFormat().name,fmt.channelCount(),fmt.sampleRate())
+        except (ValueError,TypeError,AttributeError,RuntimeError,BufferError):self.analysis={}
+
+    def publish_frame(self):
+        if self.current is None:return
+        board=getattr(self.owner,'board',None)
+        if board is None:return
+        try:
+            active=self.playing.is_set() and not self.paused
+            data={'type':'fusionvrm.music','position':max(0,self.player.position())/1000,'duration':max(0,self.player.duration())/1000,'playing':active,'seekable':bool(self.player.isSeekable()),'volume':float(self.output.volume()),'rms':0.,'spectrum':[0.]*32,'waveform':[0.]*64,'analysis_available':False}
+            if active:data.update(self.analysis)
+            board.music_frame(self.current.parent.name,data,board_id=self.current_display['board_id'])
+        except (AttributeError,TypeError,RuntimeError,ValueError):pass
+
+
+    def enqueue(self, row, board_id=1, display_css='', visual_html=None):
         display = display_options(dict(board_id=board_id, display_css=display_css))
         path = Path(row.get('result') or ''); ident = row['id']
         if not (path.is_absolute() and path.name in ('song.flac', 'song.mp3', 'song.wav') and path.parent.name == ident and
                 path.parent.parent.name == 'music' and path.is_file() and not path.is_symlink() and not path.parent.is_symlink()):
             raise ValueError('楽曲ファイルがありません')
+        # A replay without a new design reuses the saved one. Never load symlinks.
+        design=path.with_name('display.json')
+        if visual_html is None and not display_css:
+            try:
+                if design.is_file() and not design.is_symlink() and design.stat().st_size<160*1024:
+                    saved=json.loads(design.read_text(encoding='utf-8'));display=display_options({**saved,'board_id':board_id})
+            except (OSError,ValueError,TypeError):pass
+        elif visual_html is not None:display=display_options({**display,'visual_html':visual_html})
+        if visual_html is not None or display_css:
+            try:
+                from tempfile import NamedTemporaryFile
+                import os
+                with NamedTemporaryFile(mode='w',encoding='utf-8',dir=path.parent,prefix='.display-',delete=False) as f:
+                    temp=f.name;json.dump({k:v for k,v in display.items() if k!='board_id'},f,ensure_ascii=False)
+                os.replace(temp,design)
+            except OSError:pass
         if self.current == path:
             # A play request for the active track can relocate/restyle the page without restarting audio.
             if display != self.current_display:
@@ -64,7 +126,7 @@ class MusicPlayer(QObject):
                 lyrics = str(data.get('lyrics', ''))[:12000]
                 truncated = data.get('truncated') is True
         number = self.current_display['board_id']
-        self.owner.ensure_board().music_html(lyrics_html(title, lyrics, truncated, self.current_display['display_css']), self.current.parent.name, board_id=number)
+        self.owner.ensure_board().music_html(lyrics_html(title, lyrics, truncated, self.current_display['display_css'], self.current_display.get('visual_html','')), self.current.parent.name, board_id=number)
         self.board_tracks[number] = (self.current, dict(self.current_display))
 
     def _publish(self):
@@ -102,6 +164,11 @@ class MusicPlayer(QObject):
         path, display = item
         active = self.current == path and self.current_display['board_id'] == board_id
         queued = path in self.queue and self.queue_display.get(path, {}).get('board_id') == board_id
+        if isinstance(action,str) and action.startswith('seek:'):
+            value=action[5:]
+            if active and value.isascii() and value.isdigit() and len(value)<=7 and self.player.isSeekable():
+                self.analysis={};self.player.setPosition(min(int(value),max(0,self.player.duration())))
+            return
         if action == 'stop':
             if active: self.stop()
             elif queued:
@@ -135,6 +202,7 @@ class MusicPlayer(QObject):
                 except Exception: self.error()
             return
         if busy or not self.queue: return
+        self.analysis={}
         self.current = self.queue.popleft(); self.current_display = self.queue_display.pop(self.current, display_options({})); self.playing.set()
         self.paused = False; self.resume_requested = False
         try:
@@ -156,6 +224,7 @@ class MusicPlayer(QObject):
 
     def finish(self):
         was_playing = self.current is not None
+        self.analysis={}
         self.current = None; self.paused = False; self.resume_requested = False
         try:
             self.player.stop(); self.player.setSource(QUrl())

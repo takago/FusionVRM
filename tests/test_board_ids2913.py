@@ -19,7 +19,8 @@ def test_bad_ids(value):
 def fake_board(n):
     b=SimpleNamespace(board_number=n,revision=0,status='未表示',active=False,desired_visible=False,source_kind='empty',media_type=None,media_id=None,opacity_slider=Mock(),view=Mock())
     b.opacity_slider.value.return_value=100
-    def html(source):
+    def html(source, *, music=False):
+        b.is_music=music
         b.revision+=1;b.status='読込中';b.source_kind='html';b.active=True;b.desired_visible=True;b.content=source
     def hide(**kw):b.active=b.desired_visible=False
     def show(**kw):b.active=b.desired_visible=True
@@ -33,7 +34,7 @@ def test_targeted_pages_finish_independently():
     g.cancel_layer_request=bind('cancel_layer_request')
     run=bind('targeted');loaded=bind('layer_loaded')
     run({'op':'html','html':'two','request':20},2);run({'op':'html','html':'five','request':50},5)
-    assert b.content=='two' and c.content=='five' and a.source_kind=='empty'
+    assert b.content=='two' and c.content=='five' and a.source_kind=='empty' and not b.is_music and not c.is_music
     assert g.layer_requests=={2:(20,1),5:(50,1)}
     run({'op':'html','html':'busy','request':21},2)
     assert send.call_args.kwargs['report']['retryable'] and b.content=='two'
@@ -120,6 +121,7 @@ def test_targeted_music_page_and_control_events():
     b.show_music_controls=Mock(side_effect=controls)
     method('board/browser_process.py','targeted',send=send)(g,{'op':'html','html':'lyrics','music_id':'track','display_seq':42},3)
     b.show_music_controls.assert_called_once_with('track',42)
+    assert b.is_music
     assert a.source_kind==c.source_kind=='empty'
     f=method('board/browser_process.py','music_action',send=send)
     f(g,b,'track',41,'pause');send.assert_not_called()

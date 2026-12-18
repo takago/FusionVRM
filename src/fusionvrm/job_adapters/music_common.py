@@ -33,7 +33,11 @@ def publish_download(manager,j,cfg,fetch, *, default_title="外部楽曲", style
         if style is not None:
             metadata['style'] = style
         (stage / 'song.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding='utf-8')
-        artifacts = [{'role': 'music', 'path': str(final / name), 'mime_type': mime},
+        from fusionvrm.media.music_display import display_options
+        display=display_options(j.private.get('display',{}))
+        if display.get('display_css') or 'visual_html' in display:
+            (stage/'display.json').write_text(json.dumps({k:v for k,v in display.items() if k!='board_id'},ensure_ascii=False),encoding='utf-8')
+        artifacts = [{'role': 'music' , 'path': str(final / name), 'mime_type': mime},
                      {'role': 'metadata', 'path': str(final / 'song.json'), 'mime_type': 'application/json'}]
         result = {'artifacts': artifacts, **metadata}
         def commit():
