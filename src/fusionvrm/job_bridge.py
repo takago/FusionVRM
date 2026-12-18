@@ -51,7 +51,7 @@ class TaskManager:
         self._policies = register_builtin(self, self.engine) if self.temp else {}
 
     def _disable_generation(self, message):
-        self.cfg.update(enabled=False, music_enabled=False, music_external_enabled=False)
+        self.cfg.update(enabled=False, music_external_enabled=False)
         self.cfg_error = message
 
     def register_motion(self, tm):
@@ -103,7 +103,7 @@ class TaskManager:
         return self.engine.is_current(ident, group)
 
     def configure(self, raw, llm=None):
-        if self.temp_error and isinstance(raw, dict) and (raw.get('enabled') or raw.get('music_enabled') or raw.get('music_external_enabled')):
+        if self.temp_error and isinstance(raw, dict) and (raw.get('enabled') or raw.get('music_external_enabled')):
             raise MediaError(self.temp_error)
         cfg = settings(raw, llm)
         validate(cfg)

@@ -11,7 +11,7 @@ class SubmissionPolicy:
 def register_builtin(bridge, jobs):
     from .image import ImageAdapter
     from .video import VideoAdapter
-    from .music import register_music
+    from .music_download import register_music
 
     jobs.add_lane('media', 4, lambda: max(1, min(4, int(bridge.cfg['parallel']))))
     policy = SubmissionPolicy('timeout', track_media=True)
@@ -20,7 +20,6 @@ def register_builtin(bridge, jobs):
         for name in adapter.register(jobs):
             policies[name] = policy
     register_music(bridge, jobs)
-    policies['music'] = SubmissionPolicy('music_timeout')
     policies['music_mcp'] = SubmissionPolicy('music_timeout')
     policies['music_download'] = SubmissionPolicy('music_timeout')
     return policies

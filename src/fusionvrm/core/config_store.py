@@ -58,13 +58,11 @@ def remove_retired_settings(raw):
         if key.startswith('proactive'):
             rt.pop(key); changed = True
     media = raw.get('media', {})
-    if 'music_mcp_url' in media:
-        media.pop('music_mcp_url'); changed = True
-        if not media.get('music_base_url'):
-            media['music_enabled'] = False
-            media['music_api_key'] = ''
-    for key in ('music_demucs_python', 'notify'):
-        if key in media: media.pop(key); changed = True
+    if isinstance(media, dict):
+        # Retired credentials must never be reused or enable external downloads.
+        for key in ('music_mcp_url', 'music_enabled', 'music_base_url', 'music_api_key', 'music_cot', 'music_demucs_python', 'notify'):
+            if key in media:
+                media.pop(key); changed = True
     return changed
 
 

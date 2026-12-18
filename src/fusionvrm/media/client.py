@@ -30,12 +30,14 @@ MAX_REDIRECTS = 5
 from asyncjob import Cancelled, JobError
 class MediaError(JobError): pass
 
-DEFAULTS = dict(enabled=False, base_url='', api_key='', image_model='', edit_model='', video_model='', image_size='1024x1024', video_size='', video_seconds='', timeout=900, parallel=1, output_dir='', notify=True, auto_show=True, gpu=True, multiple_edits=False, result_origins='', prompt_presets={}, image_guide='', edit_guide='', video_guide='', i2v_guide='', music_enabled=False, music_external_enabled=False, music_base_url='http://127.0.0.1:48002/v1', music_api_key='', music_timeout=1200, music_cot='full', music_auto_play=True, external_mcp_servers=[])
+DEFAULTS = dict(enabled=False, base_url='', api_key='', image_model='', edit_model='', video_model='', image_size='1024x1024', video_size='', video_seconds='', timeout=900, parallel=1, output_dir='', notify=True, auto_show=True, gpu=True, multiple_edits=False, result_origins='', prompt_presets={}, image_guide='', edit_guide='', video_guide='', i2v_guide='', music_external_enabled=False, music_timeout=1200, music_auto_play=True, external_mcp_servers=[])
 
 def settings(raw, llm=None):
     if raw is not None and not isinstance(raw,dict):raise MediaError('画像・動画設定はJSONオブジェクトで指定してください')
     if llm is not None and not isinstance(llm,dict):raise MediaError('LLM設定が不正です')
     cfg = {**DEFAULTS, **(raw or {})}
+    for k in ('music_enabled', 'music_base_url', 'music_api_key', 'music_cot', 'music_mcp_url', 'music_demucs_python'):
+        cfg.pop(k, None)
     cfg['notify'] = True
     llm = llm or {}
     for k in DEFAULTS:
@@ -71,9 +73,8 @@ def validate(cfg):
         except ValueError:raise MediaError('結果URLの許可先が不正です') from None
         if port==0 or p.scheme not in ('http','https') or not p.hostname or p.username or p.password or p.query or p.fragment or p.path not in ('','/'):
             raise MediaError('結果URLの許可先は http(s)://host:port の形式で指定してください')
-    from fusionvrm.job_adapters.music import validate_config
-    try:validate_config(cfg)
-    except JobError as e:raise MediaError(str(e)) from None
+    if type(cfg['music_timeout']) is not int or not 30 <= cfg['music_timeout'] <= 7200:
+        raise MediaError('音楽生成・取得タイムアウトが不正です')
     return cfg
 
 def origin(url):

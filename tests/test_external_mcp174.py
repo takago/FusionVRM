@@ -35,5 +35,14 @@ def test_legacy_proactive_keys_are_removed(tmp_path):
     assert initialize_config(path)
     data=read_gui_config(path)
     assert data['realtime']=={'api_key':'keep'}
-    assert data['media']=={'music_enabled':False,'music_api_key':''}
+    assert data['media']=={}
+    assert not initialize_config(path)
+
+
+def test_retired_music_settings_preserve_external_servers(tmp_path):
+    path=tmp_path/'config.json'
+    external=[{'id':'music','url':'https://music.test/mcp','api_key':'keep'}]
+    path.write_text(json.dumps({'unified_config_version':1,'media':{'music_enabled':True,'music_base_url':'http://old.test/v1','music_api_key':'discard','music_cot':'full','music_external_enabled':False,'external_mcp_servers':external,'music_timeout':60,'image_model':'keep'}}))
+    assert initialize_config(path)
+    assert read_gui_config(path)['media']=={'music_external_enabled':False,'external_mcp_servers':external,'music_timeout':60,'image_model':'keep'}
     assert not initialize_config(path)

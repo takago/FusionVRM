@@ -64,3 +64,20 @@ def test_completion_routes_to_existing_player(tmp_path):
     w,row,event,router,outbox=window(tmp_path,'music_download',context={'action':'play_music','board_id':2})
     router.dispatch(event)
     w.on_music_request.assert_called_once_with({'action':'play','id':'test','board_id':2})
+
+
+def test_old_saved_song_still_playable(tmp_path):
+    path=tmp_path/'generated'/'music'/'old-song'/'song.flac'
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'fLaCmock')
+    path.with_name('song.json').write_text(json.dumps({'title':'旧楽曲','lyrics':'歌詞'}))
+    history=tmp_path/'tasks'/'history-old.json'
+    history.parent.mkdir()
+    row={'id':'old-song','kind':'music','title':'音楽生成','song_title':'旧楽曲','state':'completed','stage':'完了','created':1,'result':str(path)}
+    history.write_text(json.dumps([row]))
+    m=TaskManager(tmp_path,{'music_external_enabled':True})
+    try:
+        control=Mock();tools=MediaTools(m,Mock(),control)
+        assert tools.execute('play_music',{'task_id':'old-song'})['ok']
+        control.assert_called_once_with({'action':'play','id':'old-song','board_id':1,'display_css':''})
+    finally:m.close()

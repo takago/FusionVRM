@@ -1,11 +1,8 @@
-import json
 import threading
 import time
 from pathlib import Path
-import httpx
 import pytest
 from asyncjob import AsyncJobManager, JobError
-from fusionvrm.job_adapters import music
 from fusionvrm.job_bridge import TaskManager
 from fusionvrm.media.tools import MediaTools
 
@@ -49,39 +46,16 @@ def test_replace_and_ignore_late_result():
     finally:release.set();assert m.close()
 
 
-@pytest.mark.parametrize('scenario',['success','truncated','wrong_id','bad_audio','cancel','failure'])
-def test_yue2_turbo_mock(tmp_path, monkeypatch, scenario):
-    calls=[];job='b'*32;host='http://gateway.test:18765';submitted=threading.Event()
-    async def handler(req):
-        assert req.headers['authorization']=='Bearer local-key'
-        path=req.url.path;calls.append((req.method,path))
-        if req.method=='POST' and path=='/v1/jobs':
-            assert json.loads(await req.aread())=={'lyrics':'春の風','style':'Japanese pop','cot':'full','n':1}
-            submitted.set();return httpx.Response(202,json={'id':job,'status':'queued'})
-        if path==f'/v1/jobs/{job}/cancel':return httpx.Response(200,json={'id':job,'status':'cancelled'})
-        if path==f'/v1/jobs/{job}':
-            status={'truncated':'truncated','failure':'failed'}.get(scenario,'succeeded')
-            return httpx.Response(200,json={'id':'wrong' if scenario=='wrong_id' else job,'status':status,'result':{'audio_url':'http://untrusted.test/song'}})
-        if path==f'/v1/jobs/{job}/audio':
-            return httpx.Response(200,content=b'bad!' if scenario=='bad_audio' else b'fLaCmock')
-        raise AssertionError(path)
-    monkeypatch.setattr(music,'client_for',lambda url,timeout:httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    m=TaskManager(tmp_path,{'enabled':False,'music_enabled':True,'music_base_url':host+'/v1','music_api_key':'local-key','music_timeout':30})
-    events=[];m.subscribe(events.append)
+def test_retired_music_executor_not_available(tmp_path):
+    m=TaskManager(tmp_path,{'music_enabled':True,'music_base_url':'http://old.test/v1','music_api_key':'old','music_cot':'full','music_external_enabled':True})
     try:
+        assert {'music_mcp','music_download'} <= set(m.executor_names())
+        assert 'music' not in m.executor_names()
+        assert not {'music_enabled','music_base_url','music_api_key','music_cot'} & m.cfg.keys()
         tools=MediaTools(m,lambda x:None)
-        assert 'generate_music' in {x['name'] for x in tools.definitions()}
-        r=tools.execute('generate_music',{'title':'春','lyrics':'春の風','direction':'Japanese pop','autoplay':False});assert r['ok'],r
-        if scenario=='cancel':assert submitted.wait(2);m.cancel(r['task_id'])
-        row=wait(m,r['task_id']);assert row['state']=={'success':'completed','truncated':'completed','wrong_id':'failed','bad_audio':'failed','cancel':'cancelled','failure':'failed'}[scenario],row
-        if scenario in ('success','truncated'):
-            assert Path(row['result']).read_bytes()==b'fLaCmock'
-            metadata=json.loads(Path(row['result']).with_name('song.json').read_text())
-            assert metadata['title']=='春' and metadata['lyrics']=='春の風' and metadata['truncated']==(scenario=='truncated')
-            assert events[-1]['result']['artifacts'][0]['role']=='music'
-            assert events[-1]['context']['action']=='none'
-            assert 'local-key' not in m.history.read_text()
-        if scenario=='cancel':assert ('POST',f'/v1/jobs/{job}/cancel') in calls
+        assert 'generate_music' not in {x['name'] for x in tools.definitions()}
+        assert not tools.execute('generate_music',{})['ok']
+        with pytest.raises(JobError):m.submit_job({'executor':'music','arguments':{}})
     finally:m.close()
 
 

@@ -16,20 +16,16 @@ class MediaTools:
     def definitions(self):
         cfg=self.manager.cfg
         common=[]
-        if cfg.get('enabled') or cfg.get('music_enabled') or cfg.get('music_external_enabled') or 'motion' in self.manager.executor_names():
+        if cfg.get('enabled') or cfg.get('music_external_enabled') or 'motion' in self.manager.executor_names():
             common.extend([definition('get_task_status','Check a particular asynchronous job by ID, only when asked. Do not poll automatically.',{'task_id':ID},['task_id']),
                 definition('list_tasks','List recent jobs and their states. Do not invent progress.',{}),
                 definition('cancel_task','Stop a requested local job. Remote generation may continue.',{'task_id':ID},['task_id'])])
-        if cfg.get('music_enabled'):
-            common.extend([definition('generate_music','Create an original song only on explicit request to sing or make music (not lyrics-only). Write original lyrics with [Verse], [Chorus], etc.; use natural Japanese by default. Provide title and direction (style, instruments, vocals). Set autoplay=true when asked to sing/play, false when only asked to create. Song length is determined by lyrics; do not promise exact duration. Returns queued task ID. Do not poll or duplicate.',{'title':{'type':'string','maxLength':200},'lyrics':{'type':'string','maxLength':12000},'direction':{'type':'string','minLength':1,'maxLength':2000},'autoplay':{'type':'boolean'},**DISPLAY_PROPERTIES},['title','lyrics','direction','autoplay'])])
-        if cfg.get('music_enabled') or cfg.get('music_external_enabled'):
+        if cfg.get('music_external_enabled'):
             props={'task_id':ID,**DISPLAY_PROPERTIES}
             desc='Play an already completed local music task by its actual task ID. Do not generate again. Choose board_id and display_css when requested.'
-            required=['task_id']
-            if cfg.get('music_external_enabled'):
-                props.update(url={'type':'string','maxLength':16384,'description':'Exact complete HTTP(S) audio URL from a successful external tool result, including all signature parameters. Never invent or modify the URL.'},title={'type':'string','maxLength':200},lyrics={'type':'string','maxLength':12000})
-                desc+=' For music created by an external MCP tool, call with url (not the remote job ID), title and lyrics when available. FusionVRM downloads and saves the audio asynchronously and plays the local file after completion. Do not use an HTML audio tag or board URL instead. Supply exactly one of task_id or url. Only fetch on user request to play; do not poll or duplicate.'
-                required=[]
+            props.update(url={'type':'string','maxLength':16384,'description':'Exact complete HTTP(S) audio URL from a successful external tool result, including all signature parameters. Never invent or modify the URL.'},title={'type':'string','maxLength':200},lyrics={'type':'string','maxLength':12000})
+            desc+=' For music created by an external MCP tool, call with url (not the remote job ID), title and lyrics when available. FusionVRM downloads and saves the audio asynchronously and plays the local file after completion. Do not use an HTML audio tag or board URL instead. Supply exactly one of task_id or url. Only fetch on user request to play; do not poll or duplicate.'
+            required=[]
             common.extend([definition('play_music',desc,props,required),
                 definition('stop_music','Stop current and queued playback (does not cancel generation). Use when the user asks to stop the song.',{}),
                 definition('pause_music','Pause the current song, preserving its position. Use when the user asks to pause the song.',{}),
@@ -56,18 +52,12 @@ class MediaTools:
             if name=='list_tasks':return {'ok':True,'tasks':[m.status(r['id']) for r in m.history_rows()[:30]]}
             if name=='get_task_status':return {'ok':True,'task':m.status(args['task_id'])}
             if name=='cancel_task':return {'ok':m.cancel(args['task_id']),'message':'ローカル中止要求．サーバ側は継続する場合があります．'}
-            if name=='generate_music':
-                if not m.cfg.get('music_enabled'):raise MediaError('音楽生成が無効です')
-                display=display_options(args)
-                row=m.submit_job({'executor':'music','arguments':{k:v for k,v in args.items() if k not in DISPLAY_PROPERTIES},'options':{'timeout':m.cfg['music_timeout']},'context':{'action':'play_music' if args.get('autoplay',m.cfg['music_auto_play']) else 'none','announce':m.cfg['notify'],**display}})
-                return {'ok':True,'task_id':row['id'],'status':'queued','message':'楽曲生成を受け付けました．完成時に通知します．'}
             if name in ('play_music','stop_music','pause_music','resume_music'):
                 if not self.music_control:raise MediaError('音楽再生が利用できません')
-                if not (m.cfg.get('music_enabled') or m.cfg.get('music_external_enabled')):raise MediaError('音楽機能が無効です')
+                if not m.cfg.get('music_external_enabled'):raise MediaError('音楽機能が無効です')
                 if name=='play_music':
                     display=display_options(args)
                     if 'url' in args:
-                        if not m.cfg.get('music_external_enabled'):raise MediaError('外部音源の取得が無効です')
                         if 'task_id' in args:raise MediaError('task_id と url はどちらか一方を指定してください')
                         row=m.download_music(args['url'],title=args.get('title','外部楽曲'),lyrics=args.get('lyrics',''),display=display)
                         return {'ok':True,'task_id':row['id'],'status':'queued','message':'音源のダウンロードを受け付けました．保存後にローカル再生します．'}

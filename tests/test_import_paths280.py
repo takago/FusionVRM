@@ -2,7 +2,7 @@
 import importlib.util
 
 from asyncjob import AsyncJobManager
-from fusionvrm.job_adapters import motion, music
+from fusionvrm.job_adapters import motion, music_download
 from fusionvrm.job_bridge import TaskManager
 from fusionvrm.media.workspace import session_temp
 from fusionvrm.core.config_store import write_config, read_config, motion_config
@@ -15,7 +15,8 @@ def test_canonical_import_paths():
     assert TaskManager.__module__ == 'fusionvrm.job_bridge'
     assert session_temp.__module__ == 'fusionvrm.media.workspace'
     assert motion.__name__ == 'fusionvrm.job_adapters.motion'
-    assert music.__name__ == 'fusionvrm.job_adapters.music'
+    assert music_download.__name__ == 'fusionvrm.job_adapters.music_download'
+    assert importlib.util.find_spec('fusionvrm.job_adapters.music') is None
     for function in (write_config, read_config, motion_config):
         assert function.__module__ == 'fusionvrm.core.config_store'
 

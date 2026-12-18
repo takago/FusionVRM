@@ -5,7 +5,7 @@ from asyncjob import JobError, Prepared
 from fusionvrm.mcp.external import call_remote, server_settings
 from fusionvrm.media.client import download_result, result_url
 from .io import watch
-from .music import publish_download
+from .music_common import publish_download
 
 
 def prepare(bridge, request, private):

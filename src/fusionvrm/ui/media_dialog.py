@@ -15,21 +15,20 @@ class MediaSettings(QDialog):
         super().__init__(owner);self.owner=owner;self.setWindowTitle('生成・非同期処理設定');self.resize(640,560)
         root=QVBoxLayout(self);scroll=QScrollArea(self);scroll.setWidgetResizable(True);body=QWidget();form=QFormLayout(body);scroll.setWidget(body);root.addWidget(scroll,1);self.fields={}
         stored=owner.config.get('media',{});raw={k:stored[k] if isinstance(stored,dict) and k in stored and type(stored[k]) is type(v) else v for k,v in DEFAULTS.items()}
-        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('auto_show','完成したメディアをボードに表示'),('music_enabled','内蔵音楽生成（YuE2互換API）を有効にする'),('music_external_enabled','外部音源のダウンロード・ローカル再生（MCP等）を有効にする'),('music_base_url','YuE2-Turbo Base URL（/v1まで）'),('music_api_key','YuE2 APIキー'),('music_timeout','音楽生成・取得タイムアウト（秒）'),('music_cot','YuE2-Turbo CoT'),('music_auto_play','再生指定がない場合の自動再生')]:
+        for k,label in [('enabled','画像・動画生成を有効にする'),('base_url','API Base URL（空欄ならLLM設定）'),('api_key','APIキー（同一URLなら空欄でLLM設定を継承）'),('image_model','画像生成モデル'),('edit_model','画像編集モデル（空欄なら画像生成モデル）'),('video_model','動画生成モデル'),('image_size','画像サイズ'),('video_size','動画サイズ（空欄ならAPI既定）'),('video_seconds','動画秒数（空欄ならAPI既定）'),('timeout','タスクタイムアウト（秒）'),('parallel','同時実行数'),('output_dir','保存フォルダ（空欄なら既定）'),('result_origins','結果URLの許可先を限定（任意・カンマ区切り）'),('gpu','GPUでWebM変換を試す'),('multiple_edits','複数画像編集（APIが image[] に対応する場合）'),('auto_show','完成したメディアをボードに表示'),('music_external_enabled','外部音楽生成・音源の取得とローカル再生（MCP等）'),('music_timeout','音楽生成・取得タイムアウト（秒）'),('music_auto_play','再生指定がない場合の自動再生')]:
             v=raw[k]
             if isinstance(v,bool):w=QCheckBox();w.setChecked(v)
             elif k in ('timeout','parallel','music_timeout'):
                 w=QSpinBox();w.setRange(*( (10,7200) if k=='timeout' else (30,7200) if k=='music_timeout' else (1,4)));w.setValue(int(v))
-            elif k=='music_cot':
-                w=QComboBox();w.addItems(['full','melody','off']);w.setCurrentText(v)
             elif k in ('image_model','edit_model','video_model'):
                 w=QComboBox();w.setEditable(True);w.setCurrentText(str(v))
             else:
                 w=QLineEdit(str(v))
-                if k in ('api_key','music_api_key'):w.setEchoMode(QLineEdit.EchoMode.Password)
+                if k=='api_key':w.setEchoMode(QLineEdit.EchoMode.Password)
                 if k=='output_dir':w.setPlaceholderText(str(owner.media.output_dir()))
                 if k=='result_origins':w.setPlaceholderText('空欄：HTTP(S)結果URLを許可（ローカル等は制限）')
-            self.fields[k]=w;form.addRow(label,w)
+            self.fields[k]=w
+            form.addRow(label,w)
         self.external_servers=list(raw['external_mcp_servers'])
         mcp_manage=QPushButton('外部MCPサーバ管理…');mcp_manage.clicked.connect(self.manage_mcp);form.addRow(mcp_manage)
         self.custom_guides=dict(raw['prompt_presets']);self.guide_fields={}
@@ -40,7 +39,7 @@ class MediaSettings(QDialog):
         row=QHBoxLayout();root.addLayout(row);browse=QPushButton('保存フォルダを選択…');row.addWidget(browse);browse.clicked.connect(self.browse)
         self.fetch=QPushButton('モデル一覧取得');row.addWidget(self.fetch);self.fetch.clicked.connect(self.fetch_models);self.models_received.connect(self.on_models)
         self.fetch_status=QLabel(owner.media.cfg_error or '');self.fetch_status.setWordWrap(True);root.addWidget(self.fetch_status)
-        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．内蔵音楽生成はYuE2互換HTTP APIを使用します．MCP利用時は内蔵音楽生成を無効にし，外部音源の取得・再生を有効にしてください．外部音源の取得先は結果URLの許可先で限定できます．外部音源にAPIキーは送信しません．歌声分離や歌唱モーションは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
+        note=QLabel('生成機能はRealtime ChatのFunction Callingを有効にして再接続すると利用できます．音楽生成は外部MCPサーバ管理で設定できます．外部音源の取得先は結果URLの許可先で限定できます．外部音源にAPIキーは送信しません．歌声分離や歌唱モーションは行いません．参照画像はユーザの指示がある場合だけ送信します．ガイド変更後はRealtime Chatを再接続してください．関連会話の要点と生成プロンプトはローカルのタスク履歴に保存されます．');note.setWordWrap(True);root.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel);root.addWidget(buttons);buttons.accepted.connect(self.save);buttons.rejected.connect(self.reject)
     def manage_mcp(self):
         dialog=ExternalMCPSettings(self,self.external_servers)
@@ -79,7 +78,7 @@ class MediaSettings(QDialog):
         raw=self.values()
         try:
             cfg=validate(settings(raw,self.owner.config.get('llm',self.owner.auto_cfg['llm'])))
-            if self.owner.media.temp_error and (cfg['enabled'] or cfg['music_enabled'] or cfg['music_external_enabled']):raise RuntimeError(self.owner.media.temp_error)
+            if self.owner.media.temp_error and (cfg['enabled'] or cfg['music_external_enabled']):raise RuntimeError(self.owner.media.temp_error)
             self.owner.media.prepare_output(cfg)
             old=self.owner.config.get('media');self.owner.config['media']=raw
             if not self.owner.save_view():
@@ -112,7 +111,7 @@ class ExternalMCPSettings(QDialog):
         from fusionvrm.mcp.external import MUSIC_DEFAULTS,server_settings
         old=self.servers[i] if i>=0 else {}
         d=QDialog(self);d.setWindowTitle('MCPサーバ設定');form=QFormLayout(d);fields={}
-        for k,label,value in [('id','ID','ace-music'),('url','MCP URL',''),('api_key','Bearer APIキー',''),('tools','追加で許可するツール（カンマ区切り）','')]:
+        for k,label,value in [('id','ID',''),('url','MCP URL',''),('api_key','Bearer APIキー',''),('tools','追加で許可するツール（カンマ区切り）','')]:
             v=old.get(k,value);w=QLineEdit(','.join(v) if isinstance(v,list) else v);fields[k]=w;form.addRow(label,w)
             if k=='api_key':w.setEchoMode(QLineEdit.EchoMode.Password)
         enabled=QCheckBox();enabled.setChecked(old.get('enabled',True));form.addRow('有効',enabled)

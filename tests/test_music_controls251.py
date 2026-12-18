@@ -119,7 +119,7 @@ def test_voice_pause_resume_and_stop_do_not_gate_session(music):
 
 def test_music_function_tools_dispatch():
     from fusionvrm.media.tools import MediaTools
-    manager=SimpleNamespace(cfg={'enabled':False,'music_enabled':True})
+    manager=SimpleNamespace(cfg={'enabled':False,'music_external_enabled':True})
     control=Mock();tools=MediaTools(manager,Mock(),control)
     names={t['name'] for t in tools.definitions()}
     for action in ('stop','pause','resume'):
@@ -170,20 +170,19 @@ def test_queue_preserves_display_per_song(music):
 
 def test_display_tool_options_stay_local():
     from fusionvrm.media.tools import MediaTools
-    m=Mock();m.cfg={'enabled':False,'music_enabled':True,'music_timeout':30,'music_auto_play':True,'notify':True}
+    m=Mock();m.cfg={'enabled':False,'music_external_enabled':True,'music_timeout':30,'music_auto_play':True,'notify':True}
     m.executor_names.return_value=[];m.submit_job.return_value={'id':'x'};m.status.return_value={'kind':'music','state':'completed'}
     control=Mock();tools=MediaTools(m,Mock(),control)
-    args=dict(title='x',lyrics='x',direction='pop',autoplay=True,board_id=4,display_css='')
-    assert tools.execute('generate_music',args)['ok']
-    request=m.submit_job.call_args.args[0]
-    assert request['context']['board_id']==4 and request['context']['display_css']==''
-    assert 'board_id' not in request['arguments'] and 'display_css' not in request['arguments']
+    args=dict(url='https://music.test/song.mp3',title='x',lyrics='x',board_id=4,display_css='')
+    m.download_music.return_value={'id':'x'}
+    assert tools.execute('play_music',args)['ok']
+    m.download_music.assert_called_once_with(args['url'],title='x',lyrics='x',display={'board_id':4,'display_css':''})
     assert tools.execute('play_music',dict(task_id='x',board_id=5,display_css='pre{text-align:center}'))['ok']
     control.assert_called_once_with(dict(action='play',id='x',board_id=5,display_css='pre{text-align:center}'))
     for opts in (dict(board_id=6),dict(board_id=True),dict(display_css='arbitrary CSS')):
-        assert not tools.execute('generate_music',args|opts)['ok']
+        assert not tools.execute('play_music',args|opts)['ok']
         assert not tools.execute('play_music',dict(task_id='x')|opts)['ok']
-    assert m.submit_job.call_count==1 and control.call_count==1
+    assert m.download_music.call_count==1 and control.call_count==1
 
 
 def test_proxy_routes_only_matching_layer_music_token():
