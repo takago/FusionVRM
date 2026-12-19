@@ -17,7 +17,7 @@ class IdleReturn:
     """Legacy controller hook names retained while the server owns behavior."""
     def __init__(self, ctl, cfg, clock=time.monotonic):
         self.ctl=ctl;self.cfg=cfg['motion_api'];self.clock=clock
-        self.seq=0;self.active=None;self.future=None;self.temp=None;self.hold_until=0.;self.lock=threading.RLock();self.renderer_revision=None
+        self.seq=0;self.active=None;self.future=None;self.temp=None;self.hold_until=0.;self.lock=threading.RLock();self.renderer_revision=None;self.orphan_since=None;self.recover_after=0.;self.accepted_at=None
 
     def enabled(self):
         return self.cfg.get('enabled') and self.cfg.get('pose_stream',True) and self.cfg.get('pose_recognition',False)
@@ -41,6 +41,21 @@ class IdleReturn:
                 and not c.continuous_motion.running() and not tm.priority_pending() and not tm.busy.locked()
                 and self.clock()>=max(c.manual_until,self.hold_until))
 
+    def stalled_playback(self):
+        """Detect an Engine waiting for an absent clip, not a normal LLM wait."""
+        now=self.clock()
+        info=self.ctl.pose_session.latest_behavior()
+        stalled=(self.mode()=='autonomous' and self.ctl.pose_session.session_id()
+                 and not self.active and self.future is None and self.available()
+                 and isinstance(info,dict) and info.get('stage') in ('playback','prefetched')
+                 and info.get('revision')==self.seq)
+        if not stalled:
+            self.orphan_since=None;return False
+        if self.orphan_since is None:self.orphan_since=now
+        if now-self.orphan_since<5 or now<self.recover_after:return False
+        self.orphan_since=None;self.recover_after=now+20
+        return True
+
     def valid(self, token):
         return token==self.seq and self.available() and self.active is not None and self.ctl.pose_session.session_id()==self.active['session_id'] and self.ctl.engine_renderer_state[2]==self.active.get('renderer_revision')
 
@@ -51,7 +66,7 @@ class IdleReturn:
 
     def finish(self, status):
         if self.active:self.ctl.pose_session.ack_behavior(self.active,status)
-        self.active=None
+        self.active=None;self.accepted_at=None
 
     def motion_done(self, reason):
         self.finish('finished' if reason=='finished' else 'stopped')
@@ -65,11 +80,18 @@ class IdleReturn:
         if self.future and self.future.done():
             try:
                 if not self.future.result().get('ok'):self.finish('rejected')
+                elif self.active:self.accepted_at=self.clock()
             except Exception:self.finish('rejected')
             self.future=None
             if self.temp:self.temp.cleanup();self.temp=None
         if self.active and (self.active['revision']!=self.seq or session.session_id()!=self.active['session_id']):self.finish('stopped')
         available=self.available()
+        # A load succeeded but neither the start nor completion reached Python.
+        # A fresh eligible renderer plus no tracked motion means no clip plays.
+        reported=getattr(self.ctl,'engine_renderer_motion',None)
+        if (self.active and self.future is None and available and self.accepted_at is not None
+                and reported and reported[0]>=self.accepted_at+1 and reported[1] is None):
+            self.finish('stopped')
         session.set_behavior({'type':'behavior_state','mode':self.mode(),'policy':self.cfg.get('behavior_policy',''),'revision':self.seq,'playing_id':self.active['id'] if self.active and self.active.get('revision')==self.seq else None,'busy':not available or self.active is not None or self.future is not None})
         event=session.take_behavior()
         if not event:return

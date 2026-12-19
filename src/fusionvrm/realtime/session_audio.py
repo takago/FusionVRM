@@ -22,12 +22,12 @@ def complete_response(audio, response):
         audio.complete_response(response.get('id'))
 
 
-def interrupt_audio(audio, transport, response_id, log):
+def interrupt_audio(audio, transport, response_id, log, *, send_event=None):
     ok = True
     if audio:
         for event in audio.interrupt(response_id):
             try:
-                transport.send(event)
+                (send_event or transport.send)(event)
                 if event.get('type') == 'conversation.item.truncate':
                     log(f"会話履歴の切り詰め要求：割り込み（未再生部分または生成途中） / "
                         f"item={event['item_id']} / content={event['content_index']} / "

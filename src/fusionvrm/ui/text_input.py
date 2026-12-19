@@ -1,8 +1,9 @@
 """Non-modal text chat, using the same Realtime session as voice conversation."""
+import uuid
 from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent,QSize
 from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QPlainTextEdit,
-    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox,QGridLayout)
+    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox,QGridLayout,QInputDialog)
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
@@ -148,7 +149,7 @@ class Message(QFrame):
 
 class TextInput(QDialog):
     def __init__(self,window):
-        super().__init__(window);self.window=window;self.pending=None;self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.last_revision=None;self.avatar_key=None;self.follow_latest=True
+        super().__init__(window);self.window=window;self.pending={};self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.last_revision=None;self.avatar_key=None;self.follow_latest=True
         self.agent='character';self.drafts={'character':'','director':''}
         self.setWindowTitle('FusionVRM — テキストチャット')
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True);self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
@@ -193,6 +194,10 @@ class TextInput(QDialog):
         for label,callback in (('設定',director.configure),('元に戻す',director.undo),('やり直す',director.redo),('演出停止',director.stop)):
             b=QPushButton(label);b.setAutoDefault(False);b.clicked.connect(callback);dc.addWidget(b)
         presets=QPushButton('プリセット');presets.setAutoDefault(False);presets.clicked.connect(lambda:director.presets(self,presets));dc.addWidget(presets);layout.addWidget(self.director_controls);self.director_controls.hide()
+        self.proposal_controls=QWidget(self.panel);pc=QHBoxLayout(self.proposal_controls);pc.setContentsMargins(0,0,0,0);pc.setSpacing(4)
+        self.propose_button=QPushButton('3案を提案');self.propose_button.setAutoDefault(False);self.propose_button.clicked.connect(self.propose_scene);pc.addWidget(self.propose_button)
+        self.choose_button=QPushButton('演出案を選択');self.choose_button.setAutoDefault(False);self.choose_button.clicked.connect(self.choose_scene);pc.addWidget(self.choose_button)
+        layout.addWidget(self.proposal_controls);self.proposal_controls.hide()
         self.operation_toggle=QPushButton('スタジオ操作設定 ▾');self.operation_toggle.setCheckable(True);self.operation_toggle.setAutoDefault(False);layout.addWidget(self.operation_toggle);self.operation_toggle.hide()
         self.operation_panel=QWidget(self.panel);op_layout=QGridLayout(self.operation_panel);op_layout.setContentsMargins(0,0,0,0);op_layout.setSpacing(4);self.operation_buttons={}
         for i,(key,label) in enumerate((('rotate','視点回転'),('zoom','ズーム'),('pan','視点移動'),('move','キャラ移動'),('touch','タッチ'),('director_camera','Directorカメラ'),('grid','グリッドライン'),('follow','カメラ追従'),('effects_follow','演出追従'))):
@@ -340,26 +345,26 @@ class TextInput(QDialog):
     def switch_agent(self,agent):
         if agent==self.agent:return
         self.drafts[self.agent]=self.entry.toPlainText();self.agent=agent;self.entry.setPlainText(self.drafts[agent]);self.error=''
-        self.director_controls.setVisible(agent=='director');self.operation_toggle.setVisible(agent=='director');self.show_operations(self.operation_toggle.isChecked())
+        self.director_controls.setVisible(agent=='director');self.proposal_controls.setVisible(agent=='director');self.operation_toggle.setVisible(agent=='director');self.show_operations(self.operation_toggle.isChecked())
         self.entry.setPlaceholderText('演出について指示してください…' if agent=='director' else 'メッセージを入力…');self.apply_theme();self.refresh()
 
     def refresh(self):
         if self.agent=='director':
             self.sync_operations()
-            a=self.window.ai_director;reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
+            a=self.window.ai_director;self.propose_button.setEnabled(bool(self.entry.toPlainText().strip()));self.choose_button.setEnabled(not a.pending and bool(a.proposals));reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
             if self.reasoning_preview.isVisible() and self.reasoning_preview.toPlainText()!=reasoning:
                 self.reasoning_preview.setPlainText(reasoning);self.reasoning_preview.verticalScrollBar().setValue(self.reasoning_preview.verticalScrollBar().maximum())
-            self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'演出JSONを生成中（{nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '') + ('\n'+a.cue_status if a.cue_status else '')))
-            self.button.setEnabled(not a.pending and bool(self.entry.toPlainText().strip()));self.stop_button.setEnabled(bool(a.pending));self.entry.setReadOnly(False)
+            self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'{"演出案" if a.pending_proposal else "演出JSON"}を生成中（{nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '') + ('\n'+a.cue_status if a.cue_status else '')))
+            self.button.setEnabled(bool(self.entry.toPlainText().strip()));self.stop_button.setEnabled(bool(a.pending));self.entry.setReadOnly(False)
             self.tokens.setText(a.log.token_label());self.clear_button.setEnabled(bool(a.log.entries or a.pending));self.sync_messages(a.log,'AI Director',('director',));return
         self.reasoning_toggle.hide();self.reasoning_preview.hide()
         d=self.window.realtime_dialog;p=active(self.window.config) or {};name=p.get('name','FusionVRM');self.name.setText(name);self.update_avatar(p,name)
-        if self.pending and (not d or d.transport is not self.pending):self.pending=None;self.error='接続が終了しました．入力は保持しています．'
+        self.recover_disconnected(d.transport if d else None)
         connected=bool(d and d.transport and d.ready)
-        playing=bool(d and d.audio and d.audio.state()[0]);busy=bool(d and (d.progress.phase in BUSY_PHASES|{'listen','recognize'} or d.listening or playing or self.pending is not None))
+        playing=bool(d and d.audio and d.audio.state()[0]);busy=bool(d and (d.progress.phase in BUSY_PHASES|{'listen','recognize'} or d.listening or playing or self.pending))
         ready=bool(connected and d.progress.phase not in BUSY_PHASES and not playing)
-        self.button.setEnabled(ready and self.pending is None and bool(self.entry.toPlainText().strip()))
-        self.stop_button.setEnabled(bool(connected and (busy or self.error.startswith('未送信'))));self.entry.setReadOnly(self.pending is not None)
+        self.button.setEnabled(connected and bool(self.entry.toPlainText().strip()))
+        self.stop_button.setEnabled(bool(connected and (busy or self.error.startswith('未送信'))));self.entry.setReadOnly(False)
         status='送信処理中' if self.pending else ('音声で回答中' if playing else d.status.text() if d and d.transport and not ready else '入力できます' if ready else 'リアルタイムチャットを開始してください')
         self.status.setText(self.error or status)
         log = d.log if d else None
@@ -378,7 +383,7 @@ class TextInput(QDialog):
             return
         if QMessageBox.question(self, '会話をクリア', '現在の会話履歴を消去します．応答・音声再生は停止し，接続中の場合は新しいセッションを開始します．よろしいですか？') != QMessageBox.StandardButton.Yes:
             return
-        self.pending = None
+        self.pending.clear()
         self.error = ''
         if not d.clear_conversation():
             self.error = d.status.text()
@@ -390,31 +395,69 @@ class TextInput(QDialog):
         if d and d.transport:
             d.cancel_response()
 
+    def propose_scene(self):
+        text=self.entry.toPlainText().strip()
+        if self.agent!='director' or not text:return
+        self.error=''
+        try:self.window.ai_director.submit(text,propose=True,replace=True);self.entry.clear()
+        except Exception as exc:self.error=str(exc)
+        self.refresh()
+
+    def choose_scene(self):
+        a=self.window.ai_director
+        if self.agent!='director' or a.pending or not a.proposals:return
+        proposals=a.proposals
+        labels=[f'{i+1}．{p["title"]}' for i,p in enumerate(proposals)]
+        choice,ok=QInputDialog.getItem(self,'演出案の選択','チャットに提示された演出案を選んでください．',labels,0,False)
+        if not ok or a.proposals is not proposals:return
+        self.error=''
+        try:a.choose_proposal(labels.index(choice))
+        except Exception as exc:self.error=str(exc)
+        self.refresh()
+
     def submit(self):
         self.error='';self.refresh();text=self.entry.toPlainText().strip()
         if not self.button.isEnabled() or not text:return
         if self.agent=='director':
-            try:self.window.ai_director.submit(text);self.entry.clear();self.refresh()
+            try:self.window.ai_director.submit(text,replace=True);self.entry.clear();self.refresh()
             except Exception as exc:self.error=str(exc);self.refresh()
             return
         d=self.window.realtime_dialog
+        ident=uuid.uuid4().hex
         try:
-            self.pending=d.transport
-            self.pending.send({'type':'local.text_turn','text':text})
+            transport=d.transport
+            self.pending[ident]=(transport,text)
+            transport.send({'type':'local.text_turn','text':text,'replace':True,'request_id':ident})
+            # Clear only the submitted draft. A later ACK must not erase new input.
+            self.entry.clear();self.drafts['character']=''
             self.refresh();self.scroll_latest()
         except Exception as exc:
-            self.pending=None
+            self.pending.pop(ident,None)
             self.error='送信失敗：'+str(exc);self.refresh()
-    def result(self,transport,accepted,reason=""):
-        if transport is not self.pending:return
-        self.pending=None
-        if accepted:
-            self.error='';self.drafts['character']=''
-            if self.agent=='character':self.entry.clear()
-        else:
+
+    def restore_character_text(self,text):
+        current=self.entry.toPlainText() if self.agent=='character' else self.drafts['character']
+        restored=text+'\n'+current if current else text
+        self.drafts['character']=restored
+        if self.agent=='character':self.entry.setPlainText(restored)
+
+    def recover_disconnected(self,transport):
+        lost=[ident for ident,(owner,_) in self.pending.items() if owner is not transport]
+        if not lost:return
+        texts=[self.pending.pop(ident)[1] for ident in lost]
+        self.error='接続が終了しました．受付未確認の入力を保持しています．'
+        self.restore_character_text('\n'.join(texts))
+
+    def result(self,transport,accepted,reason="",request_id=None):
+        pending=self.pending.get(request_id)
+        if not pending or pending[0] is not transport:return
+        _,text=self.pending.pop(request_id)
+        if not accepted:
             labels={'voice_cleanup_pending':'音声認識の取り消し待ち','voice_input_pending':'音声入力待ち',
                     'response_active':'応答生成中','response_requested':'応答開始待ち','interrupt_pending':'中断処理中',
                     'tool_active':'ツール実行中','audio_turn_pending':'音声応答開始待ち','camera_active':'カメラ処理中',
-                    'audio_playing':'音声再生中','session_not_ready':'接続準備中','empty':'入力なし'}
+                    'audio_playing':'音声再生中','session_not_ready':'接続準備中','empty':'入力なし',
+                    'interrupt_timeout':'中断を確認できませんでした（必要なら再接続）'}
             self.error='未送信：'+labels.get(reason,'通信処理中')+'．再度送信してください．'
+            self.restore_character_text(text)
         self.refresh()

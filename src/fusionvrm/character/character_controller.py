@@ -248,6 +248,12 @@ class Controller(QObject):
         if event=='pose_wire':
             if getattr(self,'pose_session',None):self.pose_session.publish(d['frame'])
             self.engine_renderer_state=(time.monotonic(),d.get('eligible',False),d.get('revision'))
+            # Recover an exact completion if the standalone WebChannel event
+            # was missed. Never infer completion of another/newer motion.
+            if 'motion_id' in d:self.engine_renderer_motion=(time.monotonic(),d['motion_id'])
+            done=d.get('last_motion_done')
+            if isinstance(done,dict) and done.get('motion_id') and done['motion_id']==self.snapshot().get('motion_id'):
+                self.report(json.dumps({'event':'motion_done','motion_id':done['motion_id'],'reason':done.get('reason','stopped')}))
             return
         if event=='performance':
             print('[PERF] '+json.dumps({k:v for k,v in d.items() if k!='event'},ensure_ascii=True),flush=True)

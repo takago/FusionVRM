@@ -30,7 +30,7 @@ class DirectorError(JobError):
     """Credential-free error suitable for job history and the chat UI."""
 
 
-def parse_response(data, current):
+def _response_object(data, required):
     try:
         choice=json.loads(data)['choices'][0]
         content=choice['message']['content']
@@ -52,9 +52,14 @@ def parse_response(data, current):
         for match in list(re.finditer(r'\{',content))[:128]:
             try:candidate,_=decoder.raw_decode(content,match.start())
             except ValueError:continue
-            if isinstance(candidate,dict) and 'reply' in candidate and 'scene' in candidate:
+            if isinstance(candidate,dict) and required<=candidate.keys():
                 result=candidate;break
         if result is None:raise DirectorError('LLMの本文に有効な演出JSONがありません．') from None
+    return result
+
+
+def parse_response(data, current):
+    result=_response_object(data, {'reply','scene'})
     if not isinstance(result,dict) or not {'reply','scene'}<=result.keys() or not isinstance(result['reply'],str) or len(result['reply'])>4000:
         raise DirectorError('演出JSONにはreplyとsceneが必要です．')
     try:scene=None if result['scene'] is None else validate_scene(result['scene'],current)
@@ -63,6 +68,27 @@ def parse_response(data, current):
         detail = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r'[A-Za-z0-9 .,:_\-/]+', str(exc)) and str(exc).startswith(('Expected ', 'Unknown ', 'Invalid ', 'SVG ', 'Particle ', 'Autonomous ', 'Timeline ', 'At most ', 'Studio ', 'Canonical ')) else 'Invalid scene value'
         raise DirectorError('演出JSONがスタジオ仕様に適合しません：'+detail[:180]) from None
     return {'reply':result['reply'],'scene':scene}
+
+
+PROPOSAL_SYSTEM = """You are FusionVRM AI Director. Propose exactly three distinct, feasible scene concepts in the user's language, based on the request, current scene and music context. Include atmosphere, lighting, particles, camera and character action where appropriate. Do not generate scene JSON, SVG, or execute anything yet. Return only {"proposals":[{"title":"short title","description":"concise scene concept"}, ...]} with three entries. Titles must be unique and at most 80 characters; descriptions at most 600 characters. A selected concept will be developed in a separate request."""
+
+
+def parse_proposals(data):
+    result=_response_object(data, {'proposals'})
+    items=result.get('proposals') if isinstance(result,dict) else None
+    if not isinstance(items,list) or len(items)!=3:
+        raise DirectorError('演出案は3件必要です．')
+    proposals=[]
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'title','description'}:
+            raise DirectorError('演出案の形式が不正です．')
+        title,description=item['title'],item['description']
+        if not isinstance(title,str) or not isinstance(description,str):raise DirectorError('演出案の形式が不正です．')
+        title,description=title.strip(),description.strip()
+        if not 0<len(title)<=80 or not 0<len(description)<=600 or any(x['title']==title for x in proposals):
+            raise DirectorError('演出案の長さまたはタイトルが不正です．')
+        proposals.append({'title':title,'description':description})
+    return {'proposals':proposals}
 
 
 class DirectorProgress:
@@ -83,11 +109,13 @@ class DirectorProgress:
             return self.reasoning, self.reasoning_chars, self.content_chars
 
 
-def request_director(config, prompt, current, history=(), music=None, timeout=300, check=None, preview=None):
+def request_director(config, prompt, current, history=(), music=None, timeout=300, check=None, preview=None, propose=False, selected=None):
     config=director_config(config)
-    messages=[{'role':'system','content':SYSTEM}]
+    messages=[{'role':'system','content':PROPOSAL_SYSTEM if propose else SYSTEM}]
     messages.extend({'role':r,'content':s[:4000]} for r,s in list(history)[-16:] if r in ('user','assistant'))
-    messages.append({'role':'user','content':json.dumps({'request':prompt,'current_scene':current,'music':music},ensure_ascii=False)})
+    context={'request':prompt,'current_scene':current,'music':music}
+    if selected is not None:context.update(selected_proposal=selected,instruction='Develop the selected proposal into the scene JSON, preserving the original request.')
+    messages.append({'role':'user','content':json.dumps(context,ensure_ascii=False)})
     payload={'model':config['model'],'messages':messages,'stream':True,'temperature':.5}
     if config['reasoning_effort']!='auto':payload['reasoning_effort']=config['reasoning_effort']
     headers={'Content-Type':'application/json','Accept':'text/event-stream, application/json'}
@@ -107,12 +135,15 @@ def request_director(config, prompt, current, history=(), music=None, timeout=30
         detail=match[1] if match else 'HTTP接続失敗'
         raise DirectorError(f'接続エラー（{detail}）．URL・TLS証明書・ネットワークを確認してください．') from None
     if len(data)>512*1024:raise DirectorError('API応答が大きすぎます．')
-    return parse_response(data,current)
+    return parse_proposals(data) if propose else parse_response(data,current)
 
 
 def register_director(jobs):
     def prepare(request, private):
-        if not isinstance(private,dict) or set(private)-{'config','prompt','current','history','music','preview'} or not {'config','prompt','current','history','music'}<=set(private):raise JobError('Director request invalid')
+        if not isinstance(private,dict) or set(private)-{'config','prompt','current','history','music','preview','propose','selected'} or not {'config','prompt','current','history','music'}<=set(private):raise JobError('Director request invalid')
+        if type(private.get('propose',False)) is not bool:raise JobError('Director request invalid')
+        selected=private.get('selected')
+        if selected is not None and (private.get('propose') or not isinstance(selected,dict) or set(selected)!={'title','description'} or not isinstance(selected['title'],str) or not isinstance(selected['description'],str) or not 0<len(selected['title'])<=80 or not 0<len(selected['description'])<=600):raise JobError('Director proposal invalid')
         director_config(private['config'])
         if not isinstance(private['prompt'],str) or not 0<len(private['prompt'])<=8000:raise JobError('Director prompt invalid')
         return Prepared(private)

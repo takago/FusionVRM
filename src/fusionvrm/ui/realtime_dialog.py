@@ -125,6 +125,7 @@ class RealtimeDialog(QDialog):
             # output; the PC monitor reference already includes it when enabled.
             audio=self.audio
             transport.playback_state=lambda:(audio.state()[0],transport.ui_notice_ready)
+            transport.text_interrupt_ack=True
             transport.music_playing=self.window.music_player.playing.is_set
             transport.ui_notice_ready=False
             self.capture_worker=ChatCapture(self.audio,self.isolation,transport,not cfg['aec'] and cfg['mute_playback']);self.mic_muted=mic_muted;self.notice_playback=False;self.notice_received_at=0.;self.notice_priority='';
@@ -137,12 +138,12 @@ class RealtimeDialog(QDialog):
     def clear_audio(self):
         self.was_playing=False;self.ctl.local_mouth(0)
         if self.audio:self.audio.clear()
-    def interrupt_audio(self, t):
+    def interrupt_audio(self, t, *, send_event=None):
         self.preamble.clear()
         self.was_playing = False
         self.ctl.local_mouth(0)
         return session_audio.interrupt_audio(self.audio, t, self.response,
-                                             self.system_log.appendPlainText)
+                                             self.system_log.appendPlainText, send_event=send_event)
     def clear_conversation(self):
         """End the old session before opening an independent conversation."""
         old = self.transport
@@ -241,7 +242,7 @@ class RealtimeDialog(QDialog):
                 self.status.setText('応答生成中')
             dialog=getattr(self.window,'text_input',None)
             if not accepted:self.system_log.appendPlainText('テキスト送信保留：'+str(e.get('reason','unknown')))
-            if dialog:dialog.result(t,accepted,e.get('reason',''))
+            if dialog:dialog.result(t,accepted,e.get('reason',''),e.get('request_id'))
             return
         if kind=='local.job_notice_received':
             event=e['event'];self.notice_received_at=time.monotonic();self.notice_priority=event.priority;self.record_notice(f'通知受信 [{event.priority}] {event.source}: {event.message}');return
@@ -253,7 +254,15 @@ class RealtimeDialog(QDialog):
             self.notice_playback=False
             if rid:self.blocked.add(rid)
             if self.response:self.blocked.add(self.response)
-            self.character.boundary();self.interrupt_audio(t);self.progress.clear();self.listening=False;self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice();return
+            self.character.boundary()
+            # A text takeover must send truncations before the new conversation item.
+            gate=e.get('local_text_ack')
+            if gate is not None:
+                self.interrupt_audio(t,send_event=e['local_text_truncations'].append)
+            else:self.interrupt_audio(t)
+            self.progress.clear();self.listening=False;self.response=None;self.response_done=True;self.status.setText('応答の中断要求を処理しました');self.window.show_cancel_notice()
+            if gate is not None:gate.set()
+            return
         if not e.get('local_unrelated_delete') and rid not in self.blocked and not (kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped') and not self.cfg['interrupt'] and self.progress.response):self.progress.event(e)
         if kind=='local.tool_retry':self.status.setText(f"やり直しています（{e.get('attempt',0)}/2）")
         elif kind=='local.tool_failed':self.preamble.clear();self.status.setText('ツール実行失敗')

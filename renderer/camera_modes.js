@@ -46,6 +46,9 @@ export class CameraDirector {
                 fp = new VRMFirstPerson(this.vrm.humanoid, [{type:'auto', meshes}]);
             }
             fp.setup();
+            // First-person setup may create additional skinned meshes. Their
+            // rest-pose bounds are not reliable for arbitrary generated poses.
+            this.vrm.scene.traverse(node => {if(node.isSkinnedMesh)node.frustumCulled=false;});
             this.layers = fp;
         }
         this.mode = mode;

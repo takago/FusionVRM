@@ -479,6 +479,7 @@ class Transport:
                     if rid and rid in done_ids:continue
                     if rid:done_ids.add(rid)
                     if rid in interrupted:
+                        if rid==response_state.current_response:response_state.clear()
                         if unsolicited.notice_response==rid:unsolicited.notice_response=None;self.notice_active=False
                         self.event(self,e)
                         continue
@@ -590,23 +591,63 @@ class Transport:
                     continue
                 if e.get('type')=='local.text_turn':
                     text=e.get('text','').strip()
-                    reason=text_block_reason() or ('empty' if not text else '')
+                    replace=bool(e.get('replace'))
+                    request_id=e.get('request_id')
+                    def result(kind, **data):
+                        self.event(self,{'type':'local.text_'+kind,'request_id':request_id,**data})
+                    reason=('session_not_ready' if not input_state.ready else '') or ('empty' if not text else '') or ('' if replace else text_block_reason())
                     if reason:
                         LOG.add(source,'テキスト送信保留',reason=reason)
-                        self.event(self,{'type':'local.text_rejected','reason':reason})
-                        continue
-                    schedule_cleanup()
-                    if not await wait_cleanup():return
-                    reason=text_block_reason()
-                    if reason:
-                        LOG.add(source,'テキスト送信保留',reason=reason)
-                        self.event(self,{'type':'local.text_rejected','reason':reason})
+                        result('rejected',reason=reason)
                         continue
                     input_state.text_sending=True
                     with self.mic_lock:
                         self.text_audio_gate.set()
                         self.out.discard_audio()
                     try:
+                        if replace:
+                            # Stop local continuation tasks before waiting for the old response.
+                            if camera_state.turn_task and not camera_state.turn_task.done():
+                                camera_state.turn_task.cancel()
+                                await asyncio.gather(camera_state.turn_task,return_exceptions=True)
+                            aborted=await abort_pending()
+                            deadline=time.monotonic()+float(self.cfg.get('text_takeover_timeout',8))
+                            cancelled=set()
+                            # Wait for response.created if response.create is still in flight.
+                            # Never send a new create while a previous response can still arrive.
+                            while response_state.current_response or response_state.continuation_requested:
+                                rid=response_state.current_response
+                                if rid and rid not in cancelled:
+                                    interrupted.add(rid);cancelled.add(rid)
+                                    await ws.send(json.dumps({'type':'response.cancel','response_id':rid}))
+                                if time.monotonic()>=deadline:break
+                                await asyncio.sleep(.01)
+                            if response_state.current_response or response_state.continuation_requested:
+                                result('rejected',reason='interrupt_timeout');continue
+                            # The response may have finished with tool calls during the wait.
+                            aborted=await abort_pending() or aborted
+                            if camera_tasks:
+                                remaining=max(.01,deadline-time.monotonic())
+                                _,pending=await asyncio.wait(list(camera_tasks),timeout=remaining)
+                                if pending:result('rejected',reason='camera_active');continue
+                            if cancelled or aborted or (self.playback_state and self.playback_state()[0]) or self.notice_active:
+                                unsolicited.notice_requested=False;self.notice_active=False;unsolicited.touch_pending=None
+                                event={'type':'local.response_cancelled','response_id':next(iter(cancelled),None)}
+                                if getattr(self,'text_interrupt_ack',False):
+                                    gate=threading.Event();truncations=[]
+                                    event.update(local_text_ack=gate,local_text_truncations=truncations)
+                                    self.event(self,event)
+                                    deadline=time.monotonic()+float(self.cfg.get('text_takeover_timeout',8))
+                                    while not gate.is_set() and time.monotonic()<deadline:await asyncio.sleep(.01)
+                                    if not gate.is_set():result('rejected',reason='interrupt_timeout');continue
+                                    for item in truncations:
+                                        if item.get('item_id') not in touch_items:await ws.send(json.dumps(item))
+                                else:self.event(self,event)
+                        schedule_cleanup()
+                        if not await wait_cleanup():return
+                        reason=text_block_reason()
+                        if replace and reason=='audio_playing' and not getattr(self,'text_interrupt_ack',False):reason=''
+                        if reason:result('rejected',reason=reason);continue
                         takeover=bool(self.cfg.get('client_audio_turns') or activity.user_busy or input_state.voice_id or committed_voice or discard_wait)
                         if takeover:
                             input_state.clearing_voice=True
@@ -626,7 +667,7 @@ class Transport:
                             if reason:
                                 LOG.add(source,'テキスト送信保留',reason=reason)
                                 self.event(self,{'type':'local.input_expired'})
-                                self.event(self,{'type':'local.text_rejected','reason':reason})
+                                result('rejected',reason=reason)
                                 continue
                         else:
                             await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
@@ -635,7 +676,7 @@ class Transport:
                         await ws.send(json.dumps(item))
                         input_state.modality=['audio']
                         camera_state.for_next=False
-                        self.event(self,{'type':'local.text_accepted','text':text})
+                        result('accepted',text=text)
                         await request_response(response)
                     finally:
                         input_state.clearing_voice=False

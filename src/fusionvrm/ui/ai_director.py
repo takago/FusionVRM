@@ -27,9 +27,9 @@ class AIDirector(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window=window;self.log=ConversationLog();self.history=[];self.current=None
-        self.undo_stack=[];self.redo_stack=[];self.pending=None;self.status='待機';self.started=0.;self.preview=DirectorProgress()
+        self.undo_stack=[];self.redo_stack=[];self.pending=None;self.proposals=[];self.proposal_prompt='';self.pending_proposal=False;self.status='待機';self.started=0.;self.preview=DirectorProgress()
         self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.original_motion=None
-        self.last_audio=0.;self.original_camera=None;self.enabled_last=False;self.motion_status=''
+        self.last_audio=0.;self.motion_ended=False;self.motion_fault_since=None;self.original_camera=None;self.enabled_last=False;self.motion_status=''
         self.cue_cursor=CueCursor();self.cue_audio=None;self.cue_status=''
         self.requested.connect(self._remote_request,Qt.ConnectionType.QueuedConnection)
         register_director(window.media.engine)
@@ -117,16 +117,24 @@ class AIDirector(QObject):
             return {'title':str(data.get('title',''))[:200],'lyrics':str(data.get('lyrics',''))[:12000], 'style':str(data.get('style',''))[:2000],'duration':max(0,player.player.duration())/1000}
         except (OSError,ValueError,TypeError,AttributeError):return None
 
-    def submit(self,prompt):
-        if self.pending:raise ValueError('AI Directorは演出を生成中です．停止するか完了後に送信してください．')
+    def submit(self,prompt,*,propose=False,selected=None,replace=False):
+        if self.pending and not replace:raise ValueError('AI Directorは演出を生成中です．停止するか完了後に送信してください．')
         cfg=self.settings();prompt=prompt.strip()
         if not 0<len(prompt)<=8000:raise ValueError('演出指示は1～8000文字です．')
         if not self.window.desktop_stage:raise ValueError('Studio Modeが利用可能な描画環境が必要です．')
+        if self.pending:self.stop_pending()
         self.preview=DirectorProgress()
-        private={'preview':self.preview,'config':cfg,'prompt':prompt,'current':copy.deepcopy(self.current),'history':list(self.history),'music':self.music_context()}
+        private={'preview':self.preview,'config':cfg,'prompt':prompt,'current':copy.deepcopy(self.current),'history':list(self.history),'music':self.music_context(),'propose':propose}
+        if selected is not None:private['selected']=selected
         row=self.window.media._submit({'executor':'director','options':{'timeout':320,'group':'studio_director','policy':'replace'}},private=private)
-        self.pending=row['id'];self.log.append_user(prompt);self.history.append(('user',prompt));self.history=self.history[-16:]
-        self.status='演出を設計中';self.changed.emit();return row['id']
+        self.pending=row['id'];self.pending_proposal=propose;self.proposals=[];self.proposal_prompt=prompt if propose else '';display='選択した演出案：'+selected['title']+'\n'+selected['description'] if selected else prompt;self.log.append_user(display);self.history.append(('user',display));self.history=self.history[-16:]
+        self.status='演出案を考案中' if propose else '演出を設計中';self.changed.emit();return row['id']
+
+    def choose_proposal(self,index):
+        if self.pending or not 0<=index<len(self.proposals):return
+        proposal=self.proposals[index]
+        # Pass the full original request separately from the selected concept.
+        return self.submit(self.proposal_prompt,selected=proposal)
 
     def request_from_chat(self,prompt):
         """Thread-safe handoff from the normal Realtime function caller."""
@@ -141,7 +149,12 @@ class AIDirector(QObject):
     def completed(self,event,row):
         if row['id']!=self.pending:return
         self.pending=None
-        if row['state']=='completed':
+        proposing=self.pending_proposal;self.pending_proposal=False
+        if row['state']=='completed' and proposing:
+            self.proposals=event['result']['proposals'];self.status='演出案を選択してください'
+            reply='演出案を3つ考えました．\n\n'+'\n\n'.join(f'{i+1}．{p["title"]}\n{p["description"]}' for i,p in enumerate(self.proposals))
+            self.history.append(('assistant',reply));self.history=self.history[-16:]
+        elif row['state']=='completed':
             result=event['result'];reply=result['reply']
             if result['scene'] is not None:
                 try:
@@ -159,7 +172,7 @@ class AIDirector(QObject):
         # of those validated scenes.
         self.close_cue_audio();self.cue_cursor=CueCursor();self.cue_status=''
         self.setup_cue_audio(scene)
-        self.restore_motion();self.current=scene;self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.last_audio=0.;self.motion_status=''
+        self.restore_motion(stand=scene is None);self.proposals=[];self.proposal_prompt='';self.motion_ended=False;self.motion_fault_since=None;self.current=scene;self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.last_audio=0.;self.motion_status=''
         if scene is not None and not self.window.walk_mode:self.window.set_walk_mode(True)
         self.sync_renderer();self.status='演出中' if scene is not None else '演出停止'
         if scene is None:self.timer.stop()
@@ -176,12 +189,13 @@ class AIDirector(QObject):
 
     def stop_pending(self):
         if self.pending:
-            ident=self.pending;self.pending=None;self.window.media.cancel(ident);self.status='生成を中止しました';self.log.delta(uuid.uuid4().hex,'演出生成を中止しました．');self.changed.emit()
+            ident=self.pending;self.pending=None;self.pending_proposal=False;self.window.media.cancel(ident);self.status='生成を中止しました';self.log.delta(uuid.uuid4().hex,'演出生成を中止しました．');self.changed.emit()
 
     def stop(self):
-        self.stop_pending()
+        self.stop_pending();self.proposals=[];self.proposal_prompt=''
         if self.current is not None:
             self.undo_stack=(self.undo_stack+[copy.deepcopy(self.current)])[-24:];self.redo_stack=[];self._set(None)
+        else:self.changed.emit()
 
     def undo(self):
         self.stop_pending()
@@ -194,10 +208,18 @@ class AIDirector(QObject):
             self.undo_stack.append(copy.deepcopy(self.current));self._set(self.redo_stack.pop())
 
     def clear(self):
-        self.stop_pending();self.log.clear();self.history=[];self.preview=DirectorProgress();self.changed.emit()
+        self.stop_pending();self.proposals=[];self.proposal_prompt='';self.log.clear();self.history=[];self.preview=DirectorProgress();self.changed.emit()
 
-    def restore_motion(self):
+    def stand_if_owned(self):
+        ctl=self.window.ctl;adapter=getattr(ctl,'idle_return',None)
+        if adapter is None or not self.last_motion or self.last_motion[0] in ('keep','off') or ctl.direct_control:return
+        if (adapter.cfg.get('behavior_mode'),adapter.cfg.get('behavior_policy',''))!=self.last_motion:return
+        # Invalidate in-flight Engine requests; the renderer only resets Engine-owned poses.
+        ctl.invalidate_idle_return();ctl.dispatch.emit({'op':'director_stand'})
+
+    def restore_motion(self,stand=False):
         adapter=getattr(self.window.ctl,'idle_return',None)
+        if stand:self.stand_if_owned()
         if adapter is not None and self.original_motion is not None:
             # Do not overwrite a behavior changed by the user or character after us.
             if self.last_motion and adapter.cfg.get('behavior_mode')==self.last_motion[0] and adapter.cfg.get('behavior_policy','')==self.last_motion[1]:
@@ -206,19 +228,46 @@ class AIDirector(QObject):
 
     def update_motion(self):
         m=motion_at(self.current,self.elapsed);pair=(m['mode'],m['prompt'].strip())
+        # End the action on the first tick after a non-looping scene finishes,
+        # while leaving its final visuals in place. A rewind may resume it.
+        if not self.current['loop'] and self.elapsed>=self.current['duration']:
+            if not self.motion_ended:
+                self.motion_ended=True
+                if self.last_motion and self.last_motion[0] not in ('keep','off'):
+                    self.stand_if_owned()
+                    adapter=getattr(self.window.ctl,'idle_return',None)
+                    if adapter is not None and (adapter.cfg.get('behavior_mode'),adapter.cfg.get('behavior_policy',''))==self.last_motion:
+                        adapter.update_settings({'behavior_mode':'off','behavior_policy':''});self.last_motion=('off','')
+            self.motion_status='モーション：演出終了・待機';return
+        self.motion_ended=False
         if pair[0]=='keep':
-            self.restore_motion();self.motion_status='モーション：現在の動作を維持（Directorの新規指示なし）';return
+            self.motion_fault_since=None;self.restore_motion();self.motion_status='モーション：現在の動作を維持（Directorの新規指示なし）';return
         ctl=self.window.ctl;adapter=getattr(ctl,'idle_return',None)
         blocked=motion_blocker(ctl,pair[0])
         if blocked:
-            self.motion_status='モーション：'+blocked;return
+            self.motion_status='モーション：'+blocked;self.check_motion_fault(True);return
         if pair!=self.last_motion:
+            if pair[0]=='off':self.stand_if_owned()
+            self.motion_fault_since=None
             if self.original_motion is None:self.original_motion={'behavior_mode':adapter.cfg.get('behavior_mode','off'),'behavior_policy':adapter.cfg.get('behavior_policy','')}
             adapter.update_settings({'behavior_mode':pair[0],'behavior_policy':pair[1]});self.last_motion=pair
-        if pair[0]=='off':self.motion_status='モーション：自律動作OFF';return
+        if pair[0]=='off':self.motion_fault_since=None;self.motion_status='モーション：自律動作OFF';return
         if adapter.cfg.get('behavior_mode')!=pair[0] or adapter.cfg.get('behavior_policy','')!=pair[1]:
             self.motion_status='モーション：別の操作で自律動作設定が変更されました';return
-        self.motion_status='モーション：'+motion_progress(ctl,adapter)+' ｜ 指示：'+pair[1][:160]
+        progress=motion_progress(ctl,adapter)
+        self.motion_status='モーション：'+progress+' ｜ 指示：'+pair[1][:160]
+        self.check_motion_fault(progress.startswith('Engineエラー：'))
+        if pair[0]=='autonomous' and hasattr(adapter,'stalled_playback') and adapter.stalled_playback():
+            self.stand_if_owned()
+            self.motion_status='モーション：完了待ちを解消・再開準備中'
+
+    def check_motion_fault(self,failed):
+        # A normal planning/generation wait is not a failure. Return to a stand
+        # once only after a sustained fault; do not interrupt a playing clip.
+        if not failed:self.motion_fault_since=None;return
+        if self.motion_fault_since is None:self.motion_fault_since=time.monotonic()
+        elif time.monotonic()-self.motion_fault_since>=3 and not self.window.ctl.snapshot().get('motion'):
+            self.stand_if_owned();self.motion_fault_since=float('inf')
 
     def close_cue_audio(self):
         if self.cue_audio:self.cue_audio.close();self.cue_audio=None

@@ -18,7 +18,7 @@ function allowed(overrides={}) {
     return runInNewContext(decision+'swayEnabled',{
         stageSettings:{follow:false,stroll:true},swayOptions:SWAY_DEFAULTS,swayAllowed,
         performance:{now:()=>5000},lastMouseCamera:0,desktopPadLastMove:0,dragPointer:null,
-        walkMode:false,walker:null,action:null,poseTransition:null,frameTransition:null,cameraMove:null,...overrides
+        walkMode:false,walker:null,action:null,poseTransition:null,frameTransition:null,cameraMove:null,cameraTransition:{active:false},...overrides
     });
 }
 test('idle sway is independent of follow and rests during a stroll',()=>{
