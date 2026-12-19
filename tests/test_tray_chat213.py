@@ -16,7 +16,7 @@ def test_chat_uses_same_icon_and_avoids_repeated_pixmap_conversion():
     label = Mock()
     label.text.return_value = '待機'
     label.toolTip.return_value = ''
-    view = SimpleNamespace(connection=label, connection_icon=Mock(), drag_header=Mock(), _feedback_icon_key=None)
+    view = SimpleNamespace(connection=label, connection_icon=Mock(), profile_switch=Mock(), agent='character', _feedback_icon_key=None)
     bright, dim = Mock(), Mock()
     bright.cacheKey.return_value = 1
     dim.cacheKey.return_value = 2

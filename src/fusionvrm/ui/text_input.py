@@ -15,41 +15,41 @@ from fusionvrm.ui.chat_style import chat_palette, chat_stylesheet, normalize_opa
 
 class ChatGrip(CornerGrip):
     """Same resize behavior as the board, with theme-aware lines."""
+    def mousePressEvent(self,event):
+        if event.button()!=Qt.MouseButton.LeftButton:return
+        edges=(Qt.Edge.LeftEdge if self.left else Qt.Edge.RightEdge)|(Qt.Edge.TopEdge if self.top else Qt.Edge.BottomEdge)
+        handle=self.board.windowHandle()
+        if handle is not None and handle.startSystemResize(edges):event.accept();return
+        event.ignore()
     def grip_color(self):
         color=QColor(chat_palette(self.board.dark,self.board.agent=='director')['muted']);color.setAlpha(225 if self.underMouse() else 135)
         return color
 
 
-class DragHeader(QFrame):
-    """Click the profile to switch agents; drag it to move the window."""
+class ProfileSwitch(QFrame):
+    """Switch agents without initiating a window move."""
     def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.offset=None;self.press=None;self.moved=False
+        super().__init__(owner);self.owner=owner;self.press=None
         self.setObjectName('profileSwitch')
         self.setAttribute(Qt.WidgetAttribute.WA_Hover,True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName('対話相手を切替')
-        self.setToolTip('クリックで対話相手を切替／ドラッグで移動')
+        self.setToolTip('クリックで対話相手を切替')
     def mousePressEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton:
-            self.press=event.globalPosition().toPoint();self.offset=self.press-self.owner.frameGeometry().topLeft();self.moved=False;event.accept()
+            self.press=event.globalPosition().toPoint();event.accept()
         else:super().mousePressEvent(event)
     def mouseMoveEvent(self,event):
-        if self.offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            point=event.globalPosition().toPoint()
-            if self.moved or (point-self.press).manhattanLength()>=QApplication.startDragDistance():
-                if not self.moved:
-                    self.moved=True
-                    handle=self.owner.windowHandle()
-                    if handle and handle.startSystemMove():
-                        self.offset=self.press=None;event.accept();return
-                self.owner.move(point-self.offset)
+        if self.press is not None:
+            if not event.buttons() & Qt.MouseButton.LeftButton or (event.globalPosition().toPoint()-self.press).manhattanLength()>=QApplication.startDragDistance():
+                self.press=None
             event.accept()
         else:super().mouseMoveEvent(event)
     def mouseReleaseEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton and self.press is not None:
-            click=not self.moved and (event.globalPosition().toPoint()-self.press).manhattanLength()<QApplication.startDragDistance()
-            self.offset=self.press=None
+            click=(event.globalPosition().toPoint()-self.press).manhattanLength()<QApplication.startDragDistance() and self.rect().contains(event.position().toPoint())
+            self.press=None
             if click:self.owner.toggle_agent()
             event.accept()
         else:super().mouseReleaseEvent(event)
@@ -57,6 +57,25 @@ class DragHeader(QFrame):
         if event.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter,Qt.Key.Key_Space):
             self.owner.toggle_agent();event.accept()
         else:super().keyPressEvent(event)
+
+
+class MoveHeader(QFrame):
+    """Request a native window move at the original button press."""
+    def __init__(self,owner):
+        super().__init__(owner);self.owner=owner
+        self.setObjectName('chatMoveHandle')
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.setToolTip('ドラッグでウィンドウを移動')
+        self.setAccessibleName('ウィンドウ移動')
+        self.setMinimumWidth(32)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
+    def mousePressEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            handle=self.owner.windowHandle()
+            if handle is not None and handle.startSystemMove():
+                event.accept();return
+            event.ignore();return
+        super().mousePressEvent(event)
 
 
 def icon_button(name,tooltip,parent,callback):
@@ -145,20 +164,22 @@ class TextInput(QDialog):
         self.panel=QFrame(self);self.panel.setObjectName('chatPanel');outer.addWidget(self.panel)
         layout=QVBoxLayout(self.panel);layout.setContentsMargins(18,14,18,18);layout.setSpacing(10)
         header=QHBoxLayout();header.setSpacing(4)
-        self.drag_header=DragHeader(self);drag=QHBoxLayout(self.drag_header);drag.setContentsMargins(6,4,6,4);drag.setSpacing(8)
-        self.avatar=QLabel('F');self.avatar.setObjectName('avatar');self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter);self.avatar.setFixedSize(42,42);self.avatar.setTextFormat(Qt.TextFormat.PlainText);drag.addWidget(self.avatar)
-        names=QVBoxLayout();names.setSpacing(1)
+        self.profile_switch=ProfileSwitch(self);profile=QHBoxLayout(self.profile_switch);profile.setContentsMargins(4,4,4,4);profile.setSpacing(2)
+        self.profile_switch.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Expanding)
+        self.avatar=QLabel('F');self.avatar.setObjectName('avatar');self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter);self.avatar.setFixedSize(42,42);self.avatar.setTextFormat(Qt.TextFormat.PlainText);profile.addWidget(self.avatar)
+        self.switch_icon=QLabel();self.switch_icon.setObjectName('profileSwitchIcon');self.switch_icon.setFixedSize(16,20);self.switch_icon.setAlignment(Qt.AlignmentFlag.AlignCenter);profile.addWidget(self.switch_icon)
+        header.addWidget(self.profile_switch)
+        self.move_header=MoveHeader(self);names=QVBoxLayout(self.move_header);names.setContentsMargins(4,4,4,4);names.setSpacing(1)
         brand=QLabel('FusionVRM');brand.setObjectName('eyebrow');names.addWidget(brand)
         self.name=QLabel('FusionVRM');self.name.setObjectName('chatName');self.name.setTextFormat(Qt.TextFormat.PlainText);self.name.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred);names.addWidget(self.name)
         self.connection_icon=QLabel();self.connection_icon.setFixedSize(22,22)
         self.connection=QLabel('待機');self.connection.setObjectName('connection')
         connection_row=QHBoxLayout();connection_row.setSpacing(5)
         connection_row.addWidget(self.connection_icon);connection_row.addWidget(self.connection,1)
-        names.addLayout(connection_row);drag.addLayout(names,1)
-        self.switch_icon=QLabel();self.switch_icon.setObjectName('profileSwitchIcon');self.switch_icon.setFixedSize(20,20);self.switch_icon.setAlignment(Qt.AlignmentFlag.AlignCenter);drag.addWidget(self.switch_icon)
+        names.addLayout(connection_row)
         self._feedback_icon_key=None
         for label in (self.avatar,brand,self.name,self.connection_icon,self.connection,self.switch_icon):label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        header.addWidget(self.drag_header,1)
+        header.addWidget(self.move_header,1)
         self.theme=icon_button('sun','ライト／ダーク切替',self.panel,self.toggle_theme);header.addWidget(self.theme)
         self.more=icon_button('more','チャット表示設定',self.panel,self.open_appearance);header.addWidget(self.more)
         self.hide_button=icon_button('close','チャットを閉じる',self.panel,self.hide);header.addWidget(self.hide_button);layout.addLayout(header)
@@ -300,7 +321,7 @@ class TextInput(QDialog):
         if self.connection.toolTip()!=tooltip:
             self.connection.setToolTip(tooltip)
             self.connection_icon.setToolTip(tooltip)
-            self.drag_header.setToolTip('クリックで対話相手を切替／ドラッグで移動')
+            self.profile_switch.setToolTip('クリックで対話相手を切替')
 
     def toggle_agent(self):
         self.switch_agent('director' if self.agent=='character' else 'character')

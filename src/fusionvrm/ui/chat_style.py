@@ -37,6 +37,7 @@ def chat_stylesheet(dark,opacity,director=False):
         QFrame#profileSwitch {{background:transparent;border:1px solid transparent;border-radius:9px;}}
         QFrame#profileSwitch:hover {{background:rgba({p['hover']},35);border:1px solid rgba({p['border']},100);}}
         QFrame#profileSwitch:focus {{border:1px solid rgba({p['border']},160);}}
+        QFrame#chatMoveHandle {{background:transparent;border:1px solid transparent;border-radius:9px;}}
         QLabel#profileSwitchIcon {{color:{p['muted']};background:transparent;}}
         QFrame#profileSwitch:hover QLabel#profileSwitchIcon {{color:{p['fg']};}}
         QLabel#eyebrow {{color:{p['muted']};font-size:10px;}}
