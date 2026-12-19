@@ -30,7 +30,7 @@ _LABELS = {'busy':'他の動作の終了待ち','pose':'姿勢待ち','recogniti
            'stale_recognition':'再認識待ち','planning':'行動計画中','generation':'生成中',
            'prefetch_planning':'次の行動を計画中','prefetch_generation':'次の動作を生成中',
            'prefetched':'先読み完了','reconditioning':'姿勢を再確認・再生成',
-           'waiting':'Engineによる待機','playback':'再生中'}
+           'waiting':'Engineによる待機','playback':'再生中','recovering':'状態を復旧・再計画中'}
 
 
 def motion_progress(ctl, adapter):
@@ -44,7 +44,9 @@ def motion_progress(ctl, adapter):
     if info and info.get('type') == 'behavior_error':
         return 'Engineエラー：'+str(info.get('detail',''))[:160]
     if info and info.get('stage'):
-        return _LABELS.get(info['stage'], str(info['stage'])[:80])
+        label=_LABELS.get(info['stage'], str(info['stage'])[:80])
+        reason={'renderer_unavailable':'描画状態待ち','ui_busy':'UI操作中','motion_loading':'モーション読込中','motion_playback':'別のモーション再生中','direct_control':'手動操作中','speech_playback':'発話中','music_playback':'楽曲再生中','other_motion':'別の動作処理中','manual_hold':'操作後の待機','engine_loading':'Engineモーション読込中','engine_playback':'Engineモーション再生中','completion_ack_missing':'完了通知の欠落','completion_timeout':'完了通知の期限超過','prefetch_expired':'先読みの期限超過','planned_pause':'予定された休止'}.get(info.get('detail'))
+        return label+('（'+reason+'）' if reason else '')
     if not adapter.available():
         return '動作可能になるまで待機中'
     return 'Engineへの指示設定済み・応答待ち'

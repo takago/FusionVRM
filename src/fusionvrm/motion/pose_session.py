@@ -54,7 +54,7 @@ class PoseSession:
                 with connect(url,additional_headers={'Authorization':'Bearer '+self.key},proxy=proxy,open_timeout=4,close_timeout=1,max_size=12*1024*1024) as ws:
                     ws.send(json.dumps({'type':'start','version':1,'recognize':self.recognize}))
                     ready=json.loads(ws.recv(timeout=5));sid=ready['session_id'];last=-1;last_state=None;sent_at=0.
-                    supported='behavior-v1' in ready.get('features',[])
+                    supported='behavior-v1' in ready.get('features',[]);repeat_acks={}
                     with self.lock:self.behavior_supported=supported
                     while not self.stop.is_set():
                         self.changed.wait(.05);self.changed.clear()
@@ -66,9 +66,17 @@ class PoseSession:
                         if self.recognize and supported:
                             with self.lock:
                                 state=self.behavior_state;acks=list(self.behavior_acks);self.behavior_acks.clear()
-                            if state and (state!=last_state or time.monotonic()-sent_at>.4):
+                            heartbeat=state and (state!=last_state or time.monotonic()-sent_at>.4)
+                            if heartbeat:
                                 ws.send(json.dumps(state));last_state=state;sent_at=time.monotonic()
-                            for ack in acks:ws.send(json.dumps(ack))
+                            for ack in acks:
+                                ws.send(json.dumps(ack))
+                                if state and ack['revision']==state['revision']:repeat_acks[ack['id']]=(ack,2)
+                            if heartbeat:
+                                for ident,(ack,left) in list(repeat_acks.items()):
+                                    if ack['revision']!=state['revision'] or state['mode']=='off' or left<=0:repeat_acks.pop(ident,None);continue
+                                    if ack in acks:continue
+                                    ws.send(json.dumps(ack));repeat_acks[ident]=(ack,left-1)
                         # ACK/caption receive is nonblocking, independent of sampling.
                         while True:
                             try:event=json.loads(ws.recv(timeout=0))

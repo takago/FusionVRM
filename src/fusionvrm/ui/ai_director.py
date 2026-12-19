@@ -189,7 +189,7 @@ class AIDirector(QObject):
 
     def stop_pending(self):
         if self.pending:
-            ident=self.pending;self.pending=None;self.pending_proposal=False;self.window.media.cancel(ident);self.status='生成を中止しました';self.log.delta(uuid.uuid4().hex,'演出生成を中止しました．');self.changed.emit()
+            ident=self.pending;self.pending=None;self.pending_proposal=False;self.window.media.cancel(ident);self.history.append(('assistant','[Previous scene generation interrupted by the user; no new scene was applied. Follow the next request without repeating completed work.]'));self.history=self.history[-16:];self.status='生成を中止しました';self.log.delta(uuid.uuid4().hex,'演出生成を中止しました．');self.changed.emit()
 
     def stop(self):
         self.stop_pending();self.proposals=[];self.proposal_prompt=''

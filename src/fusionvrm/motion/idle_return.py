@@ -31,15 +31,23 @@ class IdleReturn:
     def arm(self):
         pass  # Engine observes idle state; no client recovery timer.
 
-    def available(self):
+    def unavailable_reason(self):
         c=self.ctl;s=c.snapshot();a=c.autonomous;tm=c.text_motion
         rs=c.engine_renderer_state
-        if not rs or not rs[1] or type(rs[2]) is not int or self.clock()-rs[0]>.75 or c.engine_ui_busy:return False
-        return (self.mode()!='off' and s.get('ready') and s.get('model') and not s.get('motion') and not s.get('motion_loading')
-                and not c.direct_control and (not c.local_lipsync or bool(a and a.realtime)) and not c.music_playback
-                and not (a and (a.closed or a.motion_blocked() or a.motion_busy))
-                and not c.continuous_motion.running() and not tm.priority_pending() and not tm.busy.locked()
-                and self.clock()>=max(c.manual_until,self.hold_until))
+        if not rs or not rs[1] or type(rs[2]) is not int or self.clock()-rs[0]>.75:return 'renderer_unavailable'
+        if c.engine_ui_busy:return 'ui_busy'
+        if self.mode()=='off' or not s.get('ready') or not s.get('model'):return 'inactive'
+        if s.get('motion_loading'):return 'motion_loading'
+        if s.get('motion'):return 'motion_playback'
+        if c.direct_control:return 'direct_control'
+        if c.local_lipsync and not (a and a.realtime):return 'speech_playback'
+        if c.music_playback:return 'music_playback'
+        if (a and (a.closed or a.motion_blocked() or a.motion_busy)) or c.continuous_motion.running() or tm.priority_pending() or tm.busy.locked():return 'other_motion'
+        if self.clock()<max(c.manual_until,self.hold_until):return 'manual_hold'
+        return ''
+
+    def available(self):
+        return not self.unavailable_reason()
 
     def stalled_playback(self):
         """Detect an Engine waiting for an absent clip, not a normal LLM wait."""
@@ -85,14 +93,14 @@ class IdleReturn:
             self.future=None
             if self.temp:self.temp.cleanup();self.temp=None
         if self.active and (self.active['revision']!=self.seq or session.session_id()!=self.active['session_id']):self.finish('stopped')
-        available=self.available()
+        reason=self.unavailable_reason();available=not reason
         # A load succeeded but neither the start nor completion reached Python.
         # A fresh eligible renderer plus no tracked motion means no clip plays.
         reported=getattr(self.ctl,'engine_renderer_motion',None)
         if (self.active and self.future is None and available and self.accepted_at is not None
                 and reported and reported[0]>=self.accepted_at+1 and reported[1] is None):
             self.finish('stopped')
-        session.set_behavior({'type':'behavior_state','mode':self.mode(),'policy':self.cfg.get('behavior_policy',''),'revision':self.seq,'playing_id':self.active['id'] if self.active and self.active.get('revision')==self.seq else None,'busy':not available or self.active is not None or self.future is not None})
+        session.set_behavior({'type':'behavior_state','mode':self.mode(),'policy':self.cfg.get('behavior_policy',''),'revision':self.seq,'playing_id':self.active['id'] if self.active and self.active.get('revision')==self.seq else None,'busy':not available or self.active is not None or self.future is not None,'busy_reason':('engine_loading' if self.future is not None else 'engine_playback' if self.active else reason)})
         event=session.take_behavior()
         if not event:return
         if not available or self.active or self.future is not None or event.get('revision')!=self.seq or session.session_id()!=event.get('session_id') or self.clock()-event['received']>2:

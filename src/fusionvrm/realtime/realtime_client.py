@@ -10,7 +10,7 @@ from fusionvrm.realtime.response_state import ResponseState, InputActivity, Tool
 
 from fusionvrm.mcp.tool_diagnostics import LOG
 from fusionvrm.network.system_proxy import resolve_proxy
-from fusionvrm.realtime.protocol import endpoint, session_update, text_turn, connection_error
+from fusionvrm.realtime.protocol import endpoint, session_update, text_turn, connection_error, INTERRUPTION_INSTRUCTIONS
 from fusionvrm.realtime.outbox import Outbox, RecentIds
 from fusionvrm.realtime.wakeup import LoopWakeup
 from fusionvrm.realtime.session_watchdog import watch_session
@@ -149,6 +149,8 @@ class Transport:
         source=('text' if self.cfg.get('text_test') else 'audio')+':'+uuid.uuid4().hex[:8]
         interrupted=RecentIds()
         response_state = ResponseState()
+        user_interrupted = False
+        cancel_pending_create = False
         committed_voice=set()
         cancelled_voice=RecentIds()
         cancelled_terminal=RecentIds()
@@ -200,14 +202,24 @@ class Transport:
             discovery_state.published_config=key
             LOG.add(source,'外部MCP設定更新',failed_servers=candidate.errors)
 
-        async def request_response(event):
+        async def request_response(event, *, user_turn=False):
+            nonlocal user_interrupted, cancel_pending_create
             await refresh_camera_tools()
+            cancel_pending_create=False
             event=dict(event)
+            annotate = user_turn and user_interrupted
+            if annotate:
+                response=dict(event.get('response',{}))
+                # response.instructions replaces session instructions, so retain the complete current prompt.
+                instructions=response.get('instructions') or session_update(self.cfg,discovery_state.definitions,controlled_audio=controlled_audio)['session']['instructions']
+                response['instructions']=instructions+'\n'+INTERRUPTION_INSTRUCTIONS
+                event['response']=response
             event.setdefault('event_id','evt_'+uuid.uuid4().hex)
             response_state.request_id=event['event_id']
             response_state.continuation_requested=True
             response_state.response_deadline=time.monotonic()+start_timeout
             await ws.send(json.dumps(event))
+            if annotate:user_interrupted=False
         input_state.modality=['text'] if self.cfg.get('text_test') else ['audio']
         async def cleanup_camera():
             async with camera_lock:
@@ -237,7 +249,7 @@ class Transport:
             if not await wait_cleanup():return
             if turns:turns.reset()
             camera_state.for_next=False
-            await request_response({'type':'response.create','response':{'output_modalities':input_state.modality}})
+            await request_response({'type':'response.create','response':{'output_modalities':input_state.modality}},user_turn=True)
             LOG.add(source,'音声応答生成要求')
         async def complete(calls, playback_gate=None):
             if playback_gate is not None:
@@ -296,9 +308,10 @@ class Transport:
             for item in calls:
                 cid=item['call_id']
                 if cid not in sent:
-                    await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user'})}}))
+                    await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':cid,'output':json.dumps({'ok':False,'error':'cancelled by user','completion':'unknown','retryable':False,'message':'Execution may already have started. Check existing job or result before retrying.'})}}))
             return True
         async def receive():
+            nonlocal user_interrupted, cancel_pending_create
             async for raw in ws:
                 e=json.loads(raw)
                 if e.get('type')=='session.created':
@@ -428,11 +441,17 @@ class Transport:
                         activity.user_deadline=None
                         activity.user_phase=None
                         input_state.voice_id=None
+                    cancel_on_arrival=cancel_pending_create and response_state.continuation_requested
+                    cancel_pending_create=False
                     response_state.current_response=rid
                     response_state.continuation_requested=False
                     camera_state.for_next=False
                     response_state.request_id=None
                     response_state.response_deadline=time.monotonic()+idle_timeout
+                    if cancel_on_arrival and rid:
+                        interrupted.add(rid)
+                        await ws.send(json.dumps({'type':'response.cancel','response_id':rid}))
+                        continue
 
                     if unsolicited.notice_requested:unsolicited.notice_response=rid;unsolicited.notice_requested=False
                     if unsolicited.touch_pending is not None:
@@ -441,6 +460,10 @@ class Transport:
                         unsolicited.touch_pending=None
                     LOG.add(source,'response.created',response_id=rid)
                 if kind=='input_audio_buffer.speech_started' and self.cfg['interrupt']:
+                    if (response_state.current_response or response_state.continuation_requested or
+                            (tool_batch.task and not tool_batch.task.done()) or
+                            (self.playback_state and self.playback_state()[0])):
+                        user_interrupted=True
                     unsolicited.notice_requested=False
                     self.notice_active=False
                     unsolicited.touch_pending=None
@@ -450,10 +473,22 @@ class Transport:
                     if response_state.current_response or response_state.continuation_requested:
                         cancel={'type':'response.cancel'}
                         if response_state.current_response:cancel['response_id']=response_state.current_response
-                        if controlled_audio:await ws.send(json.dumps(cancel))
-                    response_state.clear()
+                        if controlled_audio and response_state.current_response:
+                            await ws.send(json.dumps(cancel))
+                    if controlled_audio and response_state.continuation_requested and not response_state.current_response:cancel_pending_create=True
+                    if not controlled_audio:response_state.clear()
                     schedule_cleanup()
                     if turns and not controlled_audio:turns.reset()
+                    if controlled_audio and getattr(self,'text_interrupt_ack',False):
+                        gate=threading.Event();truncations=[]
+                        self.event(self,dict(e,local_voice_ack=gate,local_voice_truncations=truncations))
+                        deadline=time.monotonic()+float(self.cfg.get('text_takeover_timeout',8))
+                        while not gate.is_set() and time.monotonic()<deadline:await asyncio.sleep(.01)
+                        if not gate.is_set():
+                            await ws.close(code=1011,reason='voice interruption playback boundary unavailable');return
+                        for item in truncations:
+                            if item.get('item_id') not in touch_items:await ws.send(json.dumps(item))
+                        continue
                 if kind=='conversation.item.input_audio_transcription.completed':
                     if controlled_audio and (e.get('transcript') or '').strip():
                         ident=e.get('item_id')
@@ -479,6 +514,13 @@ class Transport:
                     if rid and rid in done_ids:continue
                     if rid:done_ids.add(rid)
                     if rid in interrupted:
+                        # A completed response can race cancellation and contain unexecuted calls.
+                        # Close those calls, without invoking tools or claiming execution.
+                        for call in e.get('response',{}).get('output',[])[:16]:
+                            if turns and isinstance(call,dict) and call.get('type')=='function_call' and call.get('status','completed')=='completed' and call.get('call_id') and call['call_id'] not in turns.seen:
+                                turns.seen[call['call_id']]=None
+                                if len(turns.seen)>4096:turns.seen.pop(next(iter(turns.seen)))
+                                await ws.send(json.dumps({'type':'conversation.item.create','item':{'type':'function_call_output','call_id':call['call_id'],'output':json.dumps({'ok':False,'error':'interrupted_before_execution','retryable':False})}}))
                         if rid==response_state.current_response:response_state.clear()
                         if unsolicited.notice_response==rid:unsolicited.notice_response=None;self.notice_active=False
                         self.event(self,e)
@@ -536,6 +578,7 @@ class Transport:
                     schedule_cleanup()
                 self.event(self,e)
         async def send():
+            nonlocal user_interrupted, cancel_pending_create
             async def dispatch_notice():
                 if self.stop_event.is_set() or not self.notifications or not input_state.ready or self.playback_state is None:return
                 now=time.monotonic()
@@ -631,6 +674,7 @@ class Transport:
                                 _,pending=await asyncio.wait(list(camera_tasks),timeout=remaining)
                                 if pending:result('rejected',reason='camera_active');continue
                             if cancelled or aborted or (self.playback_state and self.playback_state()[0]) or self.notice_active:
+                                user_interrupted=True
                                 unsolicited.notice_requested=False;self.notice_active=False;unsolicited.touch_pending=None
                                 event={'type':'local.response_cancelled','response_id':next(iter(cancelled),None)}
                                 if getattr(self,'text_interrupt_ack',False):
@@ -677,7 +721,7 @@ class Transport:
                         input_state.modality=['audio']
                         camera_state.for_next=False
                         result('accepted',text=text)
-                        await request_response(response)
+                        await request_response(response,user_turn=True)
                     finally:
                         input_state.clearing_voice=False
                         input_state.text_sending=False
@@ -694,7 +738,11 @@ class Transport:
                     await ws.send(json.dumps({'type':'input_audio_buffer.clear'}))
                     continue
                 if self.out.is_audio(e) and self.mic_muted.is_set():continue
+                if e.get('type')=='local.interruption_context':
+                    user_interrupted=True
+                    continue
                 if e.get('type')=='local.cancel_response':
+                    if response_state.current_response or response_state.continuation_requested or (tool_batch.task and not tool_batch.task.done()) or (self.playback_state and self.playback_state()[0]):user_interrupted=True
                     unsolicited.notice_requested=False
                     self.notice_active=False
                     unsolicited.touch_pending=None
@@ -706,11 +754,12 @@ class Transport:
                     aborted=await abort_pending()
                     # A completed server response awaiting local tools needs
                     # no server cancel unless a continuation was requested.
-                    if rid or not aborted or response_state.continuation_requested:
-                        cancel={'type':'response.cancel'}
-                        if rid:cancel['response_id']=rid
-                        await ws.send(json.dumps(cancel))
-                    response_state.clear()
+                    if rid:
+                        await ws.send(json.dumps({'type':'response.cancel','response_id':rid}))
+                    elif response_state.continuation_requested:
+                        cancel_pending_create=True
+                    elif not aborted:
+                        await ws.send(json.dumps({'type':'response.cancel'}))
                     if activity.user_busy:
                         activity.user_busy=False
                         activity.user_deadline=None

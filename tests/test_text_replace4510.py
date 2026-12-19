@@ -3,7 +3,7 @@ import json
 import unittest
 from websockets.asyncio.server import serve
 from fusionvrm.realtime.realtime_client import Transport
-from fusionvrm.realtime.protocol import DEFAULTS
+from fusionvrm.realtime.protocol import DEFAULTS, INTERRUPTION_INSTRUCTIONS
 
 class ReplaceText(unittest.IsolatedAsyncioTestCase):
     async def scenario(self, pending=False, timeout=False):
@@ -15,7 +15,7 @@ class ReplaceText(unittest.IsolatedAsyncioTestCase):
                 e=json.loads(await asyncio.wait_for(ws.recv(),2));self.assertEqual(e['type'],kind);return e
             await emit('session.created',session={'type':'realtime'});await read('session.update');await emit('session.updated')
             await read('input_audio_buffer.clear');await emit('input_audio_buffer.cleared')
-            await read('conversation.item.create');await read('response.create')
+            await read('conversation.item.create');self.assertNotIn('instructions',(await read('response.create'))['response'])
             if pending:
                 transport.send({'type':'local.text_turn','text':'次','replace':True,'request_id':'second'})
                 await asyncio.sleep(.05)
@@ -28,7 +28,7 @@ class ReplaceText(unittest.IsolatedAsyncioTestCase):
             await read('conversation.item.truncate')
             await read('input_audio_buffer.clear');await emit('input_audio_buffer.cleared')
             item=await read('conversation.item.create');self.assertEqual(item['item']['content'][0]['text'],'次')
-            await read('response.create');await emit('response.created',response={'id':'new'});await emit('response.done',response={'id':'new','status':'completed','output':[]});await ws.close()
+            request=await read('response.create');self.assertIn(INTERRUPTION_INSTRUCTIONS,request['response']['instructions']);self.assertTrue(request['response']['instructions'].startswith(DEFAULTS['instructions']));await emit('response.created',response={'id':'new'});await emit('response.done',response={'id':'new','status':'completed','output':[]});await ws.close()
         def event(t,e):
             events.append(e)
             if e['type']=='session.updated':t.send({'type':'local.text_turn','text':'最初','replace':True,'request_id':'first'})

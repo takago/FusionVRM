@@ -217,7 +217,10 @@ class RealtimeDialog(QDialog):
     def cancel_response(self):
         if not self.transport:return
         if self.response_done and not self.transport.notice_active and self.progress.phase not in ('think','tool','board','board_read','motion','retry','answer','tool_failed') and self.audio and self.audio.state()[0]:
-            self.notice_playback=False;self.interrupt_audio(self.transport);self.window.show_cancel_notice();return
+            self.notice_playback=False;self.interrupt_audio(self.transport)
+            try:self.transport.send({'type':'local.interruption_context'})
+            except queue.Full:self.system_log.appendPlainText('割り込み通知キュー満杯')
+            self.window.show_cancel_notice();return
         try:self.transport.cancel_response()
         except queue.Full:self.system_log.appendPlainText('中断要求を送信できませんでした．制御キュー満杯')
     def on_event(self,t,e):
@@ -225,7 +228,9 @@ class RealtimeDialog(QDialog):
         if vision:vision.on_event(t,e)
         if t is not self.transport:return
         kind=e.get('type');rid=e.get('response_id')
-        if self.mic_muted and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):return
+        if self.mic_muted and kind in ('input_audio_buffer.speech_started','input_audio_buffer.speech_stopped','conversation.item.input_audio_transcription.completed','conversation.item.input_audio_transcription.failed'):
+            if e.get('local_voice_ack') is not None:e['local_voice_ack'].set()
+            return
         if kind in ('local.input_expired','local.transport_idle'):
             if kind=='local.input_expired' or self.progress.phase in ('listen','recognize','think','tool','board','board_read','motion','retry','answer','tool_failed') or self.listening:
                 self.listening=False
@@ -278,7 +283,10 @@ class RealtimeDialog(QDialog):
             if self.cfg['interrupt']:
                 if self.response:self.blocked.add(self.response)
                 self.character.boundary()
-                self.interrupt_audio(t)
+                gate=e.get('local_voice_ack')
+                if gate is not None:
+                    self.interrupt_audio(t,send_event=e['local_voice_truncations'].append);gate.set()
+                else:self.interrupt_audio(t)
         elif kind=='input_audio_buffer.speech_stopped':self.listening=False;self.status.setText('認識中')
         elif kind=='conversation.item.deleted' and not e.get('local_unrelated_delete'):self.status.setText('会話中')
         elif kind=='conversation.item.input_audio_transcription.completed':
