@@ -42,6 +42,7 @@ def chat_stylesheet(dark,opacity,director=False):
         QFrame#profileSwitch:hover QLabel#profileSwitchIcon {{color:{p['fg']};}}
         QLabel#eyebrow {{color:{p['muted']};font-size:10px;}}
         QLabel#chatName {{font-size:17px;font-weight:600;}}
+        QLabel#directorProgress {{font-size:15px;font-weight:600;}}
         QLabel#avatar {{background:{p['accent']};color:white;border-radius:21px;font-size:19px;font-weight:600;}}
         QFrame#headerLine {{background:rgba({p['border']},65);border:0;}}
         QFrame#userBubble {{background:rgba({p['user']},245);border-radius:13px;}}

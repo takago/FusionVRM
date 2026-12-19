@@ -72,3 +72,34 @@ def test_audio_generation_failure():
     while audio.playing and time.monotonic()<deadline:time.sleep(.01)
     assert audio.errors=={'hi'};assert not audio.generating
     audio.close()
+
+
+def test_scene_accepts_48_distinct_speech_cues():
+    cues=[{'at':i,'speech':f'セリフ{i}'} for i in range(48)]
+    scene=validate_scene({'duration':90,'cues':cues})
+    assert scene['cues']==cues
+    assert validate_scene(scene)==scene
+    with pytest.raises(ValueError,match='maximum 48'):
+        validate_scene({'duration':90,'cues':cues+[{'at':48,'speech':'追加'}]})
+
+
+def test_audio_all_phrases_and_bounded_cache():
+    phrases=[f'セリフ{i}' for i in range(48)]
+    generated=[];played=[]
+    def synth(*args):
+        generated.append(args[-1]);return args[-1].encode()
+    audio=CueAudio({'base_url':'http://localhost/v1','api_key':'','model':'tts','voice':'v'},phrases,synth=synth,play=lambda raw,*args:played.append(raw.decode()))
+    def trigger(phrase):
+        assert audio.trigger(phrase)
+        deadline=time.monotonic()+2
+        while audio.playing and time.monotonic()<deadline:time.sleep(.001)
+        assert not audio.playing
+        assert played[-1]==phrase
+        assert len(audio.cache)<=12
+    try:
+        for phrase in phrases:trigger(phrase)
+        assert played==phrases and generated==phrases
+        trigger(phrases[-1]);assert generated==phrases
+        trigger(phrases[0]);assert generated==phrases+[phrases[0]]
+        assert not audio.trigger('未登録')
+    finally:audio.close()

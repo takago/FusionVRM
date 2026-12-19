@@ -242,6 +242,15 @@ class BrowserProxy(QObject):
             entry=self.layer_music.get(board_id)
             seq=entry[1] if entry and entry[0]==ident else None
         if seq is not None:self.send('music_state',music_id=ident,music_seq=seq,state=state,board_id=board_id)
+    def hide_music(self,ident,board_id=1):
+        # Do not hide another board or cancel a user's in-flight replacement.
+        if board_id==1:
+            matches=self.music_id==ident and self.source_kind=='html' and not self.remote_token
+        else:
+            entry=self.layer_music.get(board_id)
+            matches=entry and entry[0]==ident and board_id not in self.layer_remote
+        if matches:self.hide_board(board_id)
+
     def music_frame(self,ident,data,board_id=1):
         if self.process.state()==QProcess.ProcessState.NotRunning:return
         if board_id==1:

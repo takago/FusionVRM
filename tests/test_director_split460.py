@@ -181,11 +181,56 @@ def test_progress_widget_uses_real_stage_counts_and_hides_when_idle():
     preview=DirectorProgress();preview.begin(['plan']);preview.stage('plan','generating',1)
     a=SimpleNamespace(pending='job',preview=preview)
     widget.refresh_director_progress(a)
-    widget.director_progress.setRange.assert_called_with(0,0)
-    preview.stage('plan','done',1);preview.extend(['lighting','merge']);preview.stage('lighting','retrying',2)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：○  全体企画中（工程数未確定）'
+    preview.stage('plan','done',1)
     widget.refresh_director_progress(a)
-    widget.director_progress.setRange.assert_called_with(0,3)
-    widget.director_progress.setValue.assert_called_with(1)
+    assert '工程数を確認中' in widget.director_progress.setText.call_args.args[0]
+    preview.extend(['lighting','merge']);preview.stage('lighting','retrying',2)
+    widget.refresh_director_progress(a)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：●○○  1/3 完了'
     assert '照明：再生成中（2回目）' in widget.director_progress_detail.setText.call_args.args[0]
+    assert '照明：再生成中（2回目）' in widget.director_progress.setToolTip.call_args.args[0]
+    preview.stage('lighting','failed',2);preview.stage('merge','cancelled')
+    widget.refresh_director_progress(a)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：●××  1/3 完了'
     a.pending=None;widget.refresh_director_progress(a)
     widget.director_progress.setVisible.assert_called_with(False)
+
+
+def test_progress_widget_proposals_and_out_of_order_completion():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from test_redundancy458 import extracted
+    cls=extracted('ui/text_input.py','TextInput',{'refresh_director_progress'})
+    widget=cls();widget.director_progress=Mock();widget.director_progress_detail=Mock()
+    preview=DirectorProgress();a=SimpleNamespace(pending='job',preview=preview)
+    widget.refresh_director_progress(a)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：○  準備中…'
+    preview.begin(['proposal']);preview.stage('proposal','generating',1)
+    widget.refresh_director_progress(a)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：○  0/1 完了'
+    preview.stage('proposal','done',1);widget.refresh_director_progress(a)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：●  1/1 完了'
+    preview.begin(['plan','lighting','camera','merge']);preview.stage('plan','done',1);preview.stage('camera','done',1)
+    widget.refresh_director_progress(a)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：●●○○  2/4 完了'
+    preview.stage('lighting','done',1);preview.stage('merge','done');widget.refresh_director_progress(a)
+    assert widget.director_progress.setText.call_args.args[0]=='準備状況：●●●●  4/4 完了'
+
+
+def test_progress_summary_is_above_chat_history():
+    from pathlib import Path
+    source=(Path(__file__).resolve().parents[1]/'src/fusionvrm/ui/text_input.py').read_text()
+    assert source.index('layout.addWidget(self.director_progress)')<source.index('layout.addWidget(self.scroll,1)')
+
+
+def test_split_director_accepts_more_than_12_distinct_speeches():
+    cues=[{'at':i*4,'speech':f'セリフ{i}','expression':{'name':'happy'}} for i in range(14)]
+    backend,counts,_=simulated({'plan':[plan({'cues':'dialogue','motion':'act'},scene={'duration':90})], 'dialogue':[{'cues':cues}]*2, 'act':[{'base':{'motion':{'mode':'autonomous','prompt':'walk'}}}]})
+    progress=DirectorProgress()
+    with patch('fusionvrm.studio.director.stream_backend',side_effect=backend):
+        scene=request_director(CFG,'演技',None,preview=progress)['scene']
+    assert counts=={'plan':1,'dialogue':1,'act':1}
+    assert [c['speech'] for c in scene['cues']]==[c['speech'] for c in cues]
+    assert scene['base']['motion']['mode']=='autonomous'
+    assert all(state=='done' for _,state,_,_ in progress.progress_snapshot())

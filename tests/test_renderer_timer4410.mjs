@@ -9,7 +9,7 @@ test('renderer updates Timer exactly once per simulation tick, before reading de
     const events=[], doc={};
     let delta=.016;
     class Timer {connect(d){assert.equal(d,doc);events.push('connect');} reset(){events.push('reset');} update(t){events.push(['update',t]);} getDelta(){events.push('delta');return delta;}}
-    const context={THREE:{Timer},document:doc,metrics:{enabled:false},requestAnimationFrame(){},performance};
+    const context={THREE:{Timer},document:doc,metrics:{enabled:false},requestAnimationFrame(){events.push('raf');},performance};
     runInNewContext(init+'\n'+prefix+'return {dt,time};}\ntimer.reset();globalThis.step=tick;',context);
     assert.deepEqual(events,['connect','reset']);
     const first=context.step(100);
@@ -17,5 +17,9 @@ test('renderer updates Timer exactly once per simulation tick, before reading de
     delta=2;
     const second=context.step(2100);
     assert.equal(second.dt,.05);assert.equal(second.time,.066);
-    assert.deepEqual(events,['connect','reset',['update',100],'delta',['update',2100],'delta']);
+    assert.deepEqual(events,['connect','reset','raf',['update',100],'delta','raf',['update',2100],'delta']);
+});
+
+test('renderer has no secondary pose simulation watchdog',()=>{
+    assert.doesNotMatch(source,/fusionvrmPoseWatchdog|function poseWatchdog\(|function advanceTick\(/);
 });

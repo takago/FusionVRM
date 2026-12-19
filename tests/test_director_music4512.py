@@ -149,7 +149,7 @@ def test_same_track_edit_does_not_restart_and_invalid_selection_not_applied(tmp_
     cls=extracted('ui/ai_director.py','AIDirector',{'_set','apply'},copy=copy,time=time,validate_scene=validate_scene,CueCursor=CueCursor)
     d=cls();d.window=S(desktop_stage=True,walk_mode=True,music_player=S(current=path,player=S(position=lambda:4500)))
     d.current=validate_scene({'music':'track1'});d.undo_stack=[];d.redo_stack=[];d.timer=Mock();d.changed=Mock()
-    for name in ('close_cue_audio','setup_cue_audio','restore_motion','sync_renderer','play_scene_music'):setattr(d,name,Mock())
+    for name in ('close_cue_audio','setup_cue_audio','restore_motion','sync_renderer','play_scene_music','remember_music_scene'):setattr(d,name,Mock())
     d.apply(validate_scene({'name':'updated'},d.current));d.play_scene_music.assert_not_called()
     assert d.elapsed==4.5 and d.cue_cursor.previous==4.5
     old=d.current;d.play_scene_music.side_effect=ValueError('missing')

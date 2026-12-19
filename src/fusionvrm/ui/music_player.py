@@ -223,6 +223,8 @@ class MusicPlayer(QObject):
                 except Exception: self.error()
             return
         if busy or not self.queue: return
+        director=getattr(self.owner,'ai_director',None)
+        if director is not None and director.music_start_blocked(self.queue[0]):return
         self.analysis={}
         self.current = self.queue.popleft(); self.current_display = self.queue_display.pop(self.current, display_options({})); self.playing.set()
         self.paused = False; self.resume_requested = False
@@ -241,7 +243,16 @@ class MusicPlayer(QObject):
             else:
                 try:self.last_ended=(self.current,max(0,self.player.position(),self.player.duration())/1000)
                 except (TypeError,RuntimeError):self.last_ended=None
+                ended=self.current
                 self.finish()
+                director=getattr(self.owner,'ai_director',None)
+                if director is not None:director.music_finished(ended)
+
+    def hide_lyrics(self,path):
+        board=getattr(self.owner,'board',None)
+        if board is not None:
+            for number,(shown,_) in self.board_tracks.items():
+                if shown==path:board.hide_music(path.parent.name,board_id=number)
 
     def error(self, *_):
         if self.current is None: return

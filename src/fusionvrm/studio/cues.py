@@ -5,7 +5,7 @@ from fusionvrm.core.head_message import validate_message
 
 def validate_cues(raw, duration):
     if not isinstance(raw,list) or len(raw)>48:raise ValueError('Invalid acting cues (maximum 48)')
-    out=[]; speeches=set()
+    out=[]
     for i,cue in enumerate(raw):
         try:
             if not isinstance(cue,dict) or set(cue)-{'at','message','speech','expression'} or 'at' not in cue or len(cue)<2:raise ValueError('Invalid cue fields')
@@ -20,8 +20,7 @@ def validate_cues(raw, duration):
             if 'speech' in cue:
                 s=cue['speech']
                 if not isinstance(s,str) or not 1<=len(s.strip())<=120 or '\x00' in s:raise ValueError('Invalid speech text (1–120 characters)')
-                c['speech']=s.strip();speeches.add(c['speech'])
-                if len(speeches)>12:raise ValueError('Speech limit (12 distinct phrases)')
+                c['speech']=s.strip()
             if 'expression' in cue:
                 e=cue['expression']
                 if not isinstance(e,dict) or set(e)-{'name','intensity','duration'} or e.get('name') not in ('happy','angry','sad','relaxed','surprised','neutral'):raise ValueError('Invalid expression')

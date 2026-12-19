@@ -14,6 +14,7 @@ from fusionvrm.studio.director import director_config, register_director, Direct
 from fusionvrm.studio.scene import validate_scene, motion_at, PRESETS, MAX_SCENE_BYTES
 from fusionvrm.studio.input_policy import input_policy
 from fusionvrm.studio.cues import CueCursor
+from fusionvrm.studio.music_scene import load_music_scene, save_music_scene
 from fusionvrm.studio.cue_audio import CueAudio
 from fusionvrm.media.music_library import music_rows, catalog, music_metadata
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
@@ -28,8 +29,8 @@ class AIDirector(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window=window;self.log=ConversationLog();self.history=[];self.current=None
-        self.undo_stack=[];self.redo_stack=[];self.pending=None;self.proposals=[];self.proposal_prompt='';self.pending_proposal=False;self.status='待機';self.started=0.;self.preview=DirectorProgress()
-        self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.original_motion=None
+        self.undo_stack=[];self.redo_stack=[];self.pending=None;self.proposals=[];self.proposal_prompt='';self.pending_proposal=False;self.pending_music_id=None;self.status='待機';self.started=0.;self.preview=DirectorProgress()
+        self.elapsed=0.;self.last_tick=time.monotonic();self.scene_start_at=0.;self.last_motion=None;self.original_motion=None
         self.last_audio=0.;self.motion_ended=False;self.motion_fault_since=None;self.original_camera=None;self.enabled_last=False;self.motion_status=''
         self.cue_cursor=CueCursor();self.cue_audio=None;self.cue_status='';self.music_status='';self.music_motion_active=False
         self.requested.connect(self._remote_request,Qt.ConnectionType.QueuedConnection)
@@ -168,23 +169,54 @@ class AIDirector(QObject):
         if not ok:return
         ident=tracks[labels.index(label)]['id']
         try:
-            self.stop_pending()
-            old=(self.current or {}).get('music')
-            self.apply(validate_scene({'music':ident,'clock':'music'},self.current))
-            if old==ident:self.music_control('replay')
+            saved=load_music_scene(rows[ident][0])
+        except (ValueError,OSError) as e:
+            QMessageBox.warning(self.window,'楽曲','保存済み演出を読み込めませんでした．\n'+str(e));saved=None
+        modes={'新しい演出で再生':'new','楽曲のみ再生':'music'}
+        if saved is not None:modes={'演出付き再生': 'saved',**modes}
+        label,ok=QInputDialog.getItem(self.window,'Director — 再生方法','再生方法'+('（保存済み演出なし）' if saved is None else ''),list(modes),0,False)
+        if not ok:return
+        try:self.select_music(ident,modes[label])
         except (ValueError,OSError) as e:QMessageBox.warning(self.window,'楽曲',str(e))
 
-    def submit(self,prompt,*,propose=False,selected=None,replace=False):
+    def select_music(self,ident,mode):
+        if self.window.studio_user:raise ValueError('楽曲再生にはAgentモードが必要です．')
+        rows=music_rows(self.window.media.history_rows())
+        if ident not in rows:raise ValueError('保存済み楽曲が見つかりません．')
+        if mode=='saved':
+            scene=load_music_scene(rows[ident][0])
+            if scene is None:raise ValueError('保存済み演出がありません．')
+            self.stop_pending();self.apply(scene,restart_music=True,save=False)
+        elif mode=='new':
+            self.submit('選択した楽曲の歌詞・曲調に合う新しい演出を最初から設計してください．背景・照明・カメラと，曲調に合うダンスや演技の自律モーションを楽曲の再生位置に合わせて設計し，選択した曲を最初から再生する演出を生成してください．',replace=True,music_id=ident)
+        elif mode=='music':
+            self.stop_pending();self.play_scene_music(ident,restart=True)
+            if self.current is not None:self._set(None)
+            self.status='楽曲のみ再生';self.changed.emit()
+        else:raise ValueError('再生方法が不正です．')
+
+    def submit(self,prompt,*,propose=False,selected=None,replace=False,music_id=None):
         if self.pending and not replace:raise ValueError('AI Directorは演出を生成中です．停止するか完了後に送信してください．')
         cfg=self.settings();prompt=prompt.strip()
         if not 0<len(prompt)<=8000:raise ValueError('演出指示は1～8000文字です．')
         if not self.window.desktop_stage:raise ValueError('Studio Modeが利用可能な描画環境が必要です．')
+        if music_id is not None:
+            if self.window.studio_user or propose or selected is not None:raise ValueError('楽曲演出の生成にはAgentモードが必要です．')
+            rows=music_rows(self.window.media.history_rows())
+            if music_id not in rows:raise ValueError('保存済み楽曲が見つかりません．')
+            track=catalog({music_id:rows[music_id]})[0]
+            metadata=music_metadata(rows[music_id][1]);metadata.pop('title',None)
+            music={**track,**metadata,'playback':'selected','library':[track],'selected':{**track,**metadata,'playback':'selected'}}
+            current=None;history=[]
+        else:
+            music=self.music_context();current=copy.deepcopy(self.current)
         if self.pending:self.stop_pending()
+        if music_id is None:history=list(self.history)
         self.preview=DirectorProgress()
-        private={'preview':self.preview,'config':cfg,'prompt':prompt,'current':copy.deepcopy(self.current),'history':list(self.history),'music':self.music_context(),'propose':propose}
+        private={'preview':self.preview,'config':cfg,'prompt':prompt,'current':current,'history':history,'music':music,'propose':propose}
         if selected is not None:private['selected']=selected
         row=self.window.media._submit({'executor':'director','options':{'timeout':620,'group':'studio_director','policy':'replace'}},private=private)
-        self.pending=row['id'];self.pending_proposal=propose;self.proposals=[];self.proposal_prompt=prompt if propose else '';display='選択した演出案：'+selected['title']+'\n'+selected['description'] if selected else prompt;self.log.append_user(display);self.history.append(('user',display));self.history=self.history[-16:]
+        self.pending=row['id'];self.pending_proposal=propose;self.pending_music_id=music_id;self.proposals=[];self.proposal_prompt=prompt if propose else '';display='選択した演出案：'+selected['title']+'\n'+selected['description'] if selected else ('新しい楽曲演出：'+track['title']+'\n'+prompt if music_id else prompt);self.log.append_user(display);self.history.append(('user',display));self.history=self.history[-16:]
         self.status='演出案を考案中' if propose else '演出を設計中';self.changed.emit();return row['id']
 
     def choose_proposal(self,index):
@@ -207,6 +239,7 @@ class AIDirector(QObject):
         if row['id']!=self.pending:return
         self.pending=None
         proposing=self.pending_proposal;self.pending_proposal=False
+        music_id=getattr(self,'pending_music_id',None);self.pending_music_id=None
         if row['state']=='completed' and proposing:
             self.proposals=event['result']['proposals'];self.status='演出案を選択してください'
             reply='演出案を3つ考えました．\n\n'+'\n\n'.join(f'{i+1}．{p["title"]}\n{p["description"]}' for i,p in enumerate(self.proposals))
@@ -215,10 +248,17 @@ class AIDirector(QObject):
             result=event['result'];reply=result['reply']
             if result['scene'] is not None:
                 try:
-                    self.apply(result['scene']);reply+='\nスタジオに反映しました．'
+                    if music_id:
+                        # Bind the result to the user's explicit selection, never another track.
+                        self.apply(dict(result['scene'],music=music_id,clock='music'),restart_music=True)
+                    else:self.apply(result['scene'])
+                    reply+='\nスタジオに反映しました．'
+                except (ValueError,OSError) as e:reply+='\nスタジオへの反映に失敗しました．'+str(e);self.status='反映失敗'
                 except Exception:reply+='\nスタジオへの反映に失敗しました．';self.status='反映失敗'
+            elif music_id:
+                reply+='\n新しい演出が生成されませんでした．';self.status='演出生成失敗'
             else:self.status='待機'
-            if result.get('music_action') and self.status!='反映失敗':
+            if not music_id and result.get('music_action') and self.status!='反映失敗':
                 try:self.music_control(result['music_action']);reply+='\n楽曲操作を受け付けました．'
                 except (ValueError,OSError) as e:reply+='\n楽曲操作：'+str(e);self.status='楽曲操作失敗'
             self.history.append(('assistant',reply));self.history=self.history[-16:]
@@ -227,13 +267,16 @@ class AIDirector(QObject):
             self.status=reply
         self.log.delta(uuid.uuid4().hex,reply);self.changed.emit()
 
-    def _set(self,scene):
+    def _set(self,scene,*,restart_music=False):
         # Internal only: apply validates external scenes; undo/redo store copies
         # of those validated scenes.
+        previous=self.current
+        fade=restart_music or (previous is None)!=(scene is None) or bool(previous and scene and (previous.get('music'),previous['name'])!=(scene.get('music'),scene['name']))
         # Validate and queue a new selection before changing the scene. An
         # ordinary edit with the same selection must not restart the song.
-        if scene and scene.get('music') and scene.get('music')!=(self.current or {}).get('music'):
-            self.play_scene_music(scene['music'])
+        if scene and scene.get('music'):
+            if restart_music:self.play_scene_music(scene['music'],restart=True)
+            elif scene.get('music')!=(self.current or {}).get('music'):self.play_scene_music(scene['music'])
         self.close_cue_audio();self.cue_cursor=CueCursor();self.cue_status='';self.music_status=''
         self.setup_cue_audio(scene)
         self.restore_motion(stand=scene is None);self.proposals=[];self.proposal_prompt='';self.motion_ended=False;self.motion_fault_since=None;self.current=scene;self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.last_audio=0.;self.motion_status=''
@@ -243,21 +286,54 @@ class AIDirector(QObject):
             if p.current and p.current.parent.name==scene['music']:
                 self.elapsed=max(0,p.player.position())/1000
                 if self.elapsed>0:self.cue_cursor.previous=self.elapsed
-        self.sync_renderer();self.status='演出中' if scene is not None else '演出停止'
+        self.scene_start_at=(self.last_tick+.5 if fade else max(self.last_tick,getattr(self,'scene_start_at',0.))) if scene else 0.
+        self.sync_renderer(fade=fade);self.status='演出中' if scene is not None else '演出停止'
         if scene is None:self.timer.stop()
         else:self.timer.start()
 
-    def apply(self,scene):
+    def apply(self,scene,*,restart_music=False,save=True):
         if not self.window.desktop_stage:raise ValueError('Studio Mode is unavailable')
-        scene=validate_scene(scene);previous=copy.deepcopy(self.current);self._set(scene);self.undo_stack=(self.undo_stack+[previous])[-24:];self.redo_stack=[];self.changed.emit()
+        scene=validate_scene(scene);previous=copy.deepcopy(self.current)
+        if restart_music:self._set(scene,restart_music=True)
+        else:self._set(scene)
+        self.undo_stack=(self.undo_stack+[previous])[-24:];self.redo_stack=[]
+        if save and (scene.get('music') or scene['clock']=='music'):self.remember_music_scene(scene)
+        self.changed.emit()
 
-    def sync_renderer(self):
-        self.window.ctl.dispatch.emit({'op':'director_scene','scene':self.current})
+    def remember_music_scene(self,scene):
+        ident=scene.get('music')
+        rows=music_rows(self.window.media.history_rows())
+        if not ident:
+            path=self.window.music_player.current
+            if not path or path.parent.name not in rows or rows[path.parent.name][1]!=path:return
+            ident=path.parent.name
+        try:
+            if ident not in rows:raise ValueError('保存済み楽曲が見つかりません．')
+            save_music_scene(rows[ident][0],dict(scene,music=ident))
+        except (ValueError,OSError) as e:
+            self.status+='（演出の保存に失敗しました）'
+            self.log.delta(uuid.uuid4().hex,'楽曲演出の保存に失敗しました．\n'+str(e))
+
+    def sync_renderer(self,*,fade=False):
+        self.window.ctl.dispatch.emit({'op':'director_scene','scene':self.current,'fade':fade})
         self.window.ctl.dispatch.emit({'op':'director_clock','seconds':self.elapsed,'rms':self.last_audio})
+
+    def music_start_blocked(self,path):
+        return bool(self.current and self.current.get('music')==path.parent.name and time.monotonic()<self.scene_start_at)
+
+    def music_finished(self,path):
+        # Music-clock scenes follow their selected song, or the current song
+        # when no explicit selection was made. Elapsed-clock scenes are independent.
+        if self.window.quitting or not self.current or self.current['clock']!='music' or self.current.get('music') not in (None,path.parent.name):return
+        previous=copy.deepcopy(self.current)
+        self._set(None)
+        self.undo_stack=(self.undo_stack+[previous])[-24:];self.redo_stack=[]
+        self.window.music_player.hide_lyrics(path)
+        self.status='演出終了';self.changed.emit()
 
     def stop_pending(self):
         if self.pending:
-            ident=self.pending;self.pending=None;self.pending_proposal=False;self.window.media.cancel(ident);self.history.append(('assistant','[Previous scene generation interrupted by the user; no new scene was applied. Follow the next request without repeating completed work.]'));self.history=self.history[-16:];self.status='生成を中止しました';self.log.delta(uuid.uuid4().hex,'演出生成を中止しました．');self.changed.emit()
+            ident=self.pending;self.pending=None;self.pending_proposal=False;self.pending_music_id=None;self.window.media.cancel(ident);self.history.append(('assistant','[Previous scene generation interrupted by the user; no new scene was applied. Follow the next request without repeating completed work.]'));self.history=self.history[-16:];self.status='生成を中止しました';self.log.delta(uuid.uuid4().hex,'演出生成を中止しました．');self.changed.emit()
 
     def stop(self):
         self.stop_pending();self.proposals=[];self.proposal_prompt=''
@@ -396,6 +472,7 @@ class AIDirector(QObject):
     def tick(self):
         now=time.monotonic();dt=max(0,min(1,now-self.last_tick));self.last_tick=now
         if self.current is None or self.window.quitting:return
+        if now<getattr(self,'scene_start_at',0.):return
         if not self.window.walk_mode or self.window.studio_user:
             if self.cue_audio:self.cue_audio.interrupt()
             self.restore_motion();self.motion_status="モーション：ユーザ制御中" if self.window.studio_user else "モーション：Studio Mode停止中";return

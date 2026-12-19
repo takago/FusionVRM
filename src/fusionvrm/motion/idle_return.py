@@ -34,8 +34,6 @@ class IdleReturn:
     def unavailable_reason(self):
         c=self.ctl;s=c.snapshot();a=c.autonomous;tm=c.text_motion
         rs=c.engine_renderer_state
-        if not rs or not rs[1] or type(rs[2]) is not int or self.clock()-rs[0]>.75:return 'renderer_unavailable'
-        if c.engine_ui_busy:return 'ui_busy'
         if self.mode()=='off' or not s.get('ready') or not s.get('model'):return 'inactive'
         if s.get('motion_loading'):return 'motion_loading'
         if s.get('motion'):return 'motion_playback'
@@ -43,6 +41,9 @@ class IdleReturn:
         if c.local_lipsync and not (a and a.realtime):return 'speech_playback'
         if (a and (a.closed or a.motion_blocked() or a.motion_busy)) or c.continuous_motion.running() or tm.priority_pending() or tm.busy.locked():return 'other_motion'
         if self.clock()<max(c.manual_until,self.hold_until):return 'manual_hold'
+        if c.engine_ui_busy:return 'ui_busy'
+        if not rs or type(rs[2]) is not int or self.clock()-rs[0]>.75:return 'renderer_unavailable'
+        if not rs[1]:return 'other_motion'
         return ''
 
     def available(self):

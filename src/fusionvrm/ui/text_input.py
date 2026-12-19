@@ -3,7 +3,7 @@ import uuid
 from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent,QSize
 from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QPlainTextEdit,
-    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox,QGridLayout,QInputDialog,QProgressBar)
+    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox,QGridLayout)
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
@@ -181,6 +181,7 @@ class TextInput(QDialog):
         self.theme=icon_button('sun','ライト／ダーク切替',self.panel,self.toggle_theme);header.addWidget(self.theme)
         self.more=icon_button('more','チャット表示設定',self.panel,self.open_appearance);header.addWidget(self.more)
         self.hide_button=icon_button('close','チャットを閉じる',self.panel,self.hide);header.addWidget(self.hide_button);layout.addLayout(header)
+        self.director_progress=QLabel();self.director_progress.setObjectName('directorProgress');self.director_progress.setTextFormat(Qt.TextFormat.PlainText);self.director_progress.setWordWrap(True);self.director_progress.hide();layout.addWidget(self.director_progress)
         stats=QHBoxLayout();self.tokens=QLabel('会話トークン数（概算）：0');self.tokens.setObjectName('secondary');self.tokens.setWordWrap(True);stats.addWidget(self.tokens,1)
         self.clear_button=QPushButton('会話をクリア…');self.clear_button.setAutoDefault(False);self.clear_button.clicked.connect(self.clear_conversation);stats.addWidget(self.clear_button);layout.addLayout(stats)
         line=QFrame();line.setObjectName('headerLine');line.setFixedHeight(1);layout.addWidget(line)
@@ -191,14 +192,11 @@ class TextInput(QDialog):
         scroll=self.scroll.verticalScrollBar();scroll.rangeChanged.connect(self.scroll_range_changed);scroll.sliderPressed.connect(self.pause_follow);scroll.actionTriggered.connect(self.pause_follow)
         self.director_controls=QWidget(self.panel);dc=QHBoxLayout(self.director_controls);dc.setContentsMargins(0,0,0,0);dc.setSpacing(4)
         director=self.window.ai_director
-        for label,callback in (('設定',director.configure),('元に戻す',director.undo),('やり直す',director.redo),('演出停止',director.stop)):
+        for label,callback in (('設定',director.configure),('演出停止',director.stop)):
             b=QPushButton(label);b.setAutoDefault(False);b.clicked.connect(callback);dc.addWidget(b)
-        presets=QPushButton('プリセット');presets.setAutoDefault(False);presets.clicked.connect(lambda:director.presets(self,presets));dc.addWidget(presets);layout.addWidget(self.director_controls);self.director_controls.hide()
-        self.proposal_controls=QWidget(self.panel);pc=QHBoxLayout(self.proposal_controls);pc.setContentsMargins(0,0,0,0);pc.setSpacing(4)
-        self.propose_button=QPushButton('3案を提案');self.propose_button.setAutoDefault(False);self.propose_button.clicked.connect(self.propose_scene);pc.addWidget(self.propose_button)
-        self.choose_button=QPushButton('演出案を選択');self.choose_button.setAutoDefault(False);self.choose_button.clicked.connect(self.choose_scene);pc.addWidget(self.choose_button)
-        music=QPushButton('楽曲');music.setAutoDefault(False);music.clicked.connect(lambda:director.music_menu(self,music));pc.addWidget(music)
-        layout.addWidget(self.proposal_controls);self.proposal_controls.hide()
+        presets=QPushButton('プリセット');presets.setAutoDefault(False);presets.clicked.connect(lambda:director.presets(self,presets));dc.addWidget(presets)
+        music=QPushButton('楽曲');music.setAutoDefault(False);music.clicked.connect(lambda:director.music_menu(self,music));dc.addWidget(music)
+        layout.addWidget(self.director_controls);self.director_controls.hide()
         self.operation_toggle=QPushButton('スタジオ操作設定 ▾');self.operation_toggle.setCheckable(True);self.operation_toggle.setAutoDefault(False);layout.addWidget(self.operation_toggle);self.operation_toggle.hide()
         self.operation_panel=QWidget(self.panel);op_layout=QGridLayout(self.operation_panel);op_layout.setContentsMargins(0,0,0,0);op_layout.setSpacing(4);self.operation_buttons={}
         for i,(key,label) in enumerate((('rotate','視点回転'),('zoom','ズーム'),('pan','視点移動'),('move','キャラ移動'),('touch','タッチ'),('director_camera','Directorカメラ'),('grid','グリッドライン'),('follow','カメラ追従'),('effects_follow','演出追従'))):
@@ -206,7 +204,6 @@ class TextInput(QDialog):
             b.toggled.connect(lambda checked,k=key:director.set_operation(k,checked));self.operation_buttons[key]=(b,label);op_layout.addWidget(b,i//2,i%2)
         self.resume_camera_button=QPushButton('自動視点に戻す');self.resume_camera_button.setAutoDefault(False);self.resume_camera_button.clicked.connect(director.resume_camera);op_layout.addWidget(self.resume_camera_button,5,0,1,2)
         layout.addWidget(self.operation_panel);self.operation_panel.hide();self.operation_toggle.toggled.connect(self.show_operations)
-        self.director_progress=QProgressBar();self.director_progress.setTextVisible(True);self.director_progress.hide();layout.addWidget(self.director_progress)
         self.director_progress_detail=QLabel();self.director_progress_detail.setWordWrap(True);self.director_progress_detail.setObjectName('secondary');self.director_progress_detail.hide();layout.addWidget(self.director_progress_detail)
         self.reasoning_toggle=QPushButton('推論内容を表示');self.reasoning_toggle.setCheckable(True);self.reasoning_toggle.setAutoDefault(False);layout.addWidget(self.reasoning_toggle);self.reasoning_toggle.hide()
         self.reasoning_preview=QPlainTextEdit();self.reasoning_preview.setReadOnly(True);self.reasoning_preview.setMaximumHeight(150);layout.addWidget(self.reasoning_preview);self.reasoning_preview.hide()
@@ -218,7 +215,7 @@ class TextInput(QDialog):
         self.stop_button=QPushButton('停止');self.stop_button.setAutoDefault(False);self.stop_button.clicked.connect(self.stop_response);bar.addWidget(self.stop_button)
         self.button=QPushButton('送信');self.button.setIconSize(QSize(17,17));self.button.setObjectName('send');self.button.setAutoDefault(False);self.button.clicked.connect(self.submit);bar.addWidget(self.button);cl.addLayout(bar);layout.addWidget(composer)
         self.grips=[ChatGrip(self,left,top) for left,top in ((True,True),(False,True),(True,False),(False,False))];self.position_grips()
-        self.timer=QTimer(self);self.timer.setInterval(150);self.timer.timeout.connect(self.refresh);self.window.ai_director.changed.connect(self.refresh);self.apply_theme();self.resize_entry()
+        self.timer=QTimer(self);self.timer.setInterval(150);self.timer.timeout.connect(self.refresh);self.window.ai_director.changed.connect(self.refresh_visible);self.apply_theme();self.resize_entry()
     def apply_theme(self):
         palette=chat_palette(self.dark,self.agent=='director')
         self.setStyleSheet(chat_stylesheet(self.dark,self.opacity,self.agent=='director'))
@@ -264,6 +261,9 @@ class TextInput(QDialog):
         self.timer.start();self.refresh();self.scroll_latest();self.entry.setFocus()
     def hideEvent(self,event):
         self.timer.stop();self.settings.setValue('geometry',self.saveGeometry());super().hideEvent(event)
+    def refresh_visible(self):
+        if self.isVisible():self.refresh()
+
     def sync_messages(self,log,name,key):
         revision=(log,log.revision) if log is not None else (None,None)
         if key==self.last_key and revision==self.last_revision:return
@@ -348,7 +348,7 @@ class TextInput(QDialog):
     def switch_agent(self,agent):
         if agent==self.agent:return
         self.drafts[self.agent]=self.entry.toPlainText();self.agent=agent;self.entry.setPlainText(self.drafts[agent]);self.error=''
-        self.director_controls.setVisible(agent=='director');self.proposal_controls.setVisible(agent=='director');self.operation_toggle.setVisible(agent=='director');self.show_operations(self.operation_toggle.isChecked())
+        self.director_controls.setVisible(agent=='director');self.operation_toggle.setVisible(agent=='director');self.show_operations(self.operation_toggle.isChecked())
         self.entry.setPlaceholderText('演出について指示してください…' if agent=='director' else 'メッセージを入力…');self.apply_theme();self.refresh()
 
     def refresh_director_progress(self,a):
@@ -357,19 +357,26 @@ class TextInput(QDialog):
         self.director_progress.setVisible(visible);self.director_progress_detail.setVisible(visible)
         if not visible:return
         complete=sum(state=='done' for _,state,_,_ in stages)
-        # Planning determines the number of tracks; until then no fake percent.
-        if not stages or (len(stages)==1 and stages[0][1]!='done'):
-            self.director_progress.setRange(0,0)
+        unsuccessful=sum(state in ('failed','cancelled') for _,state,_,_ in stages)
+        # Planning determines the number of tracks; do not imply 100% before
+        # the worker has registered the specialist stages and merge.
+        if not stages:
+            summary='準備状況：○  準備中…'
+        elif len(stages)==1 and stages[0][0]=='全体企画' and not unsuccessful:
+            summary='準備状況：'+('●  全体企画完了・工程数を確認中' if complete else '○  全体企画中（工程数未確定）')
         else:
-            self.director_progress.setRange(0,len(stages));self.director_progress.setValue(complete);self.director_progress.setFormat(f'{complete}/{len(stages)} 完了')
+            dots='●'*complete+'×'*unsuccessful+'○'*(len(stages)-complete-unsuccessful)
+            summary=f'準備状況：{dots}  {complete}/{len(stages)} 完了'
+        if self.director_progress.text()!=summary:self.director_progress.setText(summary)
         labels={'waiting':'待機','generating':'生成中','retrying':'再生成中','validating':'検証中','done':'完了','failed':'失敗','cancelled':'中止'}
         detail=' ／ '.join(f'{name}：{labels[state]}'+(f'（{attempt}回目）' if attempt>1 else '')+(f' {count:,}文字' if count and state in ('generating','retrying') else '') for name,state,attempt,count in stages) or '準備中…'
-        if self.director_progress_detail.text()!=detail:self.director_progress_detail.setText(detail)
+        if self.director_progress_detail.text()!=detail:
+            self.director_progress_detail.setText(detail);self.director_progress.setToolTip(detail)
 
     def refresh(self):
         if self.agent=='director':
             self.sync_operations()
-            a=self.window.ai_director;self.refresh_director_progress(a);self.propose_button.setEnabled(bool(self.entry.toPlainText().strip()));self.choose_button.setEnabled(not a.pending and bool(a.proposals));reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
+            a=self.window.ai_director;self.refresh_director_progress(a);reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
             if self.reasoning_preview.isVisible() and self.reasoning_preview.toPlainText()!=reasoning:
                 self.reasoning_preview.setPlainText(reasoning);self.reasoning_preview.verticalScrollBar().setValue(self.reasoning_preview.verticalScrollBar().maximum())
             self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'{"演出案" if a.pending_proposal else "演出"}を生成中（合計 {nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '') + ('\n'+a.cue_status if a.cue_status else '') + ('\n'+a.music_status if getattr(a,'music_status','') else '')))
@@ -412,26 +419,6 @@ class TextInput(QDialog):
         d = self.window.realtime_dialog
         if d and d.transport:
             d.cancel_response()
-
-    def propose_scene(self):
-        text=self.entry.toPlainText().strip()
-        if self.agent!='director' or not text:return
-        self.error=''
-        try:self.window.ai_director.submit(text,propose=True,replace=True);self.entry.clear()
-        except Exception as exc:self.error=str(exc)
-        self.refresh()
-
-    def choose_scene(self):
-        a=self.window.ai_director
-        if self.agent!='director' or a.pending or not a.proposals:return
-        proposals=a.proposals
-        labels=[f'{i+1}．{p["title"]}' for i,p in enumerate(proposals)]
-        choice,ok=QInputDialog.getItem(self,'演出案の選択','チャットに提示された演出案を選んでください．',labels,0,False)
-        if not ok or a.proposals is not proposals:return
-        self.error=''
-        try:a.choose_proposal(labels.index(choice))
-        except Exception as exc:self.error=str(exc)
-        self.refresh()
 
     def submit(self):
         self.error='';self.refresh();text=self.entry.toPlainText().strip()

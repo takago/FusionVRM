@@ -37,16 +37,18 @@ def refresh_feedback(self):
     touch=touch_settings(active(self.config) or {})
     chat=getattr(self,'text_input',None)
     motion_state=self.ctl.snapshot()
-    engine_blocked=getattr(self,'studio_user',False) or should_pause_stroll(visible=self.isVisible() and not self._tray_hidden, switching=self.character_switching or self.quitting,
+    visible=self.isVisible() and not self._tray_hidden
+    switching=self.character_switching or self.quitting
+    listening=phase in ('listen','recognize') or bool(session and getattr(session,'listening',False))
+    busy=phase in BUSY_PHASES or bool(session and getattr(session.transport,'notice_active',False))
+    # Engine owns its playback exclusion. Modal dialogs and popups inhibit
+    # procedural strolling; ordinary chat focus inhibits neither motion mode.
+    self.ctl.engine_ui_busy=bool(not visible or switching or getattr(self,'studio_user',False) or playing or listening or busy or self.media.has_active('motion'))
+    stroll_blocked=self.ctl.engine_ui_busy or should_pause_stroll(
         dialog=bool(QApplication.activeModalWidget() or QApplication.activePopupWidget()),
-        speaking=playing, listening=phase in ('listen','recognize') or bool(session and getattr(session,'listening',False)),
-        busy=phase in BUSY_PHASES or bool(session and getattr(session.transport,'notice_active',False)),
-        motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),
-        priority=self.ctl.text_motion.priority_pending() or bool(self.ctl.autonomous and self.ctl.autonomous.motion_blocked()) or (
-            self.media.has_active('motion')),
+        speaking=playing, motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),
+        priority=self.ctl.text_motion.priority_pending() or bool(self.ctl.autonomous and self.ctl.autonomous.motion_blocked()),
         manual=time.monotonic()<self.ctl.manual_until)
-    self.ctl.engine_ui_busy=engine_blocked
-    stroll_blocked=engine_blocked or bool(chat and chat.isActiveWindow())
     controls=dict(stroll_blocked=stroll_blocked or self.ctl.idle_return.mode()!='off',touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.group_active),chat=bool(chat and chat.isVisible()),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
     if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
         self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()

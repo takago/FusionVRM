@@ -1,3 +1,4 @@
+import {DirectorFade} from './director_fade.js';
 import {FacialAnimation} from './facial_animation.js';
 import {StudioInputPolicy} from './studio_input_policy.js';
 import {samplePose} from './pose_wire.js';
@@ -59,6 +60,20 @@ const floor=new THREE.Mesh(new THREE.PlaneGeometry(1000,1000),new THREE.MeshBasi
 floor.rotation.x=-Math.PI/2;scene.add(floor);floor.updateMatrixWorld(true);
 const stage=createStage(scene,renderer,light,ambientLight);
 let stageSettings=stageOptions(),stageYaw=0,stagePitch=12,stageZoom=1,stageViewport=null,stageView='free',stageLayout='initial',stageFrame=null;
+const fadeOverlay=document.createElement('div');
+Object.assign(fadeOverlay.style,{position:'absolute',zIndex:'9',pointerEvents:'none',background:'#000',opacity:'0',transition:'opacity .5s ease-in-out'});
+fadeOverlay.setAttribute('aria-hidden','true');document.body.appendChild(fadeOverlay);
+function layoutDirectorFade(){
+    const v=stageViewport??{x:0,y:0,width:innerWidth,height:innerHeight};
+    Object.assign(fadeOverlay.style,{left:v.x+'px',top:v.y+'px',width:v.width+'px',height:v.height+'px'});
+}
+function applyDirectorScene(scene){studioInput.newScene();stage.showDirector.configure(scene||null);stage.showDirector.setEnabled(walkMode);stage.configure(stageSettings,walkMode,vrm);if(scene?.base?.camera?.enabled&&studioInput.directorCamera)switchCamera('free');lastMask=-100;framePacer.invalidate();}
+const directorFade=new DirectorFade({opacity:(value,instant=false)=>{
+    layoutDirectorFade();
+    if(instant){fadeOverlay.style.transition='none';fadeOverlay.style.opacity=String(value);void fadeOverlay.offsetWidth;fadeOverlay.style.transition='opacity .5s ease-in-out';}
+    else fadeOverlay.style.opacity=String(value);
+},apply:applyDirectorScene,clock:c=>stage.showDirector.clock(c.seconds,c.rms,c.spectrum)});
+
 const stageTarget=new THREE.Vector3(),stageFollowPos=new THREE.Vector3(),stageDesktopOffset=new THREE.Vector3();let nativePad=null,nativePadAt=0,nativePadStatus='',nativePadPaused=false,manualWalking=false,lastManualNotice=0,manualError='',manualErrorAt=0;
 let desktopPadEnabled=true,desktopPadDirty=false,desktopPadLastSave=0,desktopPadLastMove=-Infinity;
 const modeSwitch=createModeSwitchLatch(),buttonEdges=createButtonEdges();
@@ -291,7 +306,7 @@ function setWalkMode(on){
         if(vrm){const pos=horizontalAvatarPosition();cameraOrbitOffset.copy(stageTarget).sub(frameTarget(currentFrame??desiredFrame()));cameraFollow.reset(pos);}
         cameraYaw=stageYaw;cameraPitch=stagePitch;cameraZoom=stageZoom;desktopPadDirty=true;desktopPadLastMove=performance.now();
     }
-    walkMode=on;folderButton.hidden=on;stageKeys.clear();stageBar.show(on);stage.configure(stageSettings,on,vrm);lastMask=-100;
+    walkMode=on;if(!on)directorFade.reset();folderButton.hidden=on;stageKeys.clear();stageBar.show(on);stage.configure(stageSettings,on,vrm);lastMask=-100;
     if(on)renderer.domElement.focus();fit();if(!on)saveDesktopPadCamera(true);
 }
 const facial=new FacialAnimation();
@@ -575,7 +590,7 @@ function applyViewCommand(c){
             autoOrbit = false;
         }
     }
-    if(c.camera_sway)swayOptions=c.camera_sway;desktopPadEnabled=c.desktop_gamepad!==false;configurePerformance(c.performance);lastMask=-100;if(walkMode===(!!c.walk_mode&&!!c.stage)&&!desktopPadDirty&&performance.now()-desktopPadLastMove>350){if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;if(!walkMode){cameraZoom=c.zoom;setOrbitAngles(autoOrbit ? cameraYaw : (c.yaw??0),c.pitch??0);}}maskEnabled=c.mask;desktopStage=!!c.stage;stageViewport=c.stage_viewport??null;if(c.studio_input){const old=studioInput.options;studioInput.configure(c.studio_input);if(walkMode){if(old.move&&!studioInput.options.move){manualStop();if(walker&&destination.visible&&!strolling)endWalk();}if(old.touch&&!studioInput.options.touch){touchPhysics.cancel();touchDwell.reset();}if(old.rotate&&!studioInput.options.rotate||old.pan&&!studioInput.options.pan||old.zoom&&!studioInput.options.zoom){cameraMove=null;cancelDrag();}}}if(c.stage_options)stageChange(c.stage_options);setWalkMode(!!c.walk_mode&&desktopStage);anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;
+    if(c.camera_sway)swayOptions=c.camera_sway;desktopPadEnabled=c.desktop_gamepad!==false;configurePerformance(c.performance);lastMask=-100;if(walkMode===(!!c.walk_mode&&!!c.stage)&&!desktopPadDirty&&performance.now()-desktopPadLastMove>350){if(framing!==c.framing&&currentFrame)frameTransition={from:{...currentFrame},start:time};framing=c.framing;if(!walkMode){cameraZoom=c.zoom;setOrbitAngles(autoOrbit ? cameraYaw : (c.yaw??0),c.pitch??0);}}maskEnabled=c.mask;desktopStage=!!c.stage;stageViewport=c.stage_viewport??null;layoutDirectorFade();if(c.studio_input){const old=studioInput.options;studioInput.configure(c.studio_input);if(walkMode){if(old.move&&!studioInput.options.move){manualStop();if(walker&&destination.visible&&!strolling)endWalk();}if(old.touch&&!studioInput.options.touch){touchPhysics.cancel();touchDwell.reset();}if(old.rotate&&!studioInput.options.rotate||old.pan&&!studioInput.options.pan||old.zoom&&!studioInput.options.zoom){cameraMove=null;cancelDrag();}}}if(c.stage_options)stageChange(c.stage_options);setWalkMode(!!c.walk_mode&&desktopStage);anchorX=c.anchor_x??innerWidth/2;anchorY=c.anchor_y??innerHeight/2;avatarHeight=c.avatar_height??innerHeight;
     if (c.camera_mode && !(walkMode&&studioInput.directorCamera&&stage.showDirector.sample()?.camera.enabled)) {
         switchCamera(c.camera_mode);
         if (walkMode && director.mode !== 'free') stageBar.view(director.mode);
@@ -588,8 +603,8 @@ async function command(c){switch(c.op){case 'receive_progress':applyReceiveProgr
 case 'get_current_pose':return snapshotPose(vrm?.humanoid);
 case 'director_resume_camera':studioInput.newScene();framePacer.invalidate();break;
 case 'director_manual_camera':studioInput.manualCamera();break;
-case 'director_scene':studioInput.newScene();stage.showDirector.configure(c.scene||null);stage.showDirector.setEnabled(walkMode);stage.configure(stageSettings,walkMode,vrm);if(c.scene?.base?.camera?.enabled&&studioInput.directorCamera)switchCamera('free');lastMask=-100;framePacer.invalidate();break;
-case 'director_clock':stage.showDirector.clock(c.seconds,c.rms,c.spectrum);break;
+case 'director_scene':directorFade.setScene(c.scene||null,!!c.fade&&walkMode);break;
+case 'director_clock':directorFade.setClock(c);break;
 case 'studio_control':stageBar.studio(!!c.user,!!c.busy,c.status);if(!c.user||!c.busy)clearCapturePose();lastMask=-100;break;
 case 'director_stand':{
     // A late Director stop must not cancel a user motion or live capture.

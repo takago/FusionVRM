@@ -1,15 +1,17 @@
 """Scene-local on-demand TTS using existing OpenAI WAV and audio helpers."""
 import threading
+from collections import OrderedDict
 
 
 _PLAY_LOCK = threading.Lock()
+_CACHE_LIMIT = 12
 
 
 class CueAudio:
     def __init__(self, config, phrases, speaker=None, gain=1., synth=None, play=None):
         self.stop_event = threading.Event()
         self.play_stop = threading.Event()
-        self.cache = {}
+        self.cache = OrderedDict()
         self.errors = set()
         self.playing = False
         self.generating = False
@@ -18,7 +20,7 @@ class CueAudio:
         self.config = dict(config)
         self.speaker, self.gain = speaker, gain
         self.synth, self.play = synth, play
-        self.phrases = list(dict.fromkeys(phrases))[:12]
+        self.phrases = list(dict.fromkeys(phrases))
 
     def trigger(self, phrase):
         with self.lock:
@@ -35,7 +37,10 @@ class CueAudio:
 
     def _run(self, phrase, stop):
         try:
-            raw = self.cache.get(phrase)
+            with self.lock:
+                raw = self.cache.get(phrase)
+                if raw is not None:
+                    self.cache.move_to_end(phrase)
             if not raw:
                 try:
                     if self.synth is None:
@@ -51,6 +56,8 @@ class CueAudio:
                     with self.lock:
                         if not self.stop_event.is_set() and not stop.is_set():
                             self.cache[phrase] = raw
+                            if len(self.cache) > _CACHE_LIMIT:
+                                self.cache.popitem(last=False)
                 except Exception:
                     with self.lock:
                         if not self.stop_event.is_set() and not stop.is_set():

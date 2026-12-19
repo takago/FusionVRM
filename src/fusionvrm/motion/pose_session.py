@@ -60,7 +60,9 @@ class PoseSession:
                         self.changed.wait(.05);self.changed.clear()
                         with self.lock:frame=self.frame;age=time.monotonic()-self.frame_at;changed_model=self.epoch!=epoch
                         if changed_model:break
-                        if age>2:break
+                        if age>2:
+                            print(f'Pose stream: renderer frame timeout ({age:.2f}s); reconnecting',flush=True)
+                            break
                         if frame and frame['seq']!=last and age<.5:
                             ws.send(json.dumps(frame,separators=(',',':'),allow_nan=False));last=frame['seq']
                         if self.recognize and supported:

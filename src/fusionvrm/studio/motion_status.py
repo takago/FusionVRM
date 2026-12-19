@@ -42,9 +42,47 @@ def motion_progress(ctl, adapter):
     if info and info.get('type') == 'behavior_error':
         return 'Engineエラー：'+str(info.get('detail',''))[:160]
     if info and info.get('stage'):
-        label=_LABELS.get(info['stage'], str(info['stage'])[:80])
-        reason={'renderer_unavailable':'描画状態待ち','ui_busy':'UI操作中','motion_loading':'モーション読込中','motion_playback':'別のモーション再生中','direct_control':'手動操作中','speech_playback':'発話中','music_playback':'楽曲再生中','other_motion':'別の動作処理中','manual_hold':'操作後の待機','engine_loading':'Engineモーション読込中','engine_playback':'Engineモーション再生中','completion_ack_missing':'完了通知の欠落','completion_timeout':'完了通知の期限超過','prefetch_expired':'先読みの期限超過','planned_pause':'予定された休止'}.get(info.get('detail'))
-        return label+('（'+reason+'）' if reason else '')
+        return behavior_label(info)
     if not adapter.available():
-        return '動作可能になるまで待機中'
+        return '動作可能になるまで待機中（'+reason_label(adapter.unavailable_reason())+'）'
     return 'Engineへの指示設定済み・応答待ち'
+
+
+_REASONS = {
+    'renderer_unavailable':'描画からの姿勢通知待ち', 'ui_busy':'画面切替・会話・優先ジョブの終了待ち',
+    'inactive':'自律動作無効・モデル未準備', 'motion_loading':'モーション読込中', 'motion_playback':'別のモーション再生中',
+    'direct_control':'手動操作中', 'speech_playback':'発話中', 'music_playback':'楽曲再生中',
+    'other_motion':'別の動作処理中（歩行・姿勢遷移など）', 'manual_hold':'操作後の待機',
+    'engine_loading':'Engineモーション読込中', 'engine_playback':'Engineモーション再生中',
+    'completion_ack_missing':'完了通知の欠落', 'completion_timeout':'完了通知の期限超過',
+    'prefetch_expired':'先読みの期限超過', 'planned_pause':'予定された休止', 'already_upright':'既に立位',
+    'posture_uncertain':'姿勢不明・再評価中', 'posture_uncertain_no_safe_motion':'姿勢情報不足・安全な動作を再評価中',
+    'posture_uncertain_verification':'姿勢遷移の確認待ち', 'posture_uncertain_recovery':'姿勢不明・現在姿勢を維持する動作で復旧',
+    'inactive_revision':'指示の切替待ち', 'state_heartbeat_stale':'状態通知途絶', 'no_pose_frames':'骨格姿勢未受信',
+    'pose_stream_stale':'骨格姿勢の更新待ち', 'idle_pose_not_received':'静止時の姿勢待ち',
+    'awaiting_post_playback_frame':'再生完了後の姿勢待ち', 'client_busy':'クライアントの動作終了待ち',
+    'prefetched_client_busy':'先読み済み・クライアントの動作終了待ち',
+    'no_recognition_result':'認識結果未受信', 'empty_recognition_result':'認識結果が空',
+    'awaiting_post_transition_window':'姿勢遷移後の認識待ち', 'recognition_result_stale':'認識結果の更新待ち',
+    'awaiting_full_idle_window':'静止時の認識用フレーム収集中',
+}
+
+
+def reason_label(detail):
+    detail=str(detail or '')
+    if detail in _REASONS:return _REASONS[detail]
+    if detail:
+        try:
+            seconds=float(detail)
+        except ValueError:
+            return '詳細：'+detail[:120]
+        if 0<=seconds<=60:return f'予定された休止 {seconds:g}秒'
+    return '詳細なし'
+
+
+def behavior_label(info):
+    stage=info.get('stage','')
+    label=_LABELS.get(stage,str(stage)[:80])
+    detail=info.get('detail','')
+    if info.get('type')=='behavior_error':return label+'：'+str(detail)[:160]
+    return label+('（'+reason_label(detail)+'）' if detail else '')
