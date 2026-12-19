@@ -89,17 +89,21 @@ for(const framing of ['full','upper','bust'])for(const activeHip of [false,true]
     for(let i=0;i<20;i++){call('setWalkMode(true);setWalkMode(false)');relative().forEach((p,i)=>close(p,stageRelative[i]));}
 });
 
-test('both mode render paths use shared lighting update',()=>{
+test('camera fitting does not update the stage; both render modes update it once',()=>{
     const c=context(),calls=[],configs=[];
     c.stageSettings.lightMode='camera';c.stageSettings.lightElevation=60;
     c.stage.update=(position,camera)=>calls.push({position,camera});
     c.stage.configure=(options,on)=>configs.push({mode:options.lightMode,elevation:options.lightElevation,on});
-    runInNewContext('fit();setWalkMode(true);fit();setWalkMode(false);fit()',c);
-    assert.ok(calls.length>=4);assert.ok(calls.every(v=>v.camera===c.camera));
+    c.stage.sampleTrail=()=>{};c.stage.showDirector={sample:()=>null};c.stage.themes={tick(){}};
+    c.framePacer={delta:1/60};c.metrics={enabled:false};c.renderAvatar=()=>{};
+    runInNewContext(fn('function renderStageFrame(){','function updateAvatarHUD(){'),c);
+    runInNewContext('fit();fit();renderStageFrame();setWalkMode(true);fit();fit();renderStageFrame();setWalkMode(false);fit();renderStageFrame()',c);
+    assert.equal(calls.length,3);assert.ok(calls.every(v=>v.camera===c.camera));
     assert.deepEqual(configs,[{mode:'camera',elevation:60,on:true},{mode:'camera',elevation:60,on:false}]);
     c.stageSettings.lightMode='fixed';
     runInNewContext('setWalkMode(true);setWalkMode(false)',c);
     assert.deepEqual(configs.slice(-2),[{mode:'fixed',elevation:60,on:true},{mode:'fixed',elevation:60,on:false}]);
+    assert.equal(calls.length,3);
 });
 
 test('actual renderer: framing and zoom preserve portrait orbit radius across modes',()=>{
@@ -190,4 +194,15 @@ test('stage toggles never bake a visual yaw into the manual orbit',()=>{
         runInNewContext('setWalkMode(false)',c);
         assert.equal(c.cameraYaw,42);
     }
+});
+
+test('Director camera adjustment cannot duplicate stage updates',()=>{
+    const c=context(),events=[];c.stage.sampleTrail=()=>events.push('trail');
+    c.stage.showDirector={sample:()=>({camera:{enabled:true,yaw:30,pitch:12,zoom:1}})};
+    c.stage.themes={tick(){assert.fail('built-in theme must not tick with Director active');}};
+    c.stage.update=()=>events.push('stage');c.framePacer={delta:1/60};c.metrics={enabled:false};c.renderAvatar=()=>events.push('render');
+    c.director={mode:'free'};c.studioInput.newScene();
+    runInNewContext(fn('function renderStageFrame(){','function updateAvatarHUD(){'),c);
+    runInNewContext('setWalkMode(true);fit();fit();renderStageFrame()',c);
+    assert.deepEqual(events,['trail','stage','render']);
 });

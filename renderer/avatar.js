@@ -111,9 +111,13 @@ function stageChange(input,save=false){
     if(save)bridge?.stageAction('options',JSON.stringify(stageSettings));lastMask=-100;framePacer.invalidate();
 }
 function stageCapture(){
-    if(!vrm)return;const bg=scene.background,marker=destination.visible;
+    if(!vrm)return;
+    let bg=scene.background;const marker=destination.visible;
     const capture=(opaque=false)=>{renderAvatar();const source=renderer.domElement;const v=desktopStage?stageViewport:null;if(!v)return source.toDataURL('image/png');const rx=source.width/innerWidth,ry=source.height/innerHeight;const out=document.createElement('canvas');out.width=Math.max(1,Math.round(v.width*rx));out.height=Math.max(1,Math.round(v.height*ry));const ctx=out.getContext('2d');ctx.drawImage(source,Math.round(v.x*rx),Math.round(v.y*ry),out.width,out.height,0,0,out.width,out.height);if(opaque){ctx.globalCompositeOperation='destination-over';ctx.fillStyle=stageSettings.backgroundColor;ctx.fillRect(0,0,out.width,out.height);}return out.toDataURL('image/png');};
-    try{destination.visible=false;scene.background=bg??stage.photoBackground();const background=capture(true);const transparent=stage.maskRender(()=>capture(false));bridge?.stageAction('capture',JSON.stringify({background,transparent}));}catch(e){statusHUD.message('撮影エラー',3,'error');console.warn(e);}finally{scene.background=bg;destination.visible=marker;framePacer.invalidate();}
+    try{
+        // Refresh once before either capture; never update inside maskRender.
+        stage.update(horizontalAvatarPosition(),camera,studioInput.options.effects_follow);bg=scene.background;
+        destination.visible=false;scene.background=bg??stage.photoBackground();const background=capture(true);const transparent=stage.maskRender(()=>capture(false));bridge?.stageAction('capture',JSON.stringify({background,transparent}));}catch(e){statusHUD.message('撮影エラー',3,'error');console.warn(e);}finally{scene.background=bg;destination.visible=marker;framePacer.invalidate();}
 }
 function stageAction(op,value){
     switch(op){case 'mask':lastMask=-100;break;case 'options':stageChange(value,true);break;
@@ -445,7 +449,7 @@ function fit(){
         const lens=lensFor(target,yaw,pitch,stageZoom,p.fov),d=lens.distance;
         applyCameraProjection(w,h,p,lens.fov);
         camera.position.set(target.x+d*Math.cos(pitch)*Math.sin(yaw),target.y+d*Math.sin(pitch),target.z+d*Math.cos(pitch)*Math.cos(yaw));applySway(target,frameTarget(currentFrame));
-        stage.update(pos,camera,studioInput.options.effects_follow);stageBar.position(x,v.y+8,v.width);return;
+        stageBar.position(x,v.y+8,v.width);return;
     }
     const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
     const p=desktopStage?stageProjection(w,h,anchorX,anchorY,avatarHeight):null;
@@ -458,7 +462,6 @@ function fit(){
     applyCameraProjection(w,h,p,lens.fov);
     camera.position.set(target.x+d*Math.cos(pitch)*Math.sin(yaw),target.y+d*Math.sin(pitch),target.z+d*Math.cos(pitch)*Math.cos(yaw));
     applySway(target,frameCenter);
-    stage.update(horizontalAvatarPosition(),camera,studioInput.options.effects_follow);
 }
 function applySway(target,frameCenter){
     const pivot=avatarPivot(frameCenter);
@@ -692,12 +695,16 @@ if(director.first){
 }
 
 function renderStageFrame(){
+const plan=walkMode?stage.showDirector.sample():null;
 if(walkMode){
-    const plan=stage.showDirector.sample();
     if(plan?.camera.enabled&&vrm&&studioInput.directorCamera){if(director.mode!=='free')switchCamera('free');setStageOrbitAngles(plan.camera.yaw,plan.camera.pitch);setStageZoom(plan.camera.zoom);fit();}
-    if(!plan)stage.themes.tick(camera,framePacer.delta);
 }
-if(vrm){const position=horizontalAvatarPosition();stage.sampleTrail(position);stage.update(position,camera,studioInput.options.effects_follow);}
+const position=horizontalAvatarPosition();
+if(vrm)stage.sampleTrail(position);
+// Update visuals only after the final camera is known, once per render.
+stage.update(position,camera,studioInput.options.effects_follow);
+// stage.update restores built-in theme visibility when a Director scene ends.
+if(walkMode&&!plan)stage.themes.tick(camera,framePacer.delta);
 const renderStart=metrics.enabled?performance.now():0;
 renderAvatar();
 if(metrics.enabled){metrics.frames++;metrics.render+=performance.now()-renderStart;}

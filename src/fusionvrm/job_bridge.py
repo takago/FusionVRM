@@ -132,7 +132,11 @@ class TaskManager:
         return self.engine.snapshot()
 
     def history_rows(self):
-        return (self.snapshot() + [dict(row) for row in self.old_rows])[:MAX_HISTORY_ROWS]
+        rows = self.engine.snapshot(limit=MAX_HISTORY_ROWS)
+        return rows + [dict(row) for row in self.old_rows[:MAX_HISTORY_ROWS-len(rows)]]
+
+    def has_active(self, kind):
+        return self.engine.has_active(kind)
 
     def count(self):
         return self.engine.count()

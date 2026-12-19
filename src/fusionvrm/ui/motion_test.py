@@ -29,7 +29,7 @@ class MotionTest(QDialog):
             b=QPushButton(label);b.clicked.connect(lambda checked=False,k=case:self.play_getup_fixture(k));row.addWidget(b)
         layout.addLayout(row);row=QHBoxLayout();self.expression=QComboBox();self.strength=QDoubleSpinBox();self.strength.setRange(0,1);self.strength.setSingleStep(.1);self.strength.setValue(.8);b=QPushButton('表情適用');b.clicked.connect(self.test_expression);row.addWidget(self.expression);row.addWidget(self.strength);row.addWidget(b);b=QPushButton("表情リセット");b.clicked.connect(self.reset_expression);row.addWidget(b);layout.addLayout(row)
         self.status=QLabel('');self.status.setWordWrap(True);layout.addWidget(self.status)
-        self.auto.toggled.connect(lambda v:self.ctl.submit('auto',value=v));self.speed.valueChanged.connect(lambda v:self.ctl.submit('speed',value=v));self.timer=QTimer(self);self.timer.setInterval(100);self.timer.timeout.connect(self.poll);self.refresh();self.timer.start();self.update_generation()
+        self.auto.toggled.connect(lambda v:self.ctl.submit('auto',value=v));self.speed.valueChanged.connect(lambda v:self.ctl.submit('speed',value=v));self.timer=QTimer(self);self.timer.setInterval(100);self.timer.timeout.connect(self.poll);self.refresh();self.update_generation()
     def setup_generation(self,layout):
         c=self.ctl.text_motion.settings()
         layout.addWidget(QLabel('VRM-Motion-API'))
@@ -185,8 +185,9 @@ class MotionTest(QDialog):
         except OSError as e:QMessageBox.warning(self,'保存失敗',str(e))
     def refresh(self):
         self.update_expressions()
-    def update_expressions(self):
-        names=self.ctl.snapshot()['expressions'];old=self.expression.currentText()
+    def update_expressions(self, state=None):
+        if state is None:state=self.ctl.snapshot()
+        names=state['expressions'];old=self.expression.currentText()
         if names!=[self.expression.itemText(i) for i in range(self.expression.count())]:
             self.expression.clear();self.expression.addItems(names);self.expression.setCurrentIndex(max(0,self.expression.findText(old)))
     def play_getup_fixture(self,case):
@@ -204,20 +205,26 @@ class MotionTest(QDialog):
         self.preview_allowed=False;self.repeat_token=None
         self.future=None;self.waiting=False;self.ctl.submit('stop',fade=.25);self.status.setText('停止');self.update_generation()
     def poll(self):
-        self.update_expressions()
         if self.repeat_token and not self.ctl.continuous_motion.valid(self.repeat_token):
             self.repeat_token=None;self.gen_status.setText('継続生成が終了しました．詳細はモーションログを参照してください．');self.update_generation()
         if self.future and self.future.done():
             result=self.future.result();self.future=None
-            if not result.get('ok'):self.status.setText('再生失敗: '+str(result.get('error','中断')));self.waiting=False;return
+            if not result.get('ok'):
+                self.update_expressions();self.status.setText('再生失敗: '+str(result.get('error','中断')));self.waiting=False;return
             self.waiting=True;self.status.setText('再生中: '+self.current)
-        if self.waiting and self.ctl.snapshot()['motion']!=self.current:
+        # Read after observing Future completion, not before its state update.
+        state=self.ctl.snapshot();self.update_expressions(state)
+        if self.waiting and state['motion']!=self.current:
             self.waiting=False
-            if self.ctl.snapshot()['motion'] is not None:self.status.setText('別の動作に切り替わりました');return
+            if state['motion'] is not None:self.status.setText('別の動作に切り替わりました');return
             self.status.setText('再生終了')
     def test_expression(self):
         if self.expression.currentText():self.ctl.submit('expression',name=self.expression.currentText(),value=self.strength.value())
     def reset_expression(self):
         self.ctl.submit("reset_expression");self.status.setText("手動表情をリセット（自動まばたき・口パクは継続）")
+    def showEvent(self,e):
+        super().showEvent(e);self.poll();self.timer.start()
+    def hideEvent(self,e):
+        self.timer.stop();super().hideEvent(e)
     def closeEvent(self,e):
         self.stop();super().closeEvent(e)

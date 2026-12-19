@@ -199,7 +199,7 @@ class GuideManager(QDialog):
 
 class MediaTasks(QDialog):
     def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.setModal(False);self.setWindowTitle('作業・生成物');self.resize(850,470);root=QVBoxLayout(self);tabs=QTabWidget();root.addWidget(tabs)
+        super().__init__(owner);self.owner=owner;self.setModal(False);self.setWindowTitle('作業・生成物');self.resize(850,470);root=QVBoxLayout(self);tabs=QTabWidget();root.addWidget(tabs);self.tabs=tabs
         self.jobs=QTableWidget(0,5);self.assets=QTableWidget(0,4)
         for table,labels in [(self.jobs,['作業','状態','経過','指示','ID']),(self.assets,['番号','種類','名前','ID'])]:
             table.setHorizontalHeaderLabels(labels);table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection);table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);table.horizontalHeader().setStretchLastSection(True);table.setColumnHidden(len(labels)-1,True)
@@ -210,7 +210,7 @@ class MediaTasks(QDialog):
             tabs.addTab(widget,title)
         label=QLabel('中止はローカル処理を停止します．生成サーバ側では継続する場合があります．');label.setWordWrap(True);root.addWidget(label)
         b=QPushButton('生成物フォルダを開く');b.clicked.connect(owner.open_generated_folder);root.addWidget(b)
-        self.timer=QTimer(self);self.timer.timeout.connect(self.refresh);self.timer.start(700);self.refresh()
+        self.timer=QTimer(self);self.timer.setInterval(700);self.timer.timeout.connect(self.refresh);self.rows={};tabs.currentChanged.connect(self.refresh)
     def selected(self,t):
         r=t.currentRow();i=t.item(r,t.columnCount()-1) if r>=0 else None;return i.text() if i else None
     def fill(self,t,rows):
@@ -219,14 +219,23 @@ class MediaTasks(QDialog):
             for c,v in enumerate(values):
                 item=t.item(r,c)
                 if item is None:item=QTableWidgetItem();t.setItem(r,c,item)
-                item.setText(str(v))
+                value=str(v)
+                if item.text()!=value:item.setText(value)
             if values[-1]==sel:selected=r
-        if selected>=0:t.selectRow(selected)
+        if selected>=0:
+            if t.currentRow()!=selected or not t.item(selected,0).isSelected():t.selectRow(selected)
         else:t.clearSelection()
     def refresh(self):
-        if not self.isVisible() and self.jobs.rowCount():return
-        rows=self.owner.media.history_rows();self.rows={r['id']:r for r in rows}
-        self.fill(self.jobs,[(r.get('song_title') or r['title'],r['stage']+(f" {r['progress']}%" if r.get('progress') is not None and r['state']=='running' else ''),f"{max(0,int((r.get('ended') or time.time())-(r.get('started') or r['created'])))} 秒",r.get('prompt','')[:160],r['id']) for r in rows]);self.fill(self.assets,[(r['number'],('参照' if r['source']=='reference' else '生成')+' / '+r['kind'],r['name']+('（ボード）' if r['current_board'] else ''),r['id']) for r in self.owner.media.list_media()])
+        if self.tabs.currentIndex()==0:
+            rows=self.owner.media.history_rows();self.rows={r['id']:r for r in rows}
+            now=time.time()
+            self.fill(self.jobs,[(r.get('song_title') or r['title'],r['stage']+(f" {r['progress']}%" if r.get('progress') is not None and r['state']=='running' else ''),f"{max(0,int((r.get('ended') or now)-(r.get('started') or r['created'])))} 秒",r.get('prompt','')[:160],r['id']) for r in rows])
+        else:
+            self.fill(self.assets,[(r['number'],('参照' if r['source']=='reference' else '生成')+' / '+r['kind'],r['name']+('（ボード）' if r['current_board'] else ''),r['id']) for r in self.owner.media.list_media()])
+    def showEvent(self,e):
+        super().showEvent(e);self.refresh();self.timer.start()
+    def hideEvent(self,e):
+        self.timer.stop();super().hideEvent(e)
     def cancel(self):
         i=self.selected(self.jobs)
         if i and not self.owner.media.cancel(i):QMessageBox.information(self,'作業','実行中のタスクではありません．')

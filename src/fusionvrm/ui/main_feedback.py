@@ -43,7 +43,7 @@ def refresh_feedback(self):
         busy=phase in BUSY_PHASES or bool(session and getattr(session.transport,'notice_active',False)),
         motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),
         priority=self.ctl.text_motion.priority_pending() or bool(self.ctl.autonomous and self.ctl.autonomous.motion_blocked()) or (
-            any(row.get('kind')=='motion' and row.get('state') in ('queued','running','converting','cancelling') for row in self.media.snapshot())),
+            self.media.has_active('motion')),
         manual=time.monotonic()<self.ctl.manual_until)
     self.ctl.engine_ui_busy=engine_blocked
     stroll_blocked=engine_blocked or bool(chat and chat.isActiveWindow())
@@ -72,7 +72,7 @@ def refresh_feedback(self):
     if self._tray_hidden:status+='（非表示）'
     tooltip='FusionVRM — '+status
     if label:tooltip+='\n'+label
-    if self.vision and self.vision.camera_ready():tooltip+=' / カメラON'
+    if camera=='ready':tooltip+=' / カメラON'
     if tooltip!=self._tray_feedback[2]:self.tray.setToolTip(tooltip)
     self._tray_feedback=(self._tray_icons[key],status,tooltip)
     chat=getattr(self,'text_input',None)

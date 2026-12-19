@@ -1,24 +1,10 @@
 """Studio sink for the same 24 kHz PCM capture pump used by Realtime chat."""
 import queue
 import threading
-import numpy as np
 from fusionvrm.audio.capture_session import CaptureSession
 from fusionvrm.audio.chat_capture import ChatCapture
-from fusionvrm.audio.realtime_audio import pcm
+from fusionvrm.audio.vad_frame import vad_frame
 from fusionvrm.motion.direct_control import VoiceSegmenter, voice_wav, Cancelled
-
-# Same fixed 32 ms conversion as the existing local input diagnostic.
-_POS = np.arange(512) * 1.5
-_INDEX = _POS.astype(int)
-_FRAC = _POS - _INDEX
-
-
-def vad_frame(raw):
-    if len(raw) != 1536:
-        raise ValueError('Expected 32 ms of 24 kHz PCM16')
-    x = np.frombuffer(raw, dtype='<i2').astype(np.float32)
-    return pcm(x[_INDEX]*(1-_FRAC) + x[_INDEX+1]*_FRAC)
-
 
 class VoiceSink:
     """Only this sink receives Studio PCM; never a Realtime transport."""

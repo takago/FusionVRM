@@ -5,6 +5,7 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
+from itertools import islice
 from .protocol import JobError, Cancelled, json_copy, request_copy, make_event
 from .executor import Execution, Prepared
 
@@ -102,6 +103,11 @@ class AsyncJobManager:
     def count(self):
         with self._cv: return sum(j['public']['state'] in ACTIVE for j in self._jobs.values())
 
+    def has_active(self, kind):
+        """Check a job kind without copying public payloads."""
+        with self._cv:
+            return any(j['public']['kind']==kind and j['public']['state'] in ACTIVE for j in self._jobs.values())
+
     def get_status(self, ident):
         with self._cv:
             if ident not in self._jobs: raise JobError('タスクIDが見つかりません')
@@ -111,8 +117,10 @@ class AsyncJobManager:
         row=self.get_status(ident)
         return row.get('job_result') if row['state']=='completed' else None
 
-    def snapshot(self):
-        with self._cv: return [copy.deepcopy(j['public']) for j in reversed(list(self._jobs.values()))]
+    def snapshot(self, limit=None):
+        with self._cv:
+            rows = islice(reversed(self._jobs.values()), limit)
+            return [copy.deepcopy(j['public']) for j in rows]
 
     def submit_job(self, request, *, private=None):
         """Register JSON request; optional private data is local/trusted, never serialized."""

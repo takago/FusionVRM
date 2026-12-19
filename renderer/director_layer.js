@@ -11,7 +11,7 @@ export class DirectorLayer{
         this.sky=new T.Mesh(new T.SphereGeometry(70,24,12),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{top:{value:new T.Color()},bottom:{value:new T.Color()}},vertexShader:`varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 p;uniform vec3 top,bottom;void main(){gl_FragColor=vec4(mix(bottom,top,smoothstep(-.5,.7,normalize(p).y)),1.);}`}));this.sky.renderOrder=-100;this.root.add(this.sky);
     }
     configure(plan){
-        this.plan=plan;this.origin=null;this.keys=plan?compileTimeline(plan):null;this.elapsed=0;this.rms=0;this.state=null;this.clearBatches();
+        this.plan=plan;this.origin=null;this.keys=plan?compileTimeline(plan):null;this.elapsed=0;this.rms=0;this.state=null;this.sampleTime=null;this.sampleState=null;this.clearBatches();
         // Each distinct validated SVG becomes one texture, never executable DOM.
         for(const texture of this.textures.values())texture.dispose();this.textures.clear();
         this.root.visible=false;
@@ -24,7 +24,13 @@ export class DirectorLayer{
     }
     clock(seconds,rms){this.elapsed=Number.isFinite(seconds)?Math.max(0,seconds):0;this.rms=Math.min(1,Math.max(0,Number(rms)||0));}
     setEnabled(on){this.enabled=!!on;this.root.visible=!!(on&&this.plan);if(!this.root.visible)this.under.intensity=0;}
-    sample(){return this.plan&&this.enabled?sampleTimeline(this.keys,sceneTime(this.plan,this.elapsed)):null;}
+    sample(){
+        if(!this.plan||!this.enabled)return null;
+        const t=sceneTime(this.plan,this.elapsed);
+        // Camera, effects and input-mask readers share the same read-only sample.
+        if(t!==this.sampleTime){this.sampleState=sampleTimeline(this.keys,t);this.sampleTime=t;}
+        return this.sampleState;
+    }
     batch(p){
         let b=this.batches.get(p.id);
         if(b&&b.svg===p.svg&&b.glow===p.glow)return b;

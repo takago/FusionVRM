@@ -34,7 +34,7 @@ class AIDirector(QObject):
         self.requested.connect(self._remote_request,Qt.ConnectionType.QueuedConnection)
         register_director(window.media.engine)
         window.job_events.register('director',self.completed)
-        self.timer=QTimer(self);self.timer.setInterval(50);self.timer.timeout.connect(self.tick);self.timer.start()
+        self.timer=QTimer(self);self.timer.setInterval(50);self.timer.timeout.connect(self.tick)
 
     def settings(self):
         return director_config(self.window.config.get('director'))
@@ -155,12 +155,16 @@ class AIDirector(QObject):
         self.log.delta(uuid.uuid4().hex,reply);self.changed.emit()
 
     def _set(self,scene):
-        if scene is not None:scene=validate_scene(scene)
+        # Internal only: apply validates external scenes; undo/redo store copies
+        # of those validated scenes.
         self.close_cue_audio();self.cue_cursor=CueCursor();self.cue_status=''
         self.setup_cue_audio(scene)
         self.restore_motion();self.current=scene;self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.last_audio=0.;self.motion_status=''
         if scene is not None and not self.window.walk_mode:self.window.set_walk_mode(True)
-        self.sync_renderer();self.status='演出中' if scene is not None else '演出停止';self.changed.emit()
+        self.sync_renderer();self.status='演出中' if scene is not None else '演出停止'
+        if scene is None:self.timer.stop()
+        else:self.timer.start()
+        self.changed.emit()
 
     def apply(self,scene):
         if not self.window.desktop_stage:raise ValueError('Studio Mode is unavailable')

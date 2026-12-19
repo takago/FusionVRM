@@ -174,7 +174,8 @@ class Window(QWebEngineView):
     def open_media_tasks(self):
         from fusionvrm.ui.media_dialog import MediaTasks
         if self._media_dialog is None:self._media_dialog=MediaTasks(self)
-        show_dialog(self._media_dialog);self._media_dialog.refresh()
+        if self._media_dialog.isVisible():self._media_dialog.refresh()
+        show_dialog(self._media_dialog)
     def open_generated_folder(self):
         # An external file manager is not a transient child of the fullscreen stage.
         if self.walk_mode:self.set_walk_mode(False)
@@ -520,7 +521,7 @@ class Window(QWebEngineView):
         self.motion_prompts.timer.stop()
         self.stage_pad_timer.stop();self.stage_gamepad.close()
         if self.screen_layout:self.screen_layout.close()
-        self.save_view(); QApplication.instance().quit()
+        QApplication.instance().quit()
     def save_view(self):
         if self.desktop_stage:
             # Keep the old geometry fields usable when falling back to compact mode.
@@ -533,8 +534,11 @@ class Window(QWebEngineView):
             self.config['view']=self.view_cfg.copy()
             p=active(self.config)
             if p:p['view']={k:self.view_cfg[k] for k in ('framing','zoom','height')}
-        try: write_config(CONFIG,self.config);return True
+        try:
+            write_config(CONFIG,self.config)
         except OSError as e: print('config save:',e,flush=True);return False
+        self.save_timer.stop()
+        return True
     def moveEvent(self,e):
         super().moveEvent(e)
         if getattr(self,'board',None) is not None and not self._width_adjusting and not self.desktop_stage:self.board.follow(e.pos()-e.oldPos())
@@ -1096,7 +1100,7 @@ def main(argv=None):
     def cleanup():
         w.quitting=True
         if w.motion_control:w.motion_control.stop(leave=True)
-        w.save_view()
+        if not w.save_view():w.save_view()  # retry a failed shutdown save
         if w.screen_layout:w.screen_layout.close()
         w.stage_pad_timer.stop();w.stage_gamepad.close()
         if w.realtime_chat_test:w.realtime_chat_test.chat.disconnect()

@@ -4,7 +4,8 @@ import queue
 import wave
 import threading
 import numpy as np
-from fusionvrm.audio.realtime_audio import AudioIO, pcm, RATE
+from fusionvrm.audio.realtime_audio import AudioIO, RATE
+from fusionvrm.audio.vad_frame import vad_frame
 from fusionvrm.audio.voice_isolation import VoiceIsolation
 from fusionvrm.audio.audio_monitor import Silero
 
@@ -42,10 +43,7 @@ class LocalVad:
         while len(self.pending)>=size:
             frame=bytes(self.pending[:size]);del self.pending[:size]
             # Each 24 kHz frame is 32 ms. Use fixed-size 16 kHz input; retain state.
-            x=np.frombuffer(frame,dtype='<i2').astype(np.float32)
-            # The ratio is exactly 3:2; positions 0..766.5 fit this frame.
-            p=np.arange(512)*1.5;i=p.astype(int);f=p-i
-            self.prob=float(self.model(pcm(x[i]*(1-f)+x[i+1]*f)))
+            self.prob=float(self.model(vad_frame(frame)))
             self.probabilities.append(self.prob);self.samples+=self.FRAME
             if not self.active:
                 self.high=self.high+1 if self.prob>=self.threshold else 0

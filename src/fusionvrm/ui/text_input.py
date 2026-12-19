@@ -148,7 +148,7 @@ class Message(QFrame):
 
 class TextInput(QDialog):
     def __init__(self,window):
-        super().__init__(window);self.window=window;self.pending=None;self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.avatar_key=None;self.follow_latest=True
+        super().__init__(window);self.window=window;self.pending=None;self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.last_revision=None;self.avatar_key=None;self.follow_latest=True
         self.agent='character';self.drafts={'character':'','director':''}
         self.setWindowTitle('FusionVRM — テキストチャット')
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True);self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
@@ -257,7 +257,10 @@ class TextInput(QDialog):
     def hideEvent(self,event):
         self.timer.stop();self.settings.setValue('geometry',self.saveGeometry());super().hideEvent(event)
     def sync_messages(self,log,name,key):
+        revision=(log,log.revision) if log is not None else (None,None)
+        if key==self.last_key and revision==self.last_revision:return
         entries=[tuple(e) for e in log.entries] if log else []
+        self.last_revision=revision
         if key==self.last_key and entries==self.last_entries:return
         self.follow_latest=True
         prefix=0
