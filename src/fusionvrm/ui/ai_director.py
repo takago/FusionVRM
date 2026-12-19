@@ -183,7 +183,7 @@ class AIDirector(QObject):
         self.preview=DirectorProgress()
         private={'preview':self.preview,'config':cfg,'prompt':prompt,'current':copy.deepcopy(self.current),'history':list(self.history),'music':self.music_context(),'propose':propose}
         if selected is not None:private['selected']=selected
-        row=self.window.media._submit({'executor':'director','options':{'timeout':320,'group':'studio_director','policy':'replace'}},private=private)
+        row=self.window.media._submit({'executor':'director','options':{'timeout':620,'group':'studio_director','policy':'replace'}},private=private)
         self.pending=row['id'];self.pending_proposal=propose;self.proposals=[];self.proposal_prompt=prompt if propose else '';display='選択した演出案：'+selected['title']+'\n'+selected['description'] if selected else prompt;self.log.append_user(display);self.history.append(('user',display));self.history=self.history[-16:]
         self.status='演出案を考案中' if propose else '演出を設計中';self.changed.emit();return row['id']
 

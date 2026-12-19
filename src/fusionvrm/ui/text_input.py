@@ -3,7 +3,7 @@ import uuid
 from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent,QSize
 from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QPlainTextEdit,
-    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox,QGridLayout,QInputDialog)
+    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox,QGridLayout,QInputDialog,QProgressBar)
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
@@ -206,6 +206,8 @@ class TextInput(QDialog):
             b.toggled.connect(lambda checked,k=key:director.set_operation(k,checked));self.operation_buttons[key]=(b,label);op_layout.addWidget(b,i//2,i%2)
         self.resume_camera_button=QPushButton('自動視点に戻す');self.resume_camera_button.setAutoDefault(False);self.resume_camera_button.clicked.connect(director.resume_camera);op_layout.addWidget(self.resume_camera_button,5,0,1,2)
         layout.addWidget(self.operation_panel);self.operation_panel.hide();self.operation_toggle.toggled.connect(self.show_operations)
+        self.director_progress=QProgressBar();self.director_progress.setTextVisible(True);self.director_progress.hide();layout.addWidget(self.director_progress)
+        self.director_progress_detail=QLabel();self.director_progress_detail.setWordWrap(True);self.director_progress_detail.setObjectName('secondary');self.director_progress_detail.hide();layout.addWidget(self.director_progress_detail)
         self.reasoning_toggle=QPushButton('推論内容を表示');self.reasoning_toggle.setCheckable(True);self.reasoning_toggle.setAutoDefault(False);layout.addWidget(self.reasoning_toggle);self.reasoning_toggle.hide()
         self.reasoning_preview=QPlainTextEdit();self.reasoning_preview.setReadOnly(True);self.reasoning_preview.setMaximumHeight(150);layout.addWidget(self.reasoning_preview);self.reasoning_preview.hide()
         self.reasoning_toggle.toggled.connect(self.refresh)
@@ -349,16 +351,31 @@ class TextInput(QDialog):
         self.director_controls.setVisible(agent=='director');self.proposal_controls.setVisible(agent=='director');self.operation_toggle.setVisible(agent=='director');self.show_operations(self.operation_toggle.isChecked())
         self.entry.setPlaceholderText('演出について指示してください…' if agent=='director' else 'メッセージを入力…');self.apply_theme();self.refresh()
 
+    def refresh_director_progress(self,a):
+        stages=a.preview.progress_snapshot()
+        visible=bool(a.pending)
+        self.director_progress.setVisible(visible);self.director_progress_detail.setVisible(visible)
+        if not visible:return
+        complete=sum(state=='done' for _,state,_,_ in stages)
+        # Planning determines the number of tracks; until then no fake percent.
+        if not stages or (len(stages)==1 and stages[0][1]!='done'):
+            self.director_progress.setRange(0,0)
+        else:
+            self.director_progress.setRange(0,len(stages));self.director_progress.setValue(complete);self.director_progress.setFormat(f'{complete}/{len(stages)} 完了')
+        labels={'waiting':'待機','generating':'生成中','retrying':'再生成中','validating':'検証中','done':'完了','failed':'失敗','cancelled':'中止'}
+        detail=' ／ '.join(f'{name}：{labels[state]}'+(f'（{attempt}回目）' if attempt>1 else '')+(f' {count:,}文字' if count and state in ('generating','retrying') else '') for name,state,attempt,count in stages) or '準備中…'
+        if self.director_progress_detail.text()!=detail:self.director_progress_detail.setText(detail)
+
     def refresh(self):
         if self.agent=='director':
             self.sync_operations()
-            a=self.window.ai_director;self.propose_button.setEnabled(bool(self.entry.toPlainText().strip()));self.choose_button.setEnabled(not a.pending and bool(a.proposals));reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
+            a=self.window.ai_director;self.refresh_director_progress(a);self.propose_button.setEnabled(bool(self.entry.toPlainText().strip()));self.choose_button.setEnabled(not a.pending and bool(a.proposals));reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
             if self.reasoning_preview.isVisible() and self.reasoning_preview.toPlainText()!=reasoning:
                 self.reasoning_preview.setPlainText(reasoning);self.reasoning_preview.verticalScrollBar().setValue(self.reasoning_preview.verticalScrollBar().maximum())
-            self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'{"演出案" if a.pending_proposal else "演出JSON"}を生成中（{nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '') + ('\n'+a.cue_status if a.cue_status else '') + ('\n'+a.music_status if getattr(a,'music_status','') else '')))
+            self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'{"演出案" if a.pending_proposal else "演出"}を生成中（合計 {nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '') + ('\n'+a.cue_status if a.cue_status else '') + ('\n'+a.music_status if getattr(a,'music_status','') else '')))
             self.button.setEnabled(bool(self.entry.toPlainText().strip()));self.stop_button.setEnabled(bool(a.pending));self.entry.setReadOnly(False)
             self.tokens.setText(a.log.token_label());self.clear_button.setEnabled(bool(a.log.entries or a.pending));self.sync_messages(a.log,'AI Director',('director',));return
-        self.reasoning_toggle.hide();self.reasoning_preview.hide()
+        self.director_progress.hide();self.director_progress_detail.hide();self.reasoning_toggle.hide();self.reasoning_preview.hide()
         d=self.window.realtime_dialog;p=active(self.window.config) or {};name=p.get('name','FusionVRM');self.name.setText(name);self.update_avatar(p,name)
         self.recover_disconnected(d.transport if d else None)
         connected=bool(d and d.transport and d.ready)

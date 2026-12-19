@@ -46,10 +46,10 @@ def test_real_http_stream(mode):
             self.send_header('Content-Type','application/json' if mode=='json' else 'text/event-stream');self.end_headers()
             try:
                 if mode=='json':
-                    self.wfile.write(json.dumps({'choices':[{'message':{'content':'{"reply":"ok","scene":null}'}}]}).encode());return
+                    self.wfile.write(json.dumps({'choices':[{'message':{'content':'{"reply":"ok","scene":null,"parts":{},"beats":[]}'}}]}).encode());return
                 self.wfile.write(frame({'reasoning_content':'考え中'}));self.wfile.flush();first.set()
                 if mode=='cancel':release.wait(3)
-                self.wfile.write(frame({'content':'{"reply":"ok","scene":null}'}));self.wfile.write(frame({},'length' if mode=='length' else 'stop'));self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
+                self.wfile.write(frame({'content':'{"reply":"ok","scene":null,"parts":{},"beats":[]}'}));self.wfile.write(frame({},'length' if mode=='length' else 'stop'));self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
             except (BrokenPipeError,ConnectionResetError):pass
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler);server.daemon_threads=True
     threading.Thread(target=server.serve_forever,daemon=True).start()

@@ -30,9 +30,13 @@ def test_invalid_endpoint(url):
 
 def test_openai_job():
     cfg={'base_url':'http://localhost:8000/v1','model':'director-test','api_key':'fake-key'}
-    result={'reply':'Created','scene':{'base':{'floor':{'glow':1.2}}}}
-    data=json.dumps({'choices':[{'message':{'content':json.dumps(result)}}]}).encode()
-    with patch('fusionvrm.studio.director.stream_backend',return_value=data) as call:
+    plan={'reply':'Created','scene':{},'parts':{'floor':'glow'},'beats':[]}
+    part={'base':{'floor':{'glow':1.2}}}
+    def backend(req,**kwargs):
+        system=json.loads(req.data)['messages'][0]['content']
+        result=plan if 'overall artistic plan' in system else part
+        return json.dumps({'choices':[{'message':{'content':json.dumps(result)}}]}).encode()
+    with patch('fusionvrm.studio.director.stream_backend',side_effect=backend) as call:
         s=request_director(cfg,'glowing floor',None)
         req=call.call_args.args[0];assert req.full_url.endswith('/v1/chat/completions');assert req.get_header('Authorization')=='Bearer fake-key';assert json.loads(req.data)['model']=='director-test';assert json.loads(req.data)['stream'] is True
         assert s['scene']['base']['floor']['glow']==1.2
@@ -63,7 +67,7 @@ def test_director_http_diagnostics(code):
 
 @pytest.mark.parametrize('effort',['auto','none','low','medium','high'])
 def test_director_reasoning_effort(effort):
-    data=json.dumps({'choices':[{'message':{'content':'{"reply":"ok","scene":null}'}}]}).encode()
+    data=json.dumps({'choices':[{'message':{'content':'{"reply":"ok","scene":null,"parts":{},"beats":[]}'}}]}).encode()
     with patch('fusionvrm.studio.director.stream_backend',return_value=data) as call:
         request_director({'base_url':'http://localhost/v1','model':'test','reasoning_effort':effort},'test',None)
         payload=json.loads(call.call_args.args[0].data)

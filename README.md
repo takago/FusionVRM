@@ -21,7 +21,7 @@ The LLM generates the scene and performance instructions at runtime. The first ~
 ## Features
 
 - **AI conversation:** voice and text chat, lip sync, character profiles and optional camera input.
-- **AI Director:** generate backgrounds, glowing floors, lights, SVG particles, camera animation and timed performance cues from natural language. Save and reuse scenes.
+- **AI Director:** generate backgrounds, glowing floors, lights, SVG particles, camera animation and timed performance cues from natural language. Generate scene tracks separately with live progress and targeted retries. Save and reuse scenes.
 - **MotionAI:** generate and recognize motion, stream continuous animation and direct autonomous behavior through VRM-Motion-Engine. Play local VRMA files as well.
 - **Studio Mode:** move the character, adjust the camera, and control motion using text, voice or video with compatible backends.
 - **Generative media:** create images, videos and music asynchronously; display them on interactive Boards. Music Boards support lyrics and AI-generated audio-reactive visuals.

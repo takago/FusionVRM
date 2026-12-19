@@ -18,7 +18,7 @@ def test_proposals_and_selected_request_are_separate():
     with patch('fusionvrm.studio.director.stream_backend',return_value=response({'proposals':IDEAS})) as call:
         assert request_director(CFG,'場面',None,propose=True)=={'proposals':IDEAS}
         assert 'exactly three' in json.loads(call.call_args.args[0].data)['messages'][0]['content']
-    with patch('fusionvrm.studio.director.stream_backend',return_value=response({'reply':'ok','scene':None})) as call:
+    with patch('fusionvrm.studio.director.stream_backend',return_value=response({'reply':'ok','scene':None,'parts':{},'beats':[]})) as call:
         prompt='あ'*8000
         assert request_director(CFG,prompt,None,selected=IDEAS[1])=={'reply':'ok','scene':None}
         context=json.loads(json.loads(call.call_args.args[0].data)['messages'][-1]['content'])
