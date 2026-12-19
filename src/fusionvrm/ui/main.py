@@ -32,6 +32,7 @@ from fusionvrm.character.lighting_preferences import lighting_options
 from fusionvrm.character.sway_preferences import sway_options
 from fusionvrm.character.stroll_preferences import stroll_options, should_pause_stroll
 from fusionvrm.character.input_shape import InputShape, scaled_rects
+from fusionvrm.studio.input_policy import input_policy
 from fusionvrm.motion.autonomous import Autonomous
 from fusionvrm.board.board import BrowserTest
 from fusionvrm.board.settings import board_settings
@@ -131,6 +132,8 @@ class Window(QWebEngineView):
         from fusionvrm.ui.music_player import MusicPlayer
         self.music_player=MusicPlayer(self)
         self.job_events=JobEventDispatcher(self)
+        from fusionvrm.ui.ai_director import AIDirector
+        self.ai_director=AIDirector(self)
         self.media_tools=MediaTools(self.media,self.media_show_requested.emit,self.music_requested.emit)
         self.media_changed.connect(self.on_job_event,Qt.ConnectionType.QueuedConnection);self.media_show_requested.connect(self.show_media,Qt.ConnectionType.QueuedConnection)
         self.music_requested.connect(self.on_music_request,Qt.ConnectionType.QueuedConnection)
@@ -195,11 +198,12 @@ class Window(QWebEngineView):
             item = cameras.addAction(label)
             item.setCheckable(True)
             item.setChecked(self.camera_mode == key)
-            item.setEnabled(key != 'fps' or self.walk_mode)
+            item.setEnabled((key != 'fps' or self.walk_mode) and (not self.walk_mode or input_policy(self.config.get('studio_input'))['rotate']))
             group_camera.addAction(item)
-            item.triggered.connect(lambda checked=False, mode=key: self.set_camera_mode(mode))
+            item.triggered.connect(lambda checked=False, mode=key: self.select_user_camera(mode))
         fr.addAction('カメラの自動ヨー揺らぎ…',self.open_sway_settings)
         fr.addAction('散歩設定…',self.open_stroll_settings).setEnabled(self.desktop_stage)
+        fr.addAction('AI Director 接続設定…',self.ai_director.configure)
         a=fr.addAction('デスクトップ：ジョイパッド操作');a.setCheckable(True);a.setChecked(self.config.get('desktop_gamepad',True));a.toggled.connect(lambda on:self.set_desktop_option('desktop_gamepad',on))
         lighting=fr.addMenu('共通：照明方式');lg=QActionGroup(lighting);lg.setExclusive(True)
         current_light=lighting_options(self.config)['lightMode']
@@ -639,6 +643,7 @@ class Window(QWebEngineView):
                 if QMessageBox.question(self,'FusionVRM終了',f'実行中・待機中の作業が{self.media.count()}件あります．中止して終了しますか？（サーバ側は継続する場合があります）')!=QMessageBox.StandardButton.Yes:return
             finally:self._quit_confirming=False
         self.quitting=True
+        self.ai_director.stop_pending();self.ai_director.timer.stop()
         if self.motion_control:self.motion_control.stop(leave=True)
         self.motion_prompts.timer.stop()
         self.stage_pad_timer.stop();self.stage_gamepad.close()
@@ -705,7 +710,7 @@ class Window(QWebEngineView):
         area=self.stage_area()
         projection=self.avatar_anchor+self._projection_offset
         self.refresh_studio_controls()
-        self.ctl.submit('view',front_follow=self.camera_mode=='track',camera_mode=self.camera_mode,camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=projection.x()-self.x(),anchor_y=projection.y()-self.y(),avatar_height=self.avatar_height)
+        self.ctl.submit('view',front_follow=self.camera_mode=='track',camera_mode=self.camera_mode,camera_sway=sway_options(self.config.get('camera_sway')),recenter=recenter,desktop_gamepad=self.config.get('desktop_gamepad',True),studio_input=input_policy(self.config.get('studio_input')),stage_options=lighting_options(self.config),stage_viewport=dict(x=area.x()-self.x(),y=area.y()-self.y(),width=area.width(),height=area.height()),performance=renderer_performance(),framing=self.view_cfg['framing'],zoom=float(self.view_cfg['zoom']),yaw=self.view_cfg['yaw'],pitch=self.view_cfg['pitch'],mask=bool(self.shape and self.view_cfg['input_shape']),stage=self.desktop_stage,walk_mode=self.walk_mode,anchor_x=projection.x()-self.x(),anchor_y=projection.y()-self.y(),avatar_height=self.avatar_height)
     def set_stroll_enabled(self,on):
         self.config['stage_options']={**lighting_options(self.config),**stroll_options(self.config.get('stage_options')),'stroll':bool(on)}
         self.send_view();self.save_view();self.refresh_feedback()
@@ -726,6 +731,12 @@ class Window(QWebEngineView):
     def set_lighting_mode(self,mode):
         self.config['stage_options']={**lighting_options(self.config),'lightMode':mode}
         self.send_view();self.save_view()
+    def select_user_camera(self, mode):
+        if self.walk_mode:
+            if not input_policy(self.config.get('studio_input'))['rotate']:return
+            self.ctl.dispatch.emit({'op':'director_manual_camera'})
+        self.set_camera_mode(mode)
+
     def set_camera_mode(self, mode):
         if mode not in ('free','track','fps','tps','orbit','live'):
             return

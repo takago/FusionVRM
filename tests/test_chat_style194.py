@@ -41,3 +41,24 @@ def test_chat_window_controls(monkeypatch,tmp_path):
     chat.hide_button.click();app.processEvents();assert not chat.isVisible()
     chat.show();app.processEvents();assert chat.entry.toPlainText()=='保持する入力'
     chat.hide();chat.deleteLater();owner.deleteLater();app.processEvents()
+
+
+def test_director_palette_distinct_for_both_themes():
+    for dark in (True, False):
+        assert chat_palette(dark, True)['bg'] != chat_palette(dark)['bg']
+        assert chat_palette(dark, True)['accent'] != chat_palette(dark)['accent']
+        assert chat_stylesheet(dark, 80, True) != chat_stylesheet(dark, 80)
+        assert 'rgba('+chat_palette(dark, True)['bg']+',204)' in chat_stylesheet(dark,80,True)
+
+
+def test_director_neutral_palette_and_profile_hover():
+    for dark in (True, False):
+        palette=chat_palette(dark,True)
+        for key in ('bg','user','ai','composer','border','hover'):
+            assert len(set(palette[key].split(',')))==1
+        for key in ('fg','muted','accent','scroll'):
+            assert len(set(bytes.fromhex(palette[key][1:])))==1
+        for director in (True,False):
+            css=chat_stylesheet(dark,92,director)
+            assert 'QFrame#profileSwitch:hover' in css
+            assert 'QFrame#profileSwitch:focus' in css

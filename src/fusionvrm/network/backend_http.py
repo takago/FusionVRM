@@ -16,8 +16,8 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def backend_opener(url):
-    """Return a private opener and credential-free route description."""
+def backend_proxy(url):
+    """Resolve a supported HTTP proxy using the shared desktop policy."""
     selected, diagnostic = resolve_proxy(url)
     scheme = urlsplit(url).scheme
     if selected is True:
@@ -40,6 +40,12 @@ def backend_opener(url):
         if not supported:
             raise RuntimeError('HTTP API: 非対応のプロキシ方式 (HTTPプロキシが必要) [' + diagnostic + ']')
         proxies = {scheme: proxy_url}
+    return proxies, diagnostic
+
+
+def backend_opener(url):
+    """Return a private opener and credential-free route description."""
+    proxies, diagnostic = backend_proxy(url)
     return build_opener(ProxyHandler(proxies), NoRedirect()), diagnostic
 
 

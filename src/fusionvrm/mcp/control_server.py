@@ -60,6 +60,13 @@ def create_mcp(c, *, realtime=False):
         if mode=='off' and getattr(c,'motion_is_idle_return',False) and c.snapshot().get('motion'):await c.call('stop',fade=.25)
         return {'ok':True,'mode':mode,'status':'accepted'}
     @m.tool()
+    async def design_studio(prompt:str)->dict:
+        """Ask the independent AI Director to generate or modify Studio atmosphere, lighting, particles, camera and timed effects. Pass the user's goal, not code. Queued is not applied. Do not poll or repeat automatically."""
+        if not isinstance(prompt,str) or not 0<len(prompt.strip())<=8000:return {'ok':False,'error':'invalid_prompt'}
+        director=getattr(getattr(c,'view_window',None),'ai_director',None)
+        if director is None:return {'ok':False,'error':'director_unavailable'}
+        return await asyncio.wait_for(asyncio.wrap_future(director.request_from_chat(prompt)),5)
+    @m.tool()
     async def show_message(text:str, duration:float=5.0, style:Literal['normal','summary','comic']='normal')->dict:
         """Show a short overhead message (1–40 characters, 1–15 seconds). normal: reaction or notification; summary: key point; comic: playful sound effect such as ガーン！. Optional visual expression, not speech. Replaces previous message."""
         return await c.call('show_message',**validate_message(text,duration,style))

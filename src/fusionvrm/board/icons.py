@@ -15,6 +15,7 @@ _PATHS = {
     'send': '<path d="M12 20V4m-7 7 7-7 7 7"/>',
     'copy': '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     'more': '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>',
+    'switch': '<path d="M4 8h16l-4-4M20 16H4l4 4"/>',
     'close': '<path d="m6 6 12 12M18 6 6 18"/>',
 }
 

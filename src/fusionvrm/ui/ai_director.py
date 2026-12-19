@@ -1,0 +1,234 @@
+"""GUI-thread owner for the independent Director conversation and Studio timeline."""
+import copy
+import json
+import time
+import uuid
+from concurrent.futures import Future
+from pathlib import Path
+from PySide6.QtCore import QObject, QTimer, Signal, Qt
+from PySide6.QtWidgets import (QDialog, QFormLayout, QLineEdit, QDialogButtonBox,
+    QMessageBox, QFileDialog, QMenu)
+from fusionvrm.core.config_store import CONFIG, write_config, REASONING_EFFORTS
+from fusionvrm.realtime.conversation_log import ConversationLog
+from fusionvrm.studio.director import director_config, register_director, DirectorProgress
+from fusionvrm.studio.scene import validate_scene, motion_at, PRESETS, MAX_SCENE_BYTES
+from fusionvrm.studio.input_policy import input_policy
+from fusionvrm.studio.motion_status import motion_blocker, motion_progress
+from fusionvrm.character.lighting_preferences import lighting_options
+
+
+class AIDirector(QObject):
+    changed = Signal()
+    requested = Signal(object)
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window=window;self.log=ConversationLog();self.history=[];self.current=None
+        self.undo_stack=[];self.redo_stack=[];self.pending=None;self.status='待機';self.started=0.;self.preview=DirectorProgress()
+        self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.original_motion=None
+        self.last_audio=0.;self.original_camera=None;self.enabled_last=False;self.motion_status=''
+        self.requested.connect(self._remote_request,Qt.ConnectionType.QueuedConnection)
+        register_director(window.media.engine)
+        window.job_events.register('director',self.completed)
+        self.timer=QTimer(self);self.timer.setInterval(50);self.timer.timeout.connect(self.tick);self.timer.start()
+
+    def settings(self):
+        return director_config(self.window.config.get('director'))
+
+    def operation_settings(self):
+        return {**input_policy(self.window.config.get('studio_input')),
+                'grid': bool(lighting_options(self.window.config).get('grid', True)),
+                'follow': bool(lighting_options(self.window.config).get('follow', True))}
+
+    def set_operation(self, name, enabled):
+        if name in ('grid','follow'):
+            self.window.config['stage_options'] = {**lighting_options(self.window.config), name: bool(enabled)}
+        elif name in input_policy():
+            self.window.config['studio_input'] = {**input_policy(self.window.config.get('studio_input')), name: bool(enabled)}
+        else:
+            return
+        self.window.send_view()
+        self.window.save_timer.start(400)
+        self.changed.emit()
+
+    def resume_camera(self):
+        self.window.ctl.dispatch.emit({'op': 'director_resume_camera'})
+
+    def configure(self):
+        raw=self.window.config.get('director') or {}
+        d=QDialog(self.window);d.setWindowTitle('AI Director — 接続設定');form=QFormLayout(d)
+        url=QLineEdit(str(raw.get('base_url','')));url.setPlaceholderText('https://example.org/v1')
+        model=QLineEdit(str(raw.get('model','')));key=QLineEdit(str(raw.get('api_key','')));key.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow('Base URL（/v1）',url);form.addRow('モデル名',model);form.addRow('APIキー',key)
+        # Explicit copying keeps credentials tied to a URL rather than silently
+        # inheriting credentials when a different endpoint is entered.
+        from PySide6.QtWidgets import QPushButton, QComboBox
+        effort=QComboBox();effort.addItems(list(REASONING_EFFORTS));effort.setCurrentText(str(raw.get('reasoning_effort','auto')));form.addRow('Reasoning Effort',effort)
+        inherit=QPushButton('既存LLM設定をコピー');form.addRow(inherit)
+        def copy_settings():
+            c=self.window.auto_cfg['llm'];url.setText(c.get('base_url',''));model.setText(c.get('model',''));key.setText(c.get('api_key',''));effort.setCurrentText(c.get('reasoning_effort','auto'))
+        inherit.clicked.connect(copy_settings)
+        previous=[url.text()]
+        def changed_url(value):
+            if value!=previous[0]:key.clear();previous[0]=value
+        url.textChanged.connect(changed_url)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);form.addRow(buttons)
+        def save():
+            try:
+                cfg=director_config({'base_url':url.text(),'model':model.text(),'api_key':key.text(),'reasoning_effort':effort.currentText()})
+                old=self.window.config.get('director');self.window.config['director']=cfg
+                try:write_config(CONFIG,self.window.config)
+                except OSError:
+                    if old is None:self.window.config.pop('director',None)
+                    else:self.window.config['director']=old
+                    raise
+            except (ValueError,OSError) as e:QMessageBox.warning(d,'AI Director',str(e));return
+            d.accept();self.changed.emit()
+        buttons.accepted.connect(save);buttons.rejected.connect(d.reject);d.exec()
+
+    def music_context(self):
+        player=self.window.music_player;path=player.current
+        if not path:return None
+        try:
+            meta=path.with_name('song.json')
+            if meta.is_symlink() or meta.stat().st_size>256*1024:return None
+            data=json.loads(meta.read_text(encoding='utf-8'))
+            return {'title':str(data.get('title',''))[:200],'lyrics':str(data.get('lyrics',''))[:12000], 'style':str(data.get('style',''))[:2000],'duration':max(0,player.player.duration())/1000}
+        except (OSError,ValueError,TypeError,AttributeError):return None
+
+    def submit(self,prompt):
+        if self.pending:raise ValueError('AI Directorは演出を生成中です．停止するか完了後に送信してください．')
+        cfg=self.settings();prompt=prompt.strip()
+        if not 0<len(prompt)<=8000:raise ValueError('演出指示は1～8000文字です．')
+        if not self.window.desktop_stage:raise ValueError('Studio Modeが利用可能な描画環境が必要です．')
+        self.preview=DirectorProgress()
+        private={'preview':self.preview,'config':cfg,'prompt':prompt,'current':copy.deepcopy(self.current),'history':list(self.history),'music':self.music_context()}
+        row=self.window.media._submit({'executor':'director','options':{'timeout':320,'group':'studio_director','policy':'replace'}},private=private)
+        self.pending=row['id'];self.log.append_user(prompt);self.history.append(('user',prompt));self.history=self.history[-16:]
+        self.status='演出を設計中';self.changed.emit();return row['id']
+
+    def request_from_chat(self,prompt):
+        """Thread-safe handoff from the normal Realtime function caller."""
+        future=Future();self.requested.emit((prompt,future));return future
+
+    def _remote_request(self,request):
+        prompt,future=request
+        if not future.set_running_or_notify_cancel():return
+        try:future.set_result({'ok':True,'status':'queued','job_id':self.submit(prompt)})
+        except Exception as e:future.set_result({'ok':False,'message':str(e)[:200]})
+
+    def completed(self,event,row):
+        if row['id']!=self.pending:return
+        self.pending=None
+        if row['state']=='completed':
+            result=event['result'];reply=result['reply']
+            if result['scene'] is not None:
+                try:
+                    self.apply(result['scene']);reply+='\nスタジオに反映しました．'
+                except Exception:reply+='\nスタジオへの反映に失敗しました．';self.status='反映失敗'
+            else:self.status='待機'
+            self.history.append(('assistant',reply));self.history=self.history[-16:]
+        else:
+            reply='演出生成を中止しました．' if row['state']=='cancelled' else '演出生成に失敗しました．\n'+str(event.get('error') or row.get('stage') or '詳細不明')[:250]
+            self.status=reply
+        self.log.delta(uuid.uuid4().hex,reply);self.changed.emit()
+
+    def _set(self,scene):
+        if scene is not None:scene=validate_scene(scene)
+        self.restore_motion();self.current=scene;self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.last_audio=0.;self.motion_status=''
+        if scene is not None and not self.window.walk_mode:self.window.set_walk_mode(True)
+        self.sync_renderer();self.status='演出中' if scene is not None else '演出停止';self.changed.emit()
+
+    def apply(self,scene):
+        if not self.window.desktop_stage:raise ValueError('Studio Mode is unavailable')
+        scene=validate_scene(scene);self.undo_stack=(self.undo_stack+[copy.deepcopy(self.current)])[-24:];self.redo_stack=[];self._set(scene)
+
+    def sync_renderer(self):
+        self.window.ctl.dispatch.emit({'op':'director_scene','scene':self.current})
+        self.window.ctl.dispatch.emit({'op':'director_clock','seconds':self.elapsed,'rms':self.last_audio})
+
+    def stop_pending(self):
+        if self.pending:
+            ident=self.pending;self.pending=None;self.window.media.cancel(ident);self.status='生成を中止しました';self.log.delta(uuid.uuid4().hex,'演出生成を中止しました．');self.changed.emit()
+
+    def stop(self):
+        self.stop_pending()
+        if self.current is not None:
+            self.undo_stack=(self.undo_stack+[copy.deepcopy(self.current)])[-24:];self.redo_stack=[];self._set(None)
+
+    def undo(self):
+        self.stop_pending()
+        if self.undo_stack:
+            self.redo_stack.append(copy.deepcopy(self.current));self._set(self.undo_stack.pop())
+
+    def redo(self):
+        self.stop_pending()
+        if self.redo_stack:
+            self.undo_stack.append(copy.deepcopy(self.current));self._set(self.redo_stack.pop())
+
+    def clear(self):
+        self.stop_pending();self.log.clear();self.history=[];self.preview=DirectorProgress();self.changed.emit()
+
+    def restore_motion(self):
+        adapter=getattr(self.window.ctl,'idle_return',None)
+        if adapter is not None and self.original_motion is not None:
+            # Do not overwrite a behavior changed by the user or character after us.
+            if self.last_motion and adapter.cfg.get('behavior_mode')==self.last_motion[0] and adapter.cfg.get('behavior_policy','')==self.last_motion[1]:
+                adapter.update_settings(self.original_motion)
+        self.original_motion=None;self.last_motion=None
+
+    def update_motion(self):
+        m=motion_at(self.current,self.elapsed);pair=(m['mode'],m['prompt'].strip())
+        if pair[0]=='keep':
+            self.restore_motion();self.motion_status='モーション：現在の動作を維持（Directorの新規指示なし）';return
+        ctl=self.window.ctl;adapter=getattr(ctl,'idle_return',None)
+        blocked=motion_blocker(ctl,pair[0])
+        if blocked:
+            self.motion_status='モーション：'+blocked;return
+        if pair!=self.last_motion:
+            if self.original_motion is None:self.original_motion={'behavior_mode':adapter.cfg.get('behavior_mode','off'),'behavior_policy':adapter.cfg.get('behavior_policy','')}
+            adapter.update_settings({'behavior_mode':pair[0],'behavior_policy':pair[1]});self.last_motion=pair
+        if pair[0]=='off':self.motion_status='モーション：自律動作OFF';return
+        if adapter.cfg.get('behavior_mode')!=pair[0] or adapter.cfg.get('behavior_policy','')!=pair[1]:
+            self.motion_status='モーション：別の操作で自律動作設定が変更されました';return
+        self.motion_status='モーション：'+motion_progress(ctl,adapter)+' ｜ 指示：'+pair[1][:160]
+
+    def tick(self):
+        now=time.monotonic();dt=max(0,min(1,now-self.last_tick));self.last_tick=now
+        if self.current is None or self.window.quitting:return
+        if not self.window.walk_mode or self.window.studio_user:
+            self.restore_motion();self.motion_status="モーション：ユーザ制御中" if self.window.studio_user else "モーション：Studio Mode停止中";return
+        p=self.window.music_player
+        if self.current['clock']=='music':
+            if p.current is not None:self.elapsed=max(0,p.player.position())/1000
+        else:self.elapsed+=dt
+        rms=float(p.analysis.get('rms',0)) if p.playing.is_set() and not p.paused else 0.
+        self.last_audio=rms
+        self.window.ctl.dispatch.emit({'op':'director_clock','seconds':self.elapsed,'rms':rms})
+        self.update_motion()
+
+    def presets(self,parent,button):
+        menu=QMenu(parent)
+        for name,scene in PRESETS.items():menu.addAction(name,lambda checked=False,s=scene:self.load_builtin(s))
+        menu.addSeparator();menu.addAction('JSONを開く…',self.load_file);menu.addAction('現在の演出を保存…',self.save_file).setEnabled(self.current is not None)
+        menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+
+    def load_builtin(self,scene):
+        try:self.stop_pending();self.apply(scene)
+        except ValueError as e:QMessageBox.warning(self.window,'AI Director',str(e))
+
+    def load_file(self):
+        name,_=QFileDialog.getOpenFileName(self.window,'スタジオ設定を開く','','Studio JSON (*.json)')
+        if not name:return
+        try:
+            p=Path(name)
+            if p.stat().st_size>MAX_SCENE_BYTES:raise ValueError('設定ファイルが大きすぎます')
+            self.stop_pending();self.apply(json.loads(p.read_text(encoding='utf-8')))
+        except (OSError,ValueError,TypeError) as e:QMessageBox.warning(self.window,'AI Director',str(e))
+
+    def save_file(self):
+        if self.current is None:return
+        name,_=QFileDialog.getSaveFileName(self.window,'スタジオ設定を保存','studio.json','Studio JSON (*.json)')
+        if name:
+            try:write_config(Path(name),self.current)
+            except OSError as e:QMessageBox.warning(self.window,'AI Director',str(e))

@@ -1,10 +1,11 @@
 // Shared lighting and shadows; background and grid belong to the stage.
+import {DirectorLayer} from './director_layer.js';
 import {StageThemes,THEMES} from './stage_themes.js';
 import * as THREE from 'three';
 import {LIGHT_MODES,lightDirection} from './stage-lighting.js';
 import {MovementTrail} from './stage_effects.js';
 import {STROLL_DEFAULTS,strollOptions} from './stroll.js';
-export const STAGE_DEFAULTS={theme:'none',themeStrength:70,themeSpeed:100,background:'desktop',backgroundColor:'#343940',image:'',grid:true,checker:true,checkerOpacity:82,spacing:.5,gridColor:'#a0a0a0',gridOpacity:40,gridWidth:1,axes:true,major:true,follow:true,shadow:'map',shadowOpacity:35,shadowSize:1024,shadowRadius:2,lightMode:'camera',lightAzimuth:35,lightElevation:60,lightIntensity:2,ambient:2,selfShadow:false,deadzone:.18,trail:false,footsteps:false,footstepVolume:35,...STROLL_DEFAULTS};
+export const STAGE_DEFAULTS={theme:'none',themeStrength:70,themeSpeed:100,background:'solid',backgroundColor:'#343940',image:'',grid:true,checker:true,checkerOpacity:82,spacing:.5,gridColor:'#a0a0a0',gridOpacity:40,gridWidth:1,axes:true,major:true,follow:true,shadow:'map',shadowOpacity:35,shadowSize:1024,shadowRadius:2,lightMode:'camera',lightAzimuth:35,lightElevation:60,lightIntensity:2,ambient:2,selfShadow:false,deadzone:.18,trail:false,footsteps:false,footstepVolume:35,...STROLL_DEFAULTS};
 export function stageOptions(input={}){
     const s={...STAGE_DEFAULTS,...input};
     const num=(key,min,max)=>{const v=Number(s[key]);s[key]=Number.isFinite(v)?Math.max(min,Math.min(max,v)):STAGE_DEFAULTS[key];};
@@ -13,7 +14,7 @@ export function stageOptions(input={}){
     num('themeStrength',0,100);
     num('themeSpeed',10,200);
     if(!THEMES.some(([key])=>s.theme===key))s.theme='none';
-    if(!['desktop','solid','image','theme'].includes(s.background))s.background='desktop';
+    if(!['desktop','solid','image','theme'].includes(s.background))s.background='solid';
     if(!['none','blob','map'].includes(s.shadow))s.shadow='map';
     if(!LIGHT_MODES.includes(s.lightMode))s.lightMode='camera';
     if(![512,1024,2048].includes(Number(s.shadowSize)))s.shadowSize=1024;else s.shadowSize=Number(s.shadowSize);
@@ -23,18 +24,19 @@ export function stageOptions(input={}){
 }
 export function createStage(scene,renderer,light,ambient){
     const themes=new StageThemes(scene);
+    const showDirector=new DirectorLayer(scene,light,ambient);
     let options=stageOptions(),enabled=false,texture=null,textureURL='',textureRevision=0;
-    const uniforms={spacing:{value:.5},checker:{value:1},checkerOpacity:{value:.82},checkerColorA:{value:new THREE.Color('#f2f2f2')},checkerColorB:{value:new THREE.Color('#111111')},lineColor:{value:new THREE.Color('#a0a0a0')},opacity:{value:.4},thickness:{value:1},axes:{value:1},major:{value:1}};
+    const uniforms={linesEnabled:{value:1},spacing:{value:.5},checker:{value:1},checkerOpacity:{value:.82},checkerColorA:{value:new THREE.Color('#f2f2f2')},checkerColorB:{value:new THREE.Color('#111111')},lineColor:{value:new THREE.Color('#a0a0a0')},opacity:{value:.4},thickness:{value:1},axes:{value:1},major:{value:1}};
     const grid=new THREE.Mesh(new THREE.PlaneGeometry(1000,1000),new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:false,side:THREE.DoubleSide,
         vertexShader:`varying vec3 world; void main(){vec4 p=modelMatrix*vec4(position,1.);world=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}`,
-        fragmentShader:`varying vec3 world;uniform float spacing,checker,checkerOpacity,opacity,thickness,axes,major;uniform vec3 checkerColorA,checkerColorB,lineColor;
+        fragmentShader:`varying vec3 world;uniform float linesEnabled,spacing,checker,checkerOpacity,opacity,thickness,axes,major;uniform vec3 checkerColorA,checkerColorB,lineColor;
         float lines(vec2 p,float w){vec2 d=abs(fract(p-.5)-.5)/max(fwidth(p),vec2(.00001));return 1.-smoothstep(w*.5,w*.5+1.,min(d.x,d.y));}
         void main(){vec2 p=world.xz;float fade=1.-smoothstep(15.,65.,distance(world,cameraPosition));
         float checkerCell=mod(floor(p.x)+floor(p.y),2.);vec3 base=mix(checkerColorA,checkerColorB,checkerCell);float baseAlpha=checker>.5?checkerOpacity*fade:0.;
         float a=lines(p/spacing,thickness);if(major>.5)a=max(a,.85*lines(p/(spacing*10.),thickness*1.8));vec3 c=lineColor;
         if(axes>.5){vec2 d=abs(p)/max(fwidth(p),vec2(.00001));float x=1.-smoothstep(1.,2.,d.y);float z=1.-smoothstep(1.,2.,d.x);c=mix(c,vec3(.8,.15,.15),x);c=mix(c,vec3(.15,.45,.9),z);a=max(a,max(x,z));}
-        float gridAlpha=a*opacity*fade;vec3 outColor=baseAlpha>0.?mix(base,c,clamp(gridAlpha,0.,1.)):c;float outAlpha=max(baseAlpha,gridAlpha);gl_FragColor=vec4(outColor,outAlpha);}` }));
-    grid.rotation.x=-Math.PI/2;grid.position.y=.003;grid.visible=false;grid.renderOrder=1;scene.add(grid);
+        float gridAlpha=linesEnabled*a*opacity*fade;vec3 outColor=baseAlpha>0.?mix(base,c,clamp(gridAlpha,0.,1.)):c;float outAlpha=max(baseAlpha,gridAlpha);gl_FragColor=vec4(outColor,outAlpha);}` }));
+    grid.rotation.x=-Math.PI/2;grid.position.y=.008;grid.visible=false;grid.renderOrder=2;scene.add(grid);
     const shadow=new THREE.Mesh(new THREE.PlaneGeometry(16,16),new THREE.ShadowMaterial({opacity:.35,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.001;shadow.receiveShadow=true;shadow.visible=false;scene.add(shadow);
     const blobCanvas=document.createElement('canvas');blobCanvas.width=blobCanvas.height=64;const ctx=blobCanvas.getContext('2d'),gradient=ctx.createRadialGradient(32,32,4,32,32,32);gradient.addColorStop(0,'#000');gradient.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64);
     const blob=new THREE.Mesh(new THREE.PlaneGeometry(1.25,.8),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(blobCanvas),transparent:true,depthWrite:false,opacity:.35}));blob.rotation.x=-Math.PI/2;blob.position.y=.002;blob.visible=false;scene.add(blob);
@@ -45,8 +47,8 @@ export function createStage(scene,renderer,light,ambient){
         const map=options.background==='image'?texture:options.background==='theme'?themes.background:null;
         scene.background=map??new THREE.Color(options.backgroundColor);
     }
-    function configure(input,on,vrm){const next=stageOptions(input);if(!on||!next.trail||!enabled)clearTrail();options=next;enabled=on;themes.configure(options,on);trailLine.visible=enabled&&options.trail;
-        grid.visible=enabled&&(options.grid||options.checker);uniforms.spacing.value=options.spacing;uniforms.checker.value=+options.checker;uniforms.checkerOpacity.value=options.checkerOpacity/100;uniforms.lineColor.value.set(options.gridColor);uniforms.opacity.value=options.gridOpacity/100;uniforms.thickness.value=options.gridWidth;uniforms.axes.value=+options.axes;uniforms.major.value=+options.major;
+    function configure(input,on,vrm){const next=stageOptions(input);if(!on||!next.trail||!enabled)clearTrail();options=next;enabled=on;showDirector.setEnabled(on);themes.configure(options,on);trailLine.visible=enabled&&options.trail;
+        grid.visible=enabled&&(options.grid||options.checker);uniforms.linesEnabled.value=+options.grid;uniforms.spacing.value=options.spacing;uniforms.checker.value=+options.checker;uniforms.checkerOpacity.value=options.checkerOpacity/100;uniforms.lineColor.value.set(options.gridColor);uniforms.opacity.value=options.gridOpacity/100;uniforms.thickness.value=options.gridWidth;uniforms.axes.value=+options.axes;uniforms.major.value=+options.major;
         shadow.visible=options.shadow==='map';blob.visible=options.shadow==='blob';shadow.material.opacity=blob.material.opacity=options.shadowOpacity/100;light.shadow.radius=options.shadowRadius;
         renderer.shadowMap.enabled=light.castShadow=shadow.visible;ambient.intensity=options.ambient;light.intensity=options.lightIntensity;
         if(light.shadow.mapSize.x!==options.shadowSize){light.shadow.mapSize.set(options.shadowSize,options.shadowSize);light.shadow.map?.dispose();light.shadow.map=null;}
@@ -63,7 +65,7 @@ export function createStage(scene,renderer,light,ambient){
     function clearTrail(){trail.clear();trailGeometry.setDrawRange(0,0);}
     function sampleTrail(position){if(enabled&&options.trail&&trail.sample(position.x,position.z)){trailAttribute.needsUpdate=true;trailGeometry.setDrawRange(0,trail.count*2);}}
     const viewDirection=new THREE.Vector3(),viewRight=new THREE.Vector3();
-    function update(position,camera=null){
+    function update(position,camera=null,effectsFollow=true){
         const above=!camera||camera.position.y>=0;
         trailLine.visible=enabled&&options.trail&&above;grid.visible=enabled&&(options.grid||options.checker)&&above;shadow.visible=options.shadow==='map'&&above;blob.visible=options.shadow==='blob'&&above;
         for(const o of [shadow,blob]){o.position.x=position.x;o.position.z=position.z;}
@@ -76,10 +78,15 @@ export function createStage(scene,renderer,light,ambient){
         light.target.position.set(position.x,.8,position.z);
         light.position.set(position.x+8*d.x,.8+8*d.y,position.z+8*d.z);
         light.target.updateMatrixWorld();
+        light.color.set(0xffffff);ambient.color.set(0xffffff);light.intensity=options.lightIntensity;ambient.intensity=options.ambient;
+        if(showDirector.update(position,camera,effectsFollow)){
+            // Keep the user-controlled grid over the Director floor, but do not obscure it with tiles.
+            grid.visible=enabled&&options.grid&&above;uniforms.checker.value=0;themes.root.visible=false;
+        }else{uniforms.checker.value=+options.checker;themes.root.visible=enabled&&themes.mode!=='none'&&themes.strength>0;background();}
     }
-    function maskRender(fn){const particles=themes.root.visible;themes.root.visible=false;const b=scene.background,g=grid.visible,s=shadow.visible,l=blob.visible,t=trailLine.visible,m=renderer.shadowMap.autoUpdate;scene.background=null;grid.visible=shadow.visible=blob.visible=trailLine.visible=false;renderer.shadowMap.autoUpdate=false;try{return fn();}finally{themes.root.visible=particles;scene.background=b;grid.visible=g;shadow.visible=s;blob.visible=l;trailLine.visible=t;renderer.shadowMap.autoUpdate=m;}}
+    function maskRender(fn){const particles=themes.root.visible,directorVisible=showDirector.root.visible;themes.root.visible=false;showDirector.root.visible=false;const b=scene.background,g=grid.visible,s=shadow.visible,l=blob.visible,t=trailLine.visible,m=renderer.shadowMap.autoUpdate;scene.background=null;grid.visible=shadow.visible=blob.visible=trailLine.visible=false;renderer.shadowMap.autoUpdate=false;try{return fn();}finally{themes.root.visible=particles;showDirector.root.visible=directorVisible;scene.background=b;grid.visible=g;shadow.visible=s;blob.visible=l;trailLine.visible=t;renderer.shadowMap.autoUpdate=m;}}
     function photoBackground(){return options.background==='image'&&texture?texture:new THREE.Color(options.backgroundColor);}
-    return {themes,configure,update,maskRender,applyModel,photoBackground,clearTrail,sampleTrail,get options(){return options;}};
+    return {themes,showDirector,configure,update,maskRender,applyModel,photoBackground,clearTrail,sampleTrail,get options(){return options;}};
 }
 export function createStageBar(callback){
     const bar=document.createElement('div');bar.id='stage-toolbar';bar.hidden=true;document.body.append(bar);

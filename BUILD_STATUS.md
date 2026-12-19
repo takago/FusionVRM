@@ -1,3 +1,7 @@
+## v0.44.0 — AI Director 基盤（開発版）
+
+キャラクターとDirectorのチャット切替，独立したOpenAI互換Chat Completions設定，非同期演出生成，共通JSON・SVG検証・タイムライン，Three.jsの床発光・揺らめき・照明・パーティクル・カメラ，プリセット・保存・Undo/Redo・停止を追加しました．通常会話の `design_studio` からも依頼できます．Motion Engineの自律行動は既存の姿勢認識・自律機能を利用します．音楽連動は再生位置とRMSに対応します．楽曲BoardのDirectorへの移管は未実装です．関連Python 40件と新規JSタイムライン1件が通過しました．旧music executorを前提とする既存テスト1件は失敗しました（旧版にも同じassertが残っています）．Qt実画面，実LLM，Engine，GPU描画，npmレンダラー再ビルドは未検証です．ZIPはソースのみで，makeによるレンダラー再ビルドが必要です．
+
 ## v0.43.8 — Boardの外観修正
 
 楽曲Boardの背景0%強制を廃止し，保存値を適用します．未設定のBoard番号はメインBoardの外観を継承し，未設定時の既定は25%です．WebEngineのスクロールバーは透明トラック・半透明7pxのつまみを使用します．関連テスト75件が通過しました．Qt実機は未検証，Chromiumの追加描画試験はタイムアウトしました．

@@ -144,6 +144,7 @@ class Controller(QObject):
             self.state['ready']=True
             self._last_mouth_value=None
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
+        if self.view_window and getattr(self.view_window,'ai_director',None):self.view_window.ai_director.sync_renderer()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
         if getattr(self,'pose_session',None) and self.pose_session.thread:self.dispatch.emit({'op':'pose_wire_config','fps':self.pose_session.fps})
     def submit(self,op,**kwargs):

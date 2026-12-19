@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt,QTimer,QSettings,QByteArray,QBuffer,QIODevice,QEvent,QSize
 from PySide6.QtGui import QTextDocument,QTextOption,QPixmap,QImageReader,QColor
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QPlainTextEdit,
-    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox)
+    QLabel,QPushButton,QTextBrowser,QScrollArea,QWidget,QFrame,QSizePolicy,QMenu,QMessageBox,QGridLayout)
 from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
@@ -16,26 +16,47 @@ from fusionvrm.ui.chat_style import chat_palette, chat_stylesheet, normalize_opa
 class ChatGrip(CornerGrip):
     """Same resize behavior as the board, with theme-aware lines."""
     def grip_color(self):
-        color=QColor(chat_palette(self.board.dark)['muted']);color.setAlpha(225 if self.underMouse() else 135)
+        color=QColor(chat_palette(self.board.dark,self.board.agent=='director')['muted']);color.setAlpha(225 if self.underMouse() else 135)
         return color
 
 
-class DragHeader(QWidget):
+class DragHeader(QFrame):
+    """Click the profile to switch agents; drag it to move the window."""
     def __init__(self,owner):
-        super().__init__(owner);self.owner=owner;self.offset=None
-        self.setCursor(Qt.CursorShape.SizeAllCursor);self.setToolTip('左ドラッグで移動')
+        super().__init__(owner);self.owner=owner;self.offset=None;self.press=None;self.moved=False
+        self.setObjectName('profileSwitch')
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover,True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName('対話相手を切替')
+        self.setToolTip('クリックで対話相手を切替／ドラッグで移動')
     def mousePressEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton:
-            handle=self.owner.windowHandle()
-            if handle and handle.startSystemMove():event.accept();return
-            self.offset=event.globalPosition().toPoint()-self.owner.frameGeometry().topLeft();event.accept()
+            self.press=event.globalPosition().toPoint();self.offset=self.press-self.owner.frameGeometry().topLeft();self.moved=False;event.accept()
         else:super().mousePressEvent(event)
     def mouseMoveEvent(self,event):
         if self.offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            self.owner.move(event.globalPosition().toPoint()-self.offset);event.accept()
+            point=event.globalPosition().toPoint()
+            if self.moved or (point-self.press).manhattanLength()>=QApplication.startDragDistance():
+                if not self.moved:
+                    self.moved=True
+                    handle=self.owner.windowHandle()
+                    if handle and handle.startSystemMove():
+                        self.offset=self.press=None;event.accept();return
+                self.owner.move(point-self.offset)
+            event.accept()
         else:super().mouseMoveEvent(event)
     def mouseReleaseEvent(self,event):
-        self.offset=None;super().mouseReleaseEvent(event)
+        if event.button()==Qt.MouseButton.LeftButton and self.press is not None:
+            click=not self.moved and (event.globalPosition().toPoint()-self.press).manhattanLength()<QApplication.startDragDistance()
+            self.offset=self.press=None
+            if click:self.owner.toggle_agent()
+            event.accept()
+        else:super().mouseReleaseEvent(event)
+    def keyPressEvent(self,event):
+        if event.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter,Qt.Key.Key_Space):
+            self.owner.toggle_agent();event.accept()
+        else:super().keyPressEvent(event)
 
 
 def icon_button(name,tooltip,parent,callback):
@@ -112,6 +133,7 @@ class Message(QFrame):
 class TextInput(QDialog):
     def __init__(self,window):
         super().__init__(window);self.window=window;self.pending=None;self.error='';self.rows=[];self.last_entries=[];self.last_key=None;self.avatar_key=None;self.follow_latest=True
+        self.agent='character';self.drafts={'character':'','director':''}
         self.setWindowTitle('FusionVRM — テキストチャット')
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True);self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground,True)
@@ -123,18 +145,19 @@ class TextInput(QDialog):
         self.panel=QFrame(self);self.panel.setObjectName('chatPanel');outer.addWidget(self.panel)
         layout=QVBoxLayout(self.panel);layout.setContentsMargins(18,14,18,18);layout.setSpacing(10)
         header=QHBoxLayout();header.setSpacing(4)
-        self.drag_header=DragHeader(self);drag=QHBoxLayout(self.drag_header);drag.setContentsMargins(0,0,0,0);drag.setSpacing(10)
+        self.drag_header=DragHeader(self);drag=QHBoxLayout(self.drag_header);drag.setContentsMargins(6,4,6,4);drag.setSpacing(8)
         self.avatar=QLabel('F');self.avatar.setObjectName('avatar');self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter);self.avatar.setFixedSize(42,42);self.avatar.setTextFormat(Qt.TextFormat.PlainText);drag.addWidget(self.avatar)
         names=QVBoxLayout();names.setSpacing(1)
-        brand=QLabel('FusionVRM  ·  Chat');brand.setObjectName('eyebrow');names.addWidget(brand)
+        brand=QLabel('FusionVRM');brand.setObjectName('eyebrow');names.addWidget(brand)
         self.name=QLabel('FusionVRM');self.name.setObjectName('chatName');self.name.setTextFormat(Qt.TextFormat.PlainText);self.name.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred);names.addWidget(self.name)
         self.connection_icon=QLabel();self.connection_icon.setFixedSize(22,22)
         self.connection=QLabel('待機');self.connection.setObjectName('connection')
         connection_row=QHBoxLayout();connection_row.setSpacing(5)
         connection_row.addWidget(self.connection_icon);connection_row.addWidget(self.connection,1)
         names.addLayout(connection_row);drag.addLayout(names,1)
+        self.switch_icon=QLabel();self.switch_icon.setObjectName('profileSwitchIcon');self.switch_icon.setFixedSize(20,20);self.switch_icon.setAlignment(Qt.AlignmentFlag.AlignCenter);drag.addWidget(self.switch_icon)
         self._feedback_icon_key=None
-        for label in (self.avatar,brand,self.name,self.connection_icon,self.connection):label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        for label in (self.avatar,brand,self.name,self.connection_icon,self.connection,self.switch_icon):label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         header.addWidget(self.drag_header,1)
         self.theme=icon_button('sun','ライト／ダーク切替',self.panel,self.toggle_theme);header.addWidget(self.theme)
         self.more=icon_button('more','チャット表示設定',self.panel,self.open_appearance);header.addWidget(self.more)
@@ -147,6 +170,21 @@ class TextInput(QDialog):
         self.messages=QWidget();self.messages.setObjectName('messages');self.messages.setAutoFillBackground(False);self.message_layout=QVBoxLayout(self.messages);self.message_layout.setContentsMargins(2,8,2,8);self.message_layout.setSpacing(12)
         self.empty=QLabel('メッセージを送って会話を始めましょう．');self.empty.setWordWrap(True);self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter);self.empty.setObjectName('secondary');self.message_layout.addWidget(self.empty);self.message_layout.addStretch(1);self.scroll.setWidget(self.messages);self.scroll.viewport().installEventFilter(self)
         scroll=self.scroll.verticalScrollBar();scroll.rangeChanged.connect(self.scroll_range_changed);scroll.sliderPressed.connect(self.pause_follow);scroll.actionTriggered.connect(self.pause_follow)
+        self.director_controls=QWidget(self.panel);dc=QHBoxLayout(self.director_controls);dc.setContentsMargins(0,0,0,0);dc.setSpacing(4)
+        director=self.window.ai_director
+        for label,callback in (('設定',director.configure),('元に戻す',director.undo),('やり直す',director.redo),('演出停止',director.stop)):
+            b=QPushButton(label);b.setAutoDefault(False);b.clicked.connect(callback);dc.addWidget(b)
+        presets=QPushButton('プリセット');presets.setAutoDefault(False);presets.clicked.connect(lambda:director.presets(self,presets));dc.addWidget(presets);layout.addWidget(self.director_controls);self.director_controls.hide()
+        self.operation_toggle=QPushButton('スタジオ操作設定 ▾');self.operation_toggle.setCheckable(True);self.operation_toggle.setAutoDefault(False);layout.addWidget(self.operation_toggle);self.operation_toggle.hide()
+        self.operation_panel=QWidget(self.panel);op_layout=QGridLayout(self.operation_panel);op_layout.setContentsMargins(0,0,0,0);op_layout.setSpacing(4);self.operation_buttons={}
+        for i,(key,label) in enumerate((('rotate','視点回転'),('zoom','ズーム'),('pan','視点移動'),('move','キャラ移動'),('touch','タッチ'),('director_camera','Directorカメラ'),('grid','グリッドライン'),('follow','カメラ追従'),('effects_follow','演出追従'))):
+            b=QPushButton();b.setCheckable(True);b.setAutoDefault(False);b.setAccessibleName(label)
+            b.toggled.connect(lambda checked,k=key:director.set_operation(k,checked));self.operation_buttons[key]=(b,label);op_layout.addWidget(b,i//2,i%2)
+        self.resume_camera_button=QPushButton('自動視点に戻す');self.resume_camera_button.setAutoDefault(False);self.resume_camera_button.clicked.connect(director.resume_camera);op_layout.addWidget(self.resume_camera_button,5,0,1,2)
+        layout.addWidget(self.operation_panel);self.operation_panel.hide();self.operation_toggle.toggled.connect(self.show_operations)
+        self.reasoning_toggle=QPushButton('推論内容を表示');self.reasoning_toggle.setCheckable(True);self.reasoning_toggle.setAutoDefault(False);layout.addWidget(self.reasoning_toggle);self.reasoning_toggle.hide()
+        self.reasoning_preview=QPlainTextEdit();self.reasoning_preview.setReadOnly(True);self.reasoning_preview.setMaximumHeight(150);layout.addWidget(self.reasoning_preview);self.reasoning_preview.hide()
+        self.reasoning_toggle.toggled.connect(self.refresh)
         self.status=QLabel();self.status.setWordWrap(True);self.status.setObjectName('secondary');layout.addWidget(self.status)
         composer=QFrame();composer.setObjectName('composer');cl=QVBoxLayout(composer);cl.setContentsMargins(10,8,10,8);cl.setSpacing(6)
         self.entry=Entry(self);self.entry.setPlaceholderText('メッセージを入力…');self.entry.setFrameShape(QFrame.Shape.NoFrame);self.entry.setTabChangesFocus(True);self.entry.setMinimumHeight(55);self.entry.setMaximumHeight(160);self.entry.textChanged.connect(self.resize_entry);self.entry.textChanged.connect(self.refresh)
@@ -154,14 +192,15 @@ class TextInput(QDialog):
         self.stop_button=QPushButton('停止');self.stop_button.setAutoDefault(False);self.stop_button.clicked.connect(self.stop_response);bar.addWidget(self.stop_button)
         self.button=QPushButton('送信');self.button.setIconSize(QSize(17,17));self.button.setObjectName('send');self.button.setAutoDefault(False);self.button.clicked.connect(self.submit);bar.addWidget(self.button);cl.addLayout(bar);layout.addWidget(composer)
         self.grips=[ChatGrip(self,left,top) for left,top in ((True,True),(False,True),(True,False),(False,False))];self.position_grips()
-        self.timer=QTimer(self);self.timer.setInterval(150);self.timer.timeout.connect(self.refresh);self.apply_theme();self.resize_entry()
+        self.timer=QTimer(self);self.timer.setInterval(150);self.timer.timeout.connect(self.refresh);self.window.ai_director.changed.connect(self.refresh);self.apply_theme();self.resize_entry()
     def apply_theme(self):
-        palette=chat_palette(self.dark)
-        self.setStyleSheet(chat_stylesheet(self.dark,self.opacity))
+        palette=chat_palette(self.dark,self.agent=='director')
+        self.setStyleSheet(chat_stylesheet(self.dark,self.opacity,self.agent=='director'))
         color=palette['fg'];muted=palette['muted']
         self.theme.setIcon(vector_icon('sun' if self.dark else 'moon',color))
         self.theme.setToolTip('ライトに切替' if self.dark else 'ダークに切替')
         self.theme.setAccessibleName(self.theme.toolTip())
+        self.switch_icon.setPixmap(vector_icon('switch',muted).pixmap(QSize(18,18)))
         self.more.setIcon(vector_icon('more',color));self.hide_button.setIcon(vector_icon('close',color))
         self.button.setIcon(vector_icon('send','#ffffff'));self.stop_button.setIcon(vector_icon('stop',color))
         for row in self.rows:row.set_icon_color(muted);row.body.viewport().update()
@@ -212,7 +251,7 @@ class TextInput(QDialog):
         while len(self.rows)>prefix:
             row=self.rows.pop();self.message_layout.removeWidget(row);row.hide();row.deleteLater()
         for _,role,text in entries[prefix:]:
-            row=Message(role,name,text,self.messages);row.set_icon_color(chat_palette(self.dark)['muted']);self.rows.append(row)
+            row=Message(role,name,text,self.messages);row.set_icon_color(chat_palette(self.dark,self.agent=='director')['muted']);self.rows.append(row)
             if role=='User':self.message_layout.insertWidget(self.message_layout.count()-1,row,0,Qt.AlignmentFlag.AlignRight)
             else:self.message_layout.insertWidget(self.message_layout.count()-1,row,0,Qt.AlignmentFlag.AlignLeft)
         self.empty.setVisible(not entries);self.last_entries=entries;self.last_key=key;self.size_bubbles()
@@ -257,13 +296,42 @@ class TextInput(QDialog):
         if key!=self._feedback_icon_key:
             self.connection_icon.setPixmap(icon.pixmap(self.connection_icon.size()))
             self._feedback_icon_key=key
-        if self.connection.text()!=status:self.connection.setText(status)
+        if self.agent=='character' and self.connection.text()!=status:self.connection.setText(status)
         if self.connection.toolTip()!=tooltip:
             self.connection.setToolTip(tooltip)
             self.connection_icon.setToolTip(tooltip)
-            self.drag_header.setToolTip(tooltip)
+            self.drag_header.setToolTip('クリックで対話相手を切替／ドラッグで移動')
+
+    def toggle_agent(self):
+        self.switch_agent('director' if self.agent=='character' else 'character')
+
+    def show_operations(self,expanded):
+        self.operation_toggle.setText('スタジオ操作設定 '+('▴' if expanded else '▾'))
+        self.operation_panel.setVisible(self.agent=='director' and expanded)
+
+    def sync_operations(self):
+        values=self.window.ai_director.operation_settings()
+        self.resume_camera_button.setEnabled(values['director_camera'])
+        for key,(button,label) in self.operation_buttons.items():
+            checked=values[key];button.blockSignals(True);button.setChecked(checked);button.blockSignals(False)
+            button.setText(label+'：'+('ON' if checked else 'OFF'))
+
+    def switch_agent(self,agent):
+        if agent==self.agent:return
+        self.drafts[self.agent]=self.entry.toPlainText();self.agent=agent;self.entry.setPlainText(self.drafts[agent]);self.error=''
+        self.director_controls.setVisible(agent=='director');self.operation_toggle.setVisible(agent=='director');self.show_operations(self.operation_toggle.isChecked())
+        self.entry.setPlaceholderText('演出について指示してください…' if agent=='director' else 'メッセージを入力…');self.apply_theme();self.refresh()
 
     def refresh(self):
+        if self.agent=='director':
+            self.sync_operations()
+            a=self.window.ai_director;reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
+            if self.reasoning_preview.isVisible() and self.reasoning_preview.toPlainText()!=reasoning:
+                self.reasoning_preview.setPlainText(reasoning);self.reasoning_preview.verticalScrollBar().setValue(self.reasoning_preview.verticalScrollBar().maximum())
+            self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'演出JSONを生成中（{nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '')))
+            self.button.setEnabled(not a.pending and bool(self.entry.toPlainText().strip()));self.stop_button.setEnabled(bool(a.pending));self.entry.setReadOnly(False)
+            self.tokens.setText(a.log.token_label());self.clear_button.setEnabled(bool(a.log.entries or a.pending));self.sync_messages(a.log,'AI Director',('director',));return
+        self.reasoning_toggle.hide();self.reasoning_preview.hide()
         d=self.window.realtime_dialog;p=active(self.window.config) or {};name=p.get('name','FusionVRM');self.name.setText(name);self.update_avatar(p,name)
         if self.pending and (not d or d.transport is not self.pending):self.pending=None;self.error='接続が終了しました．入力は保持しています．'
         connected=bool(d and d.transport and d.ready)
@@ -281,6 +349,9 @@ class TextInput(QDialog):
         self.clear_button.setEnabled(bool(d and (d.transport or log.entries)))
         self.sync_messages(log,name,(id(d),p.get('id'),name))
     def clear_conversation(self):
+        if self.agent=='director':
+            if QMessageBox.question(self,'会話をクリア','AI Directorの会話履歴を消去しますか？')==QMessageBox.StandardButton.Yes:self.window.ai_director.clear();self.refresh()
+            return
         d = self.window.realtime_dialog
         if not d:
             return
@@ -293,6 +364,7 @@ class TextInput(QDialog):
         self.refresh()
 
     def stop_response(self):
+        if self.agent=='director':self.window.ai_director.stop_pending();return
         d = self.window.realtime_dialog
         if d and d.transport:
             d.cancel_response()
@@ -300,6 +372,10 @@ class TextInput(QDialog):
     def submit(self):
         self.error='';self.refresh();text=self.entry.toPlainText().strip()
         if not self.button.isEnabled() or not text:return
+        if self.agent=='director':
+            try:self.window.ai_director.submit(text);self.entry.clear();self.refresh()
+            except Exception as exc:self.error=str(exc);self.refresh()
+            return
         d=self.window.realtime_dialog
         try:
             self.pending=d.transport
@@ -311,7 +387,9 @@ class TextInput(QDialog):
     def result(self,transport,accepted,reason=""):
         if transport is not self.pending:return
         self.pending=None
-        if accepted:self.error='';self.entry.clear()
+        if accepted:
+            self.error='';self.drafts['character']=''
+            if self.agent=='character':self.entry.clear()
         else:
             labels={'voice_cleanup_pending':'音声認識の取り消し待ち','voice_input_pending':'音声入力待ち',
                     'response_active':'応答生成中','response_requested':'応答開始待ち','interrupt_pending':'中断処理中',
