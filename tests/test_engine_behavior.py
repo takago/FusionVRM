@@ -54,3 +54,22 @@ def test_state_reports_engine_owned_playback(tmp_path,monkeypatch):
     a.tick();assert s.set_behavior.call_args.args[0]['playing_id'] is None
     f.set_result({'ok':True});a.tick();assert s.set_behavior.call_args.args[0]['playing_id']=='motion'
     a.motion_done('finished');a.tick();assert s.set_behavior.call_args.args[0]['playing_id'] is None
+
+
+@pytest.mark.parametrize('mode',['autonomous','recovery'])
+def test_music_does_not_reject_or_interrupt_engine_clip(tmp_path,monkeypatch,mode):
+    import tempfile
+    monkeypatch.setattr('fusionvrm.motion.idle_return.temporary_motion_dir',lambda **kw:tempfile.TemporaryDirectory(dir=tmp_path))
+    a,c,s,state,_=fixture();a.cfg['behavior_mode']=mode;c.music_playback=True
+    s.take_behavior.side_effect=[event(),None,None,None]
+    f=Future();c.submit.return_value=f
+    a.tick();assert a.active and a.valid(0)
+    c.music_playback=False;assert a.valid(0)
+    c.music_playback=True;assert a.valid(0)
+    f.set_result({'ok':True});a.tick()
+    state['motion']='Engine behavior';c.music_playback=False;a.tick()
+    assert a.active and a.seq==0
+    s.ack_behavior.assert_not_called()
+    state['motion']=None;a.motion_done('finished');a.tick()
+    assert s.ack_behavior.call_args.args[1]=='finished'
+    assert not a.active

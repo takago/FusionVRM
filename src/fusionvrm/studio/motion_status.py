@@ -36,8 +36,6 @@ _LABELS = {'busy':'他の動作の終了待ち','pose':'姿勢待ち','recogniti
 def motion_progress(ctl, adapter):
     if adapter.active and ctl.snapshot().get('motion'):
         return 'Engineのモーション再生中'
-    if ctl.music_playback:
-        return '楽曲再生中のため自律動作待機'
     if ctl.local_lipsync and not (ctl.autonomous and ctl.autonomous.realtime):
         return '発話終了待ち'
     info = ctl.pose_session.latest_behavior()

@@ -589,7 +589,7 @@ case 'get_current_pose':return snapshotPose(vrm?.humanoid);
 case 'director_resume_camera':studioInput.newScene();framePacer.invalidate();break;
 case 'director_manual_camera':studioInput.manualCamera();break;
 case 'director_scene':studioInput.newScene();stage.showDirector.configure(c.scene||null);stage.showDirector.setEnabled(walkMode);stage.configure(stageSettings,walkMode,vrm);if(c.scene?.base?.camera?.enabled&&studioInput.directorCamera)switchCamera('free');lastMask=-100;framePacer.invalidate();break;
-case 'director_clock':stage.showDirector.clock(c.seconds,c.rms);break;
+case 'director_clock':stage.showDirector.clock(c.seconds,c.rms,c.spectrum);break;
 case 'studio_control':stageBar.studio(!!c.user,!!c.busy,c.status);if(!c.user||!c.busy)clearCapturePose();lastMask=-100;break;
 case 'director_stand':{
     // A late Director stop must not cancel a user motion or live capture.

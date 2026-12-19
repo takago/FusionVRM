@@ -5,6 +5,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from .cues import validate_cues
+from fusionvrm.media.music_library import valid_music_id
 from fusionvrm.core.numbers import is_number_in_range
 
 MAX_SCENE_BYTES = 180_000
@@ -102,12 +103,12 @@ def num(lo,hi):return lambda v:number(v,lo,hi)
 
 SECTIONS={
     'background': {'mode':(enum('desktop','solid','gradient'),'gradient'),'top':(color,'#10182e'),'bottom':(color,'#30304d')},
-    'floor': {'anchor':(enum('world','character','camera'),'character'),'enabled':(boolean,True),'color':(color,'#b5b6ff'),'secondary':(color,'#75a8ef'),'opacity':(num(0,1),.22),'glow':(num(0,2),.7),'shimmer':(num(0,2),.35),'scale':(num(.3,6),1.3),'audio':(num(0,1),0)},
-    'lighting': {'key_color':(color,'#ffffff'),'key_intensity':(num(0,4),2),'ambient_color':(color,'#ffffff'),'ambient_intensity':(num(0,4),2),'under_color':(color,'#b4b8ff'),'under_intensity':(num(0,2),.35),'azimuth':(num(-360,360),35),'elevation':(num(-70,85),55)},
+    'floor': {'anchor':(enum('world','character','camera'),'character'),'enabled':(boolean,True),'color':(color,'#b5b6ff'),'secondary':(color,'#75a8ef'),'opacity':(num(0,1),.22),'glow':(num(0,2),.7),'shimmer':(num(0,2),.35),'scale':(num(.3,6),1.3),'audio':(num(0,1),0),'audio_band':(enum('rms','low','mid','high'),'rms')},
+    'lighting': {'key_color':(color,'#ffffff'),'key_intensity':(num(0,4),2),'ambient_color':(color,'#ffffff'),'ambient_intensity':(num(0,4),2),'under_color':(color,'#b4b8ff'),'under_intensity':(num(0,2),.35),'azimuth':(num(-360,360),35),'elevation':(num(-70,85),55),'audio':(num(0,1),0),'audio_band':(enum('rms','low','mid','high'),'rms')},
     'camera': {'enabled':(boolean,False),'yaw':(num(-360,360),0),'pitch':(num(-70,80),12),'zoom':(num(.5,2),1)},
     'motion': {'mode':(enum('keep','off','autonomous'),'keep'),'prompt':(lambda v:text(v,2000),'')},
 }
-PARTICLE={ 'anchor':(enum('world','character','camera'),'character'),'id':(lambda v:text(v,40),'particles'),'svg':(svg_texture,'<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#ffffff"/></svg>'),'color':(color,'#ffffff'),'count':(lambda v:int(number(v,0,MAX_PARTICLES)),60),'size':(num(.015,.8),.12),'opacity':(num(0,1),.75),'speed':(num(-3,3),.3),'spin':(num(-8,8),.8),'sway':(num(0,2),.3),'span':(num(2,24),10),'glow':(boolean,False),'audio':(num(0,1),0)}
+PARTICLE={ 'anchor':(enum('world','character','camera'),'character'),'id':(lambda v:text(v,40),'particles'),'svg':(svg_texture,'<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#ffffff"/></svg>'),'color':(color,'#ffffff'),'count':(lambda v:int(number(v,0,MAX_PARTICLES)),60),'size':(num(.015,.8),.12),'opacity':(num(0,1),.75),'speed':(num(-3,3),.3),'spin':(num(-8,8),.8),'sway':(num(0,2),.3),'span':(num(2,24),10),'glow':(boolean,False),'audio':(num(0,1),0),'audio_band':(enum('rms','low','mid','high'),'rms')}
 
 
 def section(raw,spec,base=None):
@@ -168,7 +169,7 @@ def validate_scene(raw, current=None):
     Timeline keys are partial, cumulative changes. Replacing the timeline is
     explicit; omitting it preserves existing keys (not generated code).
     """
-    if not isinstance(raw,dict) or set(raw)-{'name','duration','loop','clock','base','timeline','cues'}:raise ValueError('Unknown Studio field')
+    if not isinstance(raw,dict) or set(raw)-{'name','duration','loop','clock','base','timeline','cues','music'}:raise ValueError('Unknown Studio field')
     if len(json.dumps(raw,ensure_ascii=False,allow_nan=False).encode())>MAX_SCENE_BYTES:raise ValueError('Studio scene too large')
     current=current or {}
     duration=number(raw.get('duration',current.get('duration',90)),1,3600)
@@ -200,6 +201,14 @@ def validate_scene(raw, current=None):
             changes['motion']['mode']=state['motion']['mode']
         result.append({'at':at,'set':changes});previous=at
     canonical={'name':text(raw.get('name',current.get('name','Studio')),100),'duration':duration,'loop':boolean(raw.get('loop',current.get('loop',False))),'clock':enum('elapsed','music')(raw.get('clock',current.get('clock','elapsed'))),'base':base,'timeline':result}
+    if 'music' in raw or 'music' in current:
+        ident=raw.get('music',current.get('music'))
+        if ident is not None and not valid_music_id(ident):raise ValueError('Invalid music ID')
+        canonical['music']=ident
+        if 'music' in raw and ident is not None and ident!=current.get('music') and 'clock' not in raw:
+            canonical['clock']='music'
+        elif 'music' in raw and ident is None and current.get('music') and 'clock' not in raw:
+            canonical['clock']='elapsed'
     if 'cues' in raw or 'cues' in current:
         canonical['cues']=validate_cues(raw.get('cues',current.get('cues',[])),duration)
     if len(json.dumps(canonical,ensure_ascii=False).encode())>MAX_SCENE_BYTES:raise ValueError('Canonical Studio scene too large')

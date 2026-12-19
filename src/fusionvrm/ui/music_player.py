@@ -37,7 +37,7 @@ class MusicPlayer(QObject):
         super().__init__(owner); self.owner = owner
         self.player = QMediaPlayer(self); self.output = QAudioOutput(self)
         self.player.setAudioOutput(self.output); self.output.setVolume(.75)
-        self.queue = deque(maxlen=32); self.current = None
+        self.queue = deque(maxlen=32); self.current = None; self.last_ended = None
         self.playing = threading.Event()  # safe to read from transport thread
         self.paused = False; self.resume_requested = False
         self.queue_display = {}; self.board_tracks = {}; self.current_display = display_options({})
@@ -82,10 +82,8 @@ class MusicPlayer(QObject):
 
     def enqueue(self, row, board_id=1, display_css='', visual_html=None):
         display = display_options(dict(board_id=board_id, display_css=display_css))
-        path = Path(row.get('result') or ''); ident = row['id']
-        if not (path.is_absolute() and path.name in ('song.flac', 'song.mp3', 'song.wav') and path.parent.name == ident and
-                path.parent.parent.name == 'music' and path.is_file() and not path.is_symlink() and not path.parent.is_symlink()):
-            raise ValueError('楽曲ファイルがありません')
+        from fusionvrm.media.music_library import music_path
+        path = music_path(row)
         # A replay without a new design reuses the saved one. Never load symlinks.
         design=path.with_name('display.json')
         if visual_html is None and not display_css:
@@ -115,6 +113,29 @@ class MusicPlayer(QObject):
             self.queue_display[path] = display; return
         if len(self.queue) == self.queue.maxlen: self.queue_display.pop(self.queue[0], None)
         self.queue.append(path); self.queue_display[path] = display
+
+    def play_selected(self, row, *, restart=False):
+        """Explicit selection takes priority, without deleting other queued work."""
+        from fusionvrm.media.music_library import music_path
+        path = music_path(row)
+        if self.last_ended and self.last_ended[0]==path:self.last_ended=None
+        if self.current == path and not restart:
+            if self.paused:self.resume()
+            return
+        board_id=self.current_display['board_id'] if self.current==path else self.queue_display.get(path,{}).get('board_id',1)
+        if self.current == path:self.finish()
+        self.enqueue(row,board_id=board_id)
+        # enqueue performs the existing validation and restores the saved board design.
+        self.queue.remove(path);self.queue.appendleft(path)
+        if self.current is not None:self.finish()
+
+    def stop_track(self, ident):
+        """Stop the selected track only, not unrelated music jobs or queue entries."""
+        for path in tuple(self.queue):
+            if path.parent.name == ident:
+                self.queue.remove(path);self.queue_display.pop(path,None)
+        if self.current is not None and self.current.parent.name == ident:self.finish()
+        else:self._publish()
 
     def _show_lyrics(self):
         path = self.current.with_name('song.json')
@@ -205,6 +226,7 @@ class MusicPlayer(QObject):
         self.analysis={}
         self.current = self.queue.popleft(); self.current_display = self.queue_display.pop(self.current, display_options({})); self.playing.set()
         self.paused = False; self.resume_requested = False
+        if self.last_ended and self.last_ended[0]==self.current:self.last_ended=None
         try:
             self.owner.ctl.set_music_playback(True)
             try: self._show_lyrics()
@@ -216,7 +238,10 @@ class MusicPlayer(QObject):
     def status(self, status):
         if self.current is not None and status in (QMediaPlayer.MediaStatus.EndOfMedia, QMediaPlayer.MediaStatus.InvalidMedia):
             if status == QMediaPlayer.MediaStatus.InvalidMedia: self.error()
-            else: self.finish()
+            else:
+                try:self.last_ended=(self.current,max(0,self.player.position(),self.player.duration())/1000)
+                except (TypeError,RuntimeError):self.last_ended=None
+                self.finish()
 
     def error(self, *_):
         if self.current is None: return

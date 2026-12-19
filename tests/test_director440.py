@@ -138,6 +138,6 @@ def test_director_motion_diagnostics():
     assert not motion_blocker(ctl,'autonomous')
     assert motion_progress(ctl,a)=='生成中'
     ctl.music_playback=True
-    assert '楽曲再生中' in motion_progress(ctl,a)
+    assert motion_progress(ctl,a)=='生成中'
     ctl.direct_control=True
     assert 'ユーザ制御' in motion_blocker(ctl,'autonomous')

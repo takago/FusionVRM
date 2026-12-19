@@ -41,7 +41,6 @@ class IdleReturn:
         if s.get('motion'):return 'motion_playback'
         if c.direct_control:return 'direct_control'
         if c.local_lipsync and not (a and a.realtime):return 'speech_playback'
-        if c.music_playback:return 'music_playback'
         if (a and (a.closed or a.motion_blocked() or a.motion_busy)) or c.continuous_motion.running() or tm.priority_pending() or tm.busy.locked():return 'other_motion'
         if self.clock()<max(c.manual_until,self.hold_until):return 'manual_hold'
         return ''

@@ -30,3 +30,13 @@ export function sampleTimeline(keys,t){
         else out[name]=Object.fromEntries(Object.entries(value).map(([k,v])=>[k,interpolate(v,b.state[name][k],f)]));
     }return out;
 }
+
+// The existing player produces 32 logarithmic spectrum bands. Aggregate them
+// once per clock message, with a neutral fallback when analysis is unavailable.
+export function audioLevels(rms,spectrum){
+    const clamp=v=>Number.isFinite(v)?Math.max(0,Math.min(1,v)):0;
+    const overall=clamp(rms);
+    if(!Array.isArray(spectrum)||spectrum.length!==32)return {rms:overall,low:overall,mid:overall,high:overall};
+    const mean=(a,b)=>spectrum.slice(a,b).reduce((sum,v)=>sum+clamp(v),0)/(b-a);
+    return {rms:overall,low:mean(0,10),mid:mean(10,22),high:mean(22,32)};
+}

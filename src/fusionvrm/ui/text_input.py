@@ -197,6 +197,7 @@ class TextInput(QDialog):
         self.proposal_controls=QWidget(self.panel);pc=QHBoxLayout(self.proposal_controls);pc.setContentsMargins(0,0,0,0);pc.setSpacing(4)
         self.propose_button=QPushButton('3案を提案');self.propose_button.setAutoDefault(False);self.propose_button.clicked.connect(self.propose_scene);pc.addWidget(self.propose_button)
         self.choose_button=QPushButton('演出案を選択');self.choose_button.setAutoDefault(False);self.choose_button.clicked.connect(self.choose_scene);pc.addWidget(self.choose_button)
+        music=QPushButton('楽曲');music.setAutoDefault(False);music.clicked.connect(lambda:director.music_menu(self,music));pc.addWidget(music)
         layout.addWidget(self.proposal_controls);self.proposal_controls.hide()
         self.operation_toggle=QPushButton('スタジオ操作設定 ▾');self.operation_toggle.setCheckable(True);self.operation_toggle.setAutoDefault(False);layout.addWidget(self.operation_toggle);self.operation_toggle.hide()
         self.operation_panel=QWidget(self.panel);op_layout=QGridLayout(self.operation_panel);op_layout.setContentsMargins(0,0,0,0);op_layout.setSpacing(4);self.operation_buttons={}
@@ -354,7 +355,7 @@ class TextInput(QDialog):
             a=self.window.ai_director;self.propose_button.setEnabled(bool(self.entry.toPlainText().strip()));self.choose_button.setEnabled(not a.pending and bool(a.proposals));reasoning,nr,nc=a.preview.snapshot();self.reasoning_toggle.setVisible(bool(nr));self.reasoning_toggle.setText('推論内容を隠す' if self.reasoning_toggle.isChecked() else '推論内容を表示');self.reasoning_preview.setVisible(bool(nr) and self.reasoning_toggle.isChecked())
             if self.reasoning_preview.isVisible() and self.reasoning_preview.toPlainText()!=reasoning:
                 self.reasoning_preview.setPlainText(reasoning);self.reasoning_preview.verticalScrollBar().setValue(self.reasoning_preview.verticalScrollBar().maximum())
-            self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'{"演出案" if a.pending_proposal else "演出JSON"}を生成中（{nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '') + ('\n'+a.cue_status if a.cue_status else '')))
+            self.name.setText('AI Director');self.update_avatar({},'D');self.connection.setText('演出生成中' if a.pending else 'AI Director');self.status.setText(self.error or (f'{"演出案" if a.pending_proposal else "演出JSON"}を生成中（{nc:,}文字）' if a.pending and nc else f'推論中（{nr:,}文字）' if a.pending and nr else a.status + ('\n'+a.motion_status if a.motion_status else '') + ('\n'+a.cue_status if a.cue_status else '') + ('\n'+a.music_status if getattr(a,'music_status','') else '')))
             self.button.setEnabled(bool(self.entry.toPlainText().strip()));self.stop_button.setEnabled(bool(a.pending));self.entry.setReadOnly(False)
             self.tokens.setText(a.log.token_label());self.clear_button.setEnabled(bool(a.log.entries or a.pending));self.sync_messages(a.log,'AI Director',('director',));return
         self.reasoning_toggle.hide();self.reasoning_preview.hide()

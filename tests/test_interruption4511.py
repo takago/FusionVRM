@@ -38,6 +38,7 @@ def test_busy_reason():
     a,c,s,state,clock=fixture()
     assert a.unavailable_reason()==''
     c.music_playback=True;a.tick()
-    assert s.set_behavior.call_args.args[0]['busy_reason']=='music_playback'
+    assert s.set_behavior.call_args.args[0]['busy_reason']==''
+    assert s.set_behavior.call_args.args[0]['busy'] is False
     c.music_playback=False;c.engine_ui_busy=True
     assert a.unavailable_reason()=='ui_busy'
