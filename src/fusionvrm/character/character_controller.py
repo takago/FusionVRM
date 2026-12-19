@@ -79,7 +79,35 @@ class Controller(QObject):
         self.text_motion.pose_conditioning=self.pose_conditioning
         self.text_motion.stream_submit=self.submit
         self.text_motion.priority_callback=self.invalidate_idle_return
-        self.idle_timer=QTimer(self);self.idle_timer.setInterval(250);self.idle_timer.timeout.connect(self.idle_return.tick);self.idle_timer.start()
+        self.idle_timer=QTimer(self);self.idle_timer.setInterval(250);self.idle_timer.timeout.connect(self.idle_return.tick)
+        self.diagnostic_history = None
+        if self.pose_session.diagnostics:
+            from fusionvrm.motion.webengine_diagnostics import WebEngineDiagnostics
+            from fusionvrm.motion.diagnostic_history import DiagnosticHistory
+            self.diagnostic_history=DiagnosticHistory()
+            self.webengine_diagnostics=WebEngineDiagnostics()
+            self.idle_timer.timeout.connect(self.log_pose_diagnostics)
+        self.idle_timer.start()
+    def log_pose_diagnostics(self):
+        diag=self.pose_session.diagnostics
+        if diag is None:return
+        now=time.monotonic();rs=self.engine_renderer_state
+        from PySide6.QtWidgets import QApplication
+        web=self.webengine_diagnostics.poll(self.view_window,QApplication)
+        self.diagnostic_history.record(web, diag.received_count(), self.webengine_diagnostics.generation)
+        with self.pose_session.lock:
+            behavior=dict(self.pose_session.behavior_state or {})
+            info=dict(self.pose_session.behavior_info or {})
+            valid_ack_age=now-self.pose_session.ack_at if self.pose_session.ack_at else None
+        diag.log(dict(**web,mode=behavior.get('mode'),revision=behavior.get('revision'),busy=behavior.get('busy'),
+                      busy_reason=behavior.get('busy_reason'),engine_stage=info.get('stage'),
+                      ui_reasons=getattr(self,'engine_ui_reasons',[]),
+                      manual_remaining=round(max(0,self.manual_until-now),2),
+                      manual_origin=getattr(self,'manual_origin',None),
+                      hold_remaining=round(max(0,self.idle_return.hold_until-now),2),
+                      hold_origin=getattr(self.idle_return,'hold_origin',None),
+                      renderer_state_age=round(now-rs[0],3) if rs else None,
+                      valid_ack_age=round(valid_ack_age,3) if valid_ack_age is not None else None))
     def set_direct_control(self, enabled):
         with self.lock:
             self.direct_control=bool(enabled);self.direct_seq+=1
@@ -146,7 +174,7 @@ class Controller(QObject):
         if self.view_window: self.view_window.send_view();self.view_window.send_idle();self.view_window.send_realtime_status();self.view_window.send_receive_progress()
         if self.view_window and getattr(self.view_window,'ai_director',None):self.view_window.ai_director.sync_renderer()
         if self.initial: self.submit('load',url=self.initial.as_uri(),model=self.initial.name)
-        if getattr(self,'pose_session',None) and self.pose_session.thread:self.dispatch.emit({'op':'pose_wire_config','fps':self.pose_session.fps})
+        if getattr(self,'pose_session',None) and self.pose_session.thread:self.dispatch.emit({'op':'pose_wire_config','fps':self.pose_session.fps,'diagnostics':self.pose_session.diagnostics is not None})
     def submit(self,op,**kwargs):
         if 'direct_motion_token' in kwargs and not self.direct_valid(kwargs['direct_motion_token']):
             f=Future();f.set_result({'ok':False,'error':'Studio control superseded'});return f
@@ -163,6 +191,7 @@ class Controller(QObject):
         if not internal and op in ('load','motion','stop','reset_world_position','reset_body_pose','expression','reset_expression','gaze') and not kwargs.get('autonomous') and 'user_motion_token' not in kwargs and 'idle_return_token' not in kwargs:
             if self.autonomous:self.autonomous.user_motion.cancel()
             self.manual_until=time.monotonic()+self.manual_seconds
+            self.manual_origin=op
             self.dispatch.emit({'op':'emotion_clear'})
         f=Future(); ident=uuid.uuid4().hex
         metadata = kwargs
@@ -245,6 +274,10 @@ class Controller(QObject):
     @Slot(str)
     def report(self,raw):
         d=json.loads(raw); event=d.get('event')
+        if event=='pose_diagnostics':
+            diag=getattr(self.pose_session,'diagnostics',None)
+            if diag:diag.renderer_report(d)
+            return
         if event=='pose_wire':
             if getattr(self,'pose_session',None):self.pose_session.publish(d['frame'])
             self.engine_renderer_state=(time.monotonic(),d.get('eligible',False),d.get('revision'))

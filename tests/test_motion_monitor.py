@@ -163,3 +163,27 @@ def test_foot_prompt_is_independent_of_pose_sampling():
     prompts.set_enabled(False)
     assert not prompts.timer.isActive()
     ctl.submit.assert_not_called()
+
+
+def test_diagnostic_waveforms_independent_of_pose_reply():
+    from fusionvrm.motion.diagnostic_history import DiagnosticHistory
+    app = QApplication.instance() or QApplication([])
+    c = Mock()
+    c.snapshot.return_value = dict(model='a', ready=True)
+    c.submit.return_value = Future()
+    c.diagnostic_history = DiagnosticHistory()
+    dialog = MotionMonitor(c)
+    dialog.show()
+    c.diagnostic_history.record({'qt': {'minimized': True, 'page_visible': False, 'active': False}}, 0, 0)
+    dialog.poll()
+    assert not dialog.graph.samples and dialog.graph.diagnostics.recent()[-1][1][:3] == ((1,), (0,), (0,))
+    assert dialog.graph.show_diagnostics and not dialog.grab().isNull()
+    dialog.diagnostic_toggle.setChecked(False)
+    assert not dialog.graph.show_diagnostics
+    dialog.close()
+    assert c.diagnostic_history.recent()
+    dialog.show()
+    dialog.diagnostic_toggle.setChecked(True)
+    dialog.toggle.setChecked(True)
+    assert not dialog.grab().isNull()
+    dialog.close()

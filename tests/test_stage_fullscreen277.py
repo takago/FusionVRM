@@ -127,12 +127,13 @@ def test_native_fullscreen_with_transient_panels():
         avatar=create(d1,root,0,0,700,500,0,0,0)
         board=create(d2,root,450,300,200,140,0,0,0)
         chat=create(d1,root,100,300,200,140,0,0,0)
-        for d,w,typ in ((d1,avatar,'NORMAL'),(d1,chat,'DIALOG'),(d2,board,'DIALOG')):
+        monitor=create(d1,root,150,80,280,180,0,0,0)
+        for d,w,typ in ((d1,avatar,'NORMAL'),(d1,chat,'DIALOG'),(d2,board,'DIALOG'),(d1,monitor,'DIALOG')):
             setp(d,w,'_MOTIF_WM_HINTS','_MOTIF_WM_HINTS',[2,0,0,0,0])
             setp(d,w,'_NET_WM_STATE','ATOM',[atom(d,b'_NET_WM_STATE_ABOVE',0)])
             setp(d,w,'_NET_WM_WINDOW_TYPE','ATOM',[atom(d,('_NET_WM_WINDOW_TYPE_'+typ).encode(),0)])
             mapw(d,w);sync(d,0);assert wait(lambda:w in stacking())
-        for w in (board,chat):assert set_transient_for(w,avatar)
+        for w in (board,chat,monitor):assert set_transient_for(w,avatar)
         wm('-ia',hex(avatar));wm('-ir',hex(avatar),'-b','add,fullscreen')
         assert wait(lambda:'_NET_WM_STATE_FULLSCREEN' in state(avatar))
         def fullscreen_geometry():
@@ -140,10 +141,10 @@ def test_native_fullscreen_with_transient_panels():
             return 'Width: 1024' in info and 'Height: 768' in info
         assert wait(fullscreen_geometry)
         def ordered():
-            order=stacking();return all(order.index(w)>order.index(avatar) for w in (board,chat))
+            order=stacking();return all(order.index(w)>order.index(avatar) for w in (board,chat,monitor))
         assert wait(ordered)
         # A sibling taking focus must not obscure the other with its parent.
-        for w in (board,chat,avatar):
+        for w in (board,chat,monitor,avatar):
             wm('-ia',hex(w));time.sleep(.15);assert wait(ordered)
         wm('-ir',hex(avatar),'-b','remove,fullscreen')
         assert wait(lambda:'_NET_WM_STATE_FULLSCREEN' not in state(avatar))

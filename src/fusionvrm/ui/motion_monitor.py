@@ -3,12 +3,14 @@ from collections import deque
 import math
 import html
 from fusionvrm.ui.motion_prompts import MotionPrompts
+from fusionvrm.ui.x11_transient import publish_parent
+from fusionvrm.motion.diagnostic_history import DiagnosticHistory
 from fusionvrm.studio.motion_status import behavior_label as format_behavior, reason_label
 import time
 
-from PySide6.QtCore import Qt, QTimer, QRectF, Signal, QSettings
+from PySide6.QtCore import Qt, QTimer, QRectF, Signal, QSettings, QEvent
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QQuaternion, QVector3D
-from PySide6.QtWidgets import QDialog, QLabel, QVBoxLayout, QWidget, QSizePolicy, QHBoxLayout, QPushButton, QSlider
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QVBoxLayout, QWidget, QSizePolicy, QHBoxLayout, QPushButton, QSlider
 
 
 
@@ -22,7 +24,14 @@ ROWS = (
     ('上腕の高さ', '°', 0, 180, ('左', '右')),
     ('関節の平均角速度', '°/s', 0, 120, ('全身',)),
 )
+DIAG_ROWS = (
+    ('VRM最小化', '', 0, 1, ('最小化',)),
+    ('ページ可視', '', 0, 1, ('可視',)),
+    ('VRMアクティブ', '', 0, 1, ('アクティブ',)),
+    ('診断FPS', '', 0, 60, ('姿勢受信', 'JSループ')),
+)
 COLORS = ('#54dcce', '#ffb866')
+DIAG_COLORS = ('#78afff', '#ffb866')
 
 
 def measure(pose, previous, dt):
@@ -71,6 +80,8 @@ class History(QWidget):
         super().__init__()
         self.samples = deque(maxlen=600)
         self.compact = False
+        self.diagnostics = None
+        self.show_diagnostics = False
         self.setMinimumSize(610, 405)
 
     def paintEvent(self, event):
@@ -78,16 +89,22 @@ class History(QWidget):
         while self.samples and self.samples[0][0] < now-60:
             self.samples.popleft()
         painter = QPainter(self)
-        rows = (0, 2, 4) if self.compact else range(len(ROWS))
+        rows = list((0, 2, 4) if self.compact else range(len(ROWS)))
+        all_rows = ROWS + DIAG_ROWS
+        diag_samples = self.diagnostics.recent() if self.show_diagnostics and self.diagnostics else []
+        if self.show_diagnostics:
+            rows.extend(range(len(ROWS), len(all_rows)))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         left, width = 165, self.width()-198
         height = (self.height()-32)/len(rows)
         for row_index, i in enumerate(rows):
-            title, unit, low, high, labels = ROWS[i]
+            title, unit, low, high, labels = all_rows[i]
+            is_diag = i >= len(ROWS)
+            binary = is_diag and i < len(all_rows)-1
             top = 12+row_index*height
             h = height-19
-            series = [(t, values[i]) for t, values in self.samples]
-            if i in (0, 2, 4):
+            series = [(t, values[i-len(ROWS)]) for t, values in diag_samples] if is_diag else [(t, values[i]) for t, values in self.samples]
+            if i in (0, 2, 4) or (is_diag and not binary):
                 peak = max((abs(v) for _, row in series for v in row if v is not None), default=0)
                 while high < peak:
                     low, high = low*2, high*2
@@ -100,31 +117,33 @@ class History(QWidget):
                 if i == 0:
                     painter.setPen(QColor('#b7c9e0'))
                     painter.drawText(x-10, self.height()-9, f'{10*j-60}s' if j<6 else '現在')
-            for value in (high, (low+high)/2, low):
+            for value in (high, low) if binary else (high, (low+high)/2, low):
                 y = int(top+h*(high-value)/(high-low))
                 painter.setPen(QColor('#52677c' if value==0 else '#2b4057'))
                 painter.drawLine(left, y, left+width, y)
                 painter.setPen(QColor('#adbed0'))
                 painter.drawText(QRectF(left-39,y-10,34,20), Qt.AlignRight|Qt.AlignVCenter, f'{value:g}')
             for k, label in enumerate(labels):
-                color = QColor(COLORS[k])
+                color = QColor((DIAG_COLORS if is_diag else COLORS)[k])
                 painter.setPen(color)
-                last = series[-1][1][k] if series and now-series[-1][0]<.5 else None
-                text = '—' if last is None else f'{last:.1f}{unit}'
+                last = series[-1][1][k] if series and now-series[-1][0]<(.75 if is_diag else .5) else None
+                text = '—' if last is None else ('ON' if last else 'OFF') if binary else f'{last:.1f}{unit}'
                 painter.drawText(12, int(top+34+18*k), f'{label}  {text}')
                 line = QPainterPath()
-                before = None
+                before = previous_y = None
                 for t, row in series:
                     if row[k] is None:
                         before = None
                         continue
                     x = left+width*(1-(now-t)/60)
                     y = top+h*(high-row[k])/(high-low)
-                    if before is None or t-before > .4:
+                    if before is None or t-before > (.75 if is_diag else .4):
                         line.moveTo(x,y)
                     else:
+                        if binary:
+                            line.lineTo(x,previous_y)
                         line.lineTo(x,y)
-                    before = t
+                    before, previous_y = t, y
                 painter.setPen(QPen(color, 1.6))
                 painter.drawPath(line)
         painter.end()
@@ -136,6 +155,9 @@ class MotionMonitor(QDialog):
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
         self.ctl = ctl
+        self._parent_sync_pending = False
+        self._watched_xid = 0
+        self._parent_events = None
         self.setWindowTitle('モーションモニター — FusionVRM')
         self.setWindowFlag(Qt.FramelessWindowHint)
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
@@ -168,6 +190,17 @@ class MotionMonitor(QDialog):
         self.header = DragTitle()
         self.header.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.graph = History()
+        history = getattr(ctl, 'diagnostic_history', None)
+        if isinstance(history, DiagnosticHistory):
+            self.graph.diagnostics = history
+            self.graph.show_diagnostics = True
+            self.diagnostic_toggle = QPushButton('診断波形')
+            self.diagnostic_toggle.setCheckable(True)
+            self.diagnostic_toggle.setChecked(True)
+            self.diagnostic_toggle.setToolTip('診断波形の表示切替（計測は継続）')
+            bar.insertWidget(bar.count()-1, self.diagnostic_toggle)
+            self.diagnostic_toggle.toggled.connect(self.toggle_diagnostics)
+
         self.prompts = getattr(parent,'motion_prompts',None) or MotionPrompts(ctl,parent or self)
         self.prompt = QLabel()
         self.caption = QLabel(); self.caption.setTextFormat(Qt.PlainText); self.caption.setWordWrap(True); self.caption.hide()
@@ -182,6 +215,8 @@ class MotionMonitor(QDialog):
             layout.addWidget(widget, 1 if widget is self.graph else 0)
         self.toggle.toggled.connect(self.compact)
         self.toggle.setChecked(self.settings.value('compact',False,type=bool))
+        if self.graph.show_diagnostics:
+            self.resize_graph()
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(100)
@@ -207,23 +242,68 @@ class MotionMonitor(QDialog):
         self.graph.compact = on
         self.toggle.setText('通常' if on else '縮小')
         self.prompt.setVisible(not on)
-        self.graph.setMinimumSize(*((370,240) if on else (610,405)))
-        self.layout().activate()
-        self.resize(*((435,345) if on else (850,635)))
+        self.resize_graph()
         self.settings.setValue('compact',on)
         self.graph.update()
+
+    def toggle_diagnostics(self, on):
+        self.graph.show_diagnostics = on
+        self.resize_graph()
+        self.graph.update()
+
+    def resize_graph(self):
+        extra = 260 if self.graph.show_diagnostics else 0
+        compact = self.graph.compact
+        self.graph.setMinimumSize(370 if compact else 610, (240 if compact else 405)+extra)
+        self.layout().activate()
+        self.resize((510 if extra else 435) if compact else 850, (345 if compact else 635)+extra)
 
     def stop_sampling(self):
         self.timer.stop()
         self.pending = self.previous = None
         self.graph.samples.clear()
 
+    def schedule_parent_sync(self):
+        # Coalesce native mapping/property events. No periodic restacking.
+        if (self._parent_sync_pending or QApplication.platformName() != 'xcb'
+                or not self.isVisible() or self.parentWidget() is None):
+            return
+        self._parent_sync_pending = True
+        QTimer.singleShot(0, self.sync_overlay_parent)
+
+    def sync_overlay_parent(self):
+        self._parent_sync_pending = False
+        parent = self.parentWidget()
+        if (QApplication.platformName() != 'xcb' or not self.isVisible()
+                or parent is None or not parent.isVisible()):
+            return
+        self._watched_xid = int(self.winId())
+        if self._parent_events is None:
+            from fusionvrm.ui.x11_parent_events import ParentHintEvents
+            self._parent_events = ParentHintEvents(self)
+            QApplication.instance().installNativeEventFilter(self._parent_events)
+        publish_parent(self._watched_xid, int(parent.winId()), 'MotionMonitor')
+
+    def event(self, event):
+        result = super().event(event)
+        if (event.type() == QEvent.Type.WinIdChange
+                and hasattr(self, '_parent_sync_pending')):
+            self.schedule_parent_sync()
+        return result
+
     def showEvent(self, event):
         super().showEvent(event)
+        self.schedule_parent_sync()
         self.timer.start()
         self.poll()
 
     def hideEvent(self, event):
+        self._watched_xid = 0
+        if self._parent_events is not None:
+            app = QApplication.instance()
+            if app is not None:
+                app.removeNativeEventFilter(self._parent_events)
+            self._parent_events = None
         self.stop_sampling()
         super().hideEvent(event)
 
@@ -234,7 +314,7 @@ class MotionMonitor(QDialog):
             self.model = model
             self.graph.samples.clear()
             self.previous = self.pending = None
-        if not self.graph.samples or time.monotonic()-self.graph.samples[-1][0] > .3:
+        if self.graph.show_diagnostics or not self.graph.samples or time.monotonic()-self.graph.samples[-1][0] > .3:
             self.graph.update()
         if not model:
             self.header.setText('モデルの読み込み待ち')

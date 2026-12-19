@@ -80,6 +80,7 @@ def stage_action(self,op,value):
         continuous=getattr(self.ctl,'continuous_motion',None)
         if continuous:continuous.cancel()
         self.ctl.manual_until=time.monotonic()+self.ctl.manual_seconds
+        self.ctl.manual_origin="stage_manual"
         self.ctl.idle_return.invalidate()
         self.media.cancel_group('body_motion')
         if self.ctl.autonomous:self.ctl.autonomous.user_motion.cancel()

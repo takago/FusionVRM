@@ -27,6 +27,12 @@ class IdleReturn:
 
     def invalidate(self):
         with self.lock:self.seq+=1;self.hold_until=self.clock()+2
+        if getattr(getattr(self.ctl,"pose_session",None),"diagnostics",None):
+            import sys
+            caller=sys._getframe(1)
+            self.hold_origin=caller.f_code.co_name
+            if caller.f_code.co_name=="invalidate_idle_return" and caller.f_back:
+                self.hold_origin+="/"+caller.f_back.f_code.co_name
 
     def arm(self):
         pass  # Engine observes idle state; no client recovery timer.

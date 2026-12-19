@@ -178,3 +178,34 @@ AIによる身体動作は常に新規生成し，一時ファイルとして扱
 [オリジナルのText-to-VRMA](https://github.com/Kirakun0328/text-to-vrma) とNVIDIA ARDYの開発者の皆様に感謝します．
 
 [READMEへ戻る](../../README.md)
+
+
+## 姿勢ストリームの診断ログ（v0.46.10）
+
+停止や再接続が発生する場合，開発版を終了後，次のように起動すると，約1秒ごとに `[POSE-DIAG]` が標準出力へ出ます．通常は無効です．
+
+```bash
+FUSIONVRM_POSE_LOG=1 make run 2>&1 | tee ~/fusionvrm-pose.log
+```
+
+- `renderer.tick_fps` はシミュレーション呼び出し頻度，`draw_fps` は描画回数，`sample_fps` は正常に取得した姿勢の頻度です．描画FPSと姿勢FPSは必ずしも同じではありません．`sample_errors` と `report_errors` は例外数，`last_error` は例外の種類です．
+- `rx_fps` はQtに届いた姿勢，`tx_fps` はWebSocket送信を完了した姿勢，`ack_fps` はEngineからの姿勢ACKの頻度です．ACKはEngine側で間引かれるため，送信FPSより低いのが正常です．`skipped` は同一接続で送信した姿勢の連番の飛びを数えます（原因は特定しません）．
+- `network_phase` と `phase_age` は現在の接続・送信状態とその継続秒数，`send_ms` は期間内の最大姿勢送信処理時間です．`close_reason` は最後の切断／接続失敗理由です．
+- `rx_age` / `tx_age` / `ack_age` / `renderer_age` は最後の受信・送信・ACK・描画診断報告からの経過秒数です．`qt_tick_gap_ms` はQtの250msタイマー実行間隔の最大値です（イベントループが停止した場合は復帰後に記録されます）．`source_gap_ms` と `rx_gap_ms` は姿勢時刻およびQt到着間隔の最大値です．
+- `busy_reason`，`ui_reasons`，`manual_remaining`，`manual_origin`，`hold_remaining`，`hold_origin` は動作抑制の診断情報です．
+
+`utc` と `session`（IDの先頭8文字）でEngineログと照合できます．APIキー，姿勢配列，プロンプト，音声，認識テキストは出力しません．診断有効化による計測・出力負荷はわずかに増えますが，姿勢通信プロトコル，動作抑制条件，タイムアウトは変更しません．
+
+追加診断（v0.46.10）：`qt` は現在のアバターウィンドウの状態（active，visible，minimized，exposed），アプリケーション状態，ページの可視状態，lifecycle/recommended，renderer_pid を記録します．`js_probe` はQWebChannelとは独立した `runJavaScript()` の応答です．`pending_age` / `reply_age` は秒，`reply_ms` は応答時間（ms）です．2秒以上応答がない場合は `timeout` と表示し，同じページへの問い合わせを積み重ねません．遅延応答は受け付けます．`result.pose` の累積 tick_count / draw_count / sample_count / wire_count と直近実行からの経過時間で，描画ループ，姿勢取得，通知を区別します．`result` が古い場合は `reply_age` を必ず参照してください．wire_count はJavaScriptから通知を呼び出した回数であり，Python到着の保証ではありません．状態の強制変更や再読み込みは行いませんが，問い合わせ自体がページのスケジューリングに影響する可能性があります．
+
+
+### 診断波形（v0.46.11）
+
+`FUSIONVRM_POSE_LOG=1 make run` で起動し，モーションモニターを開くと，通常の骨格波形と同じ60秒の時間軸で診断波形を表示します．
+
+- VRM最小化：Qtが最小化と認識している場合は1．
+- ページ可視：WebEngineのページが可視の場合は1．
+- VRMアクティブ：VRMウィンドウがアクティブの場合は1．
+- 診断FPS：青はPythonに到着した姿勢通知（直近約1秒），橙は独立JavaScript問い合わせの累積tick差分から計算したループFPS．
+
+診断履歴はQtタイマー（250ms）で記録し，モニターを閉じていても継続します．「診断波形」ボタンは表示だけを切り替えます．JavaScriptの応答が古い場合や計測不能の場合は欠測（—）として表示し，ゼロと区別します．FPSは計測間隔に応じた平均値です．この診断はレンダリング・モーション制御を変更しません．

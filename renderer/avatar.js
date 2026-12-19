@@ -2,6 +2,7 @@ import {DirectorFade} from './director_fade.js';
 import {FacialAnimation} from './facial_animation.js';
 import {StudioInputPolicy} from './studio_input_policy.js';
 import {samplePose} from './pose_wire.js';
+import {PoseDiagnostics} from './pose_diagnostics.js';
 import {FootPrompt} from './foot_prompt.js';
 import {CameraDirector,automaticMode} from './camera_modes.js';
 import {CameraTransition} from './camera_transition.js';
@@ -32,7 +33,7 @@ import {CaptureInterpolation} from './capture_interpolation.js';
 import {captureRootBasis,applyCaptureRoot} from './capture_root_motion.js';
 import {fromNormalizedPose,classifyStanding} from './pose_constraints.js';
 let idleReturnRevision=0;
-let poseWireFPS=0,poseWireAt=-Infinity,poseWireSeq=0;
+let poseWireFPS=0,poseWireAt=-Infinity,poseWireSeq=0,poseDiag=null;
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
@@ -599,7 +600,7 @@ function applyViewCommand(c){
     if(c.recenter && vrm)stageRecenter();
     else fit();
 }
-async function command(c){switch(c.op){case 'receive_progress':applyReceiveProgress(c);break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':clearCapturePose();return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'pose_wire_config':poseWireFPS=Math.max(0,Math.min(60,Number(c.fps)||0));break;
+async function command(c){switch(c.op){case 'receive_progress':applyReceiveProgress(c);break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':clearCapturePose();return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'pose_wire_config':poseWireFPS=Math.max(0,Math.min(60,Number(c.fps)||0));poseDiag=c.diagnostics?new PoseDiagnostics(performance.now()):null;if(poseDiag)window.__fusionvrmPoseProbe=()=>poseDiag.probe(performance.now(),{configured_fps:poseWireFPS,model:!!vrm,bridge:!!bridge});else delete window.__fusionvrmPoseProbe;break;
 case 'get_current_pose':return snapshotPose(vrm?.humanoid);
 case 'director_resume_camera':studioInput.newScene();framePacer.invalidate();break;
 case 'director_manual_camera':studioInput.manualCamera();break;
@@ -660,16 +661,23 @@ function renderAvatar(){
     renderer.render(scene,camera);
 }
 function notifyFootstep(){bridge?.stageAction('footstep',String(stageSettings.footstepVolume));}
-function tick(now=performance.now()){requestAnimationFrame(tick);if(metrics.enabled)metrics.ticks++;timer.update(now);const dt=Math.min(timer.getDelta(),.05);time+=dt;updateStageInput(dt);updateCameraMove();updateStroll();
+function tick(now=performance.now()){requestAnimationFrame(tick);if(poseDiag){poseDiag.tick(now);poseDiag.phase="stage_input";}if(metrics.enabled)metrics.ticks++;timer.update(now);const dt=Math.min(timer.getDelta(),.05);time+=dt;updateStageInput(dt);updateCameraMove();updateStroll();
+if(poseDiag){poseDiag.phase="diagnostic_report";const sample=poseDiag.report(now,{visibility:document.visibilityState,focused:document.hasFocus(),model:!!vrm,configured_fps:poseWireFPS});if(sample)try{report({event:'pose_diagnostics',...sample});}catch(e){poseDiag.error('report',e);}}
+if(poseDiag)poseDiag.phase="simulation";
 updateAvatarSimulation(now,dt);
+if(poseDiag)poseDiag.phase="frame_pacing";
 // Keep VRM, animation, physics and audio timing at the original simulation rate.
 const active=!!(cameraTransition.active||cameraMove||(walkMode&&stage.showDirector.plan)||captureInterpolation.active(now)||director.dynamic||walker||action||poseTransition||frameTransition||dragPointer!==null||hoverPoint||touchPhysics.active||facial.active||idleAction?.isRunning());
-if(!framePacer.due(now,active?activeFPS:idleFPS))return;
+if(!framePacer.due(now,active?activeFPS:idleFPS)){if(poseDiag)poseDiag.phase="idle";return;}
+if(poseDiag)poseDiag.phase="draw";
 renderStageFrame();
+poseDiag?.draw();
+if(poseDiag)poseDiag.phase="hud_mask";
 updateAvatarHUD();
 const maskStart=metrics.enabled?performance.now():0;
 if(updateMask()&&metrics.enabled){metrics.masks++;metrics.mask+=performance.now()-maskStart;}
 const sample=metrics.sample(now);if(sample)report({event:'performance',...sample});
+if(poseDiag)poseDiag.phase="idle";
 }
 
 function updateAvatarSimulation(now,dt){
@@ -708,7 +716,7 @@ if(walker){try{if(walker.update(dt,walkMode&&stageSettings.footsteps&&stageSetti
 // Keep other bones, blink, facial expressions and lip sync independent.
 if(captureToken===null&&stageSettings.stroll&&stageSettings.strollLook&&!strollBlocked&&!walker&&!action&&!poseTransition&&!gazeHeld&&dragPointer===null&&!idleAction?.isRunning()){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head)head.rotateY(strollSchedule.look(time));}
 if(captureToken===null&&gazeHeld&&!walker){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}facial.update(time,dt,auto,animatedExpression,expr);let restorePhysics=null;try{restorePhysics=touchPhysics.update(vrm,camera,hoverPoint,studioInput.allows('touch',walkMode)&&captureToken===null&&!walker&&!action&&!poseTransition&&dragPointer===null&&!msg.textContent,dt,performance.now(),innerWidth,innerHeight,bodyHover);}catch(e){console.warn('touch physics:',e);statusHUD.message('マウス接触反応（揺れ）エラー（設定を切り替えて再試行）',3,'normal');}try{vrm.update(dt);}finally{restorePhysics?.();}
-if(poseWireFPS&&bridge&&now-poseWireAt>=1000/poseWireFPS){poseWireAt=now;try{report({event:"pose_wire",eligible:canIdleReturn(),revision:idleReturnRevision,motion_id:motionId,last_motion_done:lastMotionDone,frame:samplePose(vrm.humanoid,THREE.Vector3,++poseWireSeq,now/1000)});}catch(e){}}
+if(poseWireFPS&&bridge&&now-poseWireAt>=1000/poseWireFPS){poseWireAt=now;let phase='sample';poseDiag?.attempt();try{const eligible=canIdleReturn(),frame=samplePose(vrm.humanoid,THREE.Vector3,++poseWireSeq,now/1000);poseDiag?.sample(now);phase='report';if(poseDiag)poseDiag.phase="pose_report";report({event:"pose_wire",eligible,revision:idleReturnRevision,motion_id:motionId,last_motion_done:lastMotionDone,frame});poseDiag?.wire();}catch(e){poseDiag?.error(phase,e);}}
 updateSimulationCamera(dt);
 }
 }

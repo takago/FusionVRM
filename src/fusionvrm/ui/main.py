@@ -552,6 +552,8 @@ class Window(QWebEngineView):
                 chat=getattr(self,'text_input',None)
                 if board is not None:QTimer.singleShot(0,board.sync_parent)
                 if chat is not None:QTimer.singleShot(0,chat.sync_overlay_parent)
+                monitor=getattr(self,'motion_monitor',None)
+                if monitor is not None:monitor.schedule_parent_sync()
         return result
     def showEvent(self,e):
         super().showEvent(e)
@@ -684,6 +686,9 @@ class Window(QWebEngineView):
         chat=getattr(self,'text_input',None)
         chat_visible=bool(chat and chat.isVisible())
         chat_active=bool(chat_visible and chat.isActiveWindow())
+        monitor=getattr(self,'motion_monitor',None)
+        monitor_visible=bool(monitor and monitor.isVisible())
+        monitor_active=bool(monitor_visible and monitor.isActiveWindow())
         self._drag_offset=None
         self.body_mask=None
         self._mask_raw=None
@@ -720,7 +725,7 @@ class Window(QWebEngineView):
         self.stage_escape.setEnabled(self.walk_mode)
         if self.walk_mode:
             self._stage_pad=None;self._stage_pad_sent=0.
-            if not self._tray_hidden and not chat_active:self.activateWindow();self.setFocus(Qt.FocusReason.OtherFocusReason)
+            if not self._tray_hidden and not (chat_active or monitor_active):self.activateWindow();self.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
             self._stage_pad=None;self._stage_pad_sent=0.
             self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
@@ -728,8 +733,8 @@ class Window(QWebEngineView):
         self.send_view()
         # Rebind existing panels after the native fullscreen transition.
         self.schedule_view_geometry()
-        self.sync_mode_panels(chat_visible)
-    def sync_mode_panels(self,chat_visible):
+        self.sync_mode_panels(chat_visible,monitor_visible)
+    def sync_mode_panels(self,chat_visible,monitor_visible=False):
         # Changing Qt window flags may temporarily unmap the parent. Keep
         # panel contents and visibility intent; rebind and remap desired
         # Boards once after Qt has requested the new native window state.
@@ -739,6 +744,10 @@ class Window(QWebEngineView):
             if chat is not None and chat_visible:
                 if not chat.isVisible():chat.show()
                 chat.sync_overlay_parent()
+            monitor=getattr(self,'motion_monitor',None)
+            if monitor is not None and monitor_visible:
+                if not monitor.isVisible():monitor.show()
+                monitor.schedule_parent_sync()
             if self.board is not None:self.board.sync_parent(remap=True)
         QTimer.singleShot(0,sync)
     def sync_stage_pad_timer(self):

@@ -44,6 +44,8 @@ def refresh_feedback(self):
     # Engine owns its playback exclusion. Modal dialogs and popups inhibit
     # procedural strolling; ordinary chat focus inhibits neither motion mode.
     self.ctl.engine_ui_busy=bool(not visible or switching or getattr(self,'studio_user',False) or playing or listening or busy or self.media.has_active('motion'))
+    if getattr(getattr(self.ctl,'pose_session',None),'diagnostics',None):
+        self.ctl.engine_ui_reasons=[name for name,flag in (('hidden',not visible),('switching',switching),('studio_user',getattr(self,'studio_user',False)),('speaking',playing),('listening',listening),('conversation_busy',busy),('media_motion',self.media.has_active('motion'))) if flag]
     stroll_blocked=self.ctl.engine_ui_busy or should_pause_stroll(
         dialog=bool(QApplication.activeModalWidget() or QApplication.activePopupWidget()),
         speaking=playing, motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),
