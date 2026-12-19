@@ -13,6 +13,9 @@ from fusionvrm.realtime.conversation_log import ConversationLog
 from fusionvrm.studio.director import director_config, register_director, DirectorProgress
 from fusionvrm.studio.scene import validate_scene, motion_at, PRESETS, MAX_SCENE_BYTES
 from fusionvrm.studio.input_policy import input_policy
+from fusionvrm.studio.cues import CueCursor
+from fusionvrm.studio.cue_audio import CueAudio
+from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.studio.motion_status import motion_blocker, motion_progress
 from fusionvrm.character.lighting_preferences import lighting_options
 
@@ -27,6 +30,7 @@ class AIDirector(QObject):
         self.undo_stack=[];self.redo_stack=[];self.pending=None;self.status='待機';self.started=0.;self.preview=DirectorProgress()
         self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.original_motion=None
         self.last_audio=0.;self.original_camera=None;self.enabled_last=False;self.motion_status=''
+        self.cue_cursor=CueCursor();self.cue_audio=None;self.cue_status=''
         self.requested.connect(self._remote_request,Qt.ConnectionType.QueuedConnection)
         register_director(window.media.engine)
         window.job_events.register('director',self.completed)
@@ -54,12 +58,23 @@ class AIDirector(QObject):
     def resume_camera(self):
         self.window.ctl.dispatch.emit({'op': 'director_resume_camera'})
 
+    def tts_settings(self):
+        raw=self.window.config.get('director_tts')
+        if isinstance(raw,dict):return raw
+        calibration=self.window.config.get('calibration_api') or {}
+        tts=calibration.get('tts') or {}
+        return tts if all(tts.get(k) for k in ('base_url','model','voice')) and tts.get('enabled') else {}
+
     def configure(self):
         raw=self.window.config.get('director') or {}
         d=QDialog(self.window);d.setWindowTitle('AI Director — 接続設定');form=QFormLayout(d)
         url=QLineEdit(str(raw.get('base_url','')));url.setPlaceholderText('https://example.org/v1')
         model=QLineEdit(str(raw.get('model','')));key=QLineEdit(str(raw.get('api_key','')));key.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow('Base URL（/v1）',url);form.addRow('モデル名',model);form.addRow('APIキー',key)
+        tts=self.tts_settings()
+        tts_url=QLineEdit(str(tts.get('base_url','')));tts_model=QLineEdit(str(tts.get('model','')));tts_voice=QLineEdit(str(tts.get('voice','')));tts_key=QLineEdit(str(tts.get('api_key','')));tts_key.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow('セリフTTS URL（/v1）',tts_url);form.addRow('TTS モデル',tts_model);form.addRow('TTS Voice ID',tts_voice);form.addRow('TTS APIキー',tts_key)
+        tts_url.textChanged.connect(lambda _:tts_key.clear())
         # Explicit copying keeps credentials tied to a URL rather than silently
         # inheriting credentials when a different endpoint is entered.
         from PySide6.QtWidgets import QPushButton, QComboBox
@@ -76,11 +91,17 @@ class AIDirector(QObject):
         def save():
             try:
                 cfg=director_config({'base_url':url.text(),'model':model.text(),'api_key':key.text(),'reasoning_effort':effort.currentText()})
-                old=self.window.config.get('director');self.window.config['director']=cfg
+                tts_cfg={'base_url':tts_url.text().strip(),'model':tts_model.text().strip(),'voice':tts_voice.text().strip(),'api_key':tts_key.text().strip()}
+                if any(tts_cfg.values()):
+                    from fusionvrm.audio.calibration import validate_api
+                    validate_api(tts_cfg,'tts')
+                old=self.window.config.get('director');old_tts=self.window.config.get('director_tts');self.window.config['director']=cfg;self.window.config['director_tts']=tts_cfg
                 try:write_config(CONFIG,self.window.config)
                 except OSError:
                     if old is None:self.window.config.pop('director',None)
                     else:self.window.config['director']=old
+                    if old_tts is None:self.window.config.pop('director_tts',None)
+                    else:self.window.config['director_tts']=old_tts
                     raise
             except (ValueError,OSError) as e:QMessageBox.warning(d,'AI Director',str(e));return
             d.accept();self.changed.emit()
@@ -135,6 +156,8 @@ class AIDirector(QObject):
 
     def _set(self,scene):
         if scene is not None:scene=validate_scene(scene)
+        self.close_cue_audio();self.cue_cursor=CueCursor();self.cue_status=''
+        self.setup_cue_audio(scene)
         self.restore_motion();self.current=scene;self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.last_audio=0.;self.motion_status=''
         if scene is not None and not self.window.walk_mode:self.window.set_walk_mode(True)
         self.sync_renderer();self.status='演出中' if scene is not None else '演出停止';self.changed.emit()
@@ -193,15 +216,60 @@ class AIDirector(QObject):
             self.motion_status='モーション：別の操作で自律動作設定が変更されました';return
         self.motion_status='モーション：'+motion_progress(ctl,adapter)+' ｜ 指示：'+pair[1][:160]
 
+    def close_cue_audio(self):
+        if self.cue_audio:self.cue_audio.close();self.cue_audio=None
+
+    def setup_cue_audio(self,scene):
+        phrases=[c['speech'] for c in (scene or {}).get('cues',[]) if 'speech' in c]
+        if not phrases:return
+        cfg=self.tts_settings()
+        if not all(cfg.get(k) for k in ('base_url','model','voice')):
+            self.cue_status='セリフ：Director設定でTTS接続先を指定してください';return
+        session=self.window.active_realtime();speaker=None
+        if session and hasattr(session,'devices'):speaker=session.devices['speaker'].currentData()
+        gain=float((getattr(session,'cfg',None) or self.window.config.get('realtime',{})).get('speaker_gain',1.))
+        self.cue_audio=CueAudio({**cfg,'api_key':cfg.get('api_key','')},phrases,speaker,max(0.,min(1.,gain)))
+        self.cue_status='セリフ：待機'
+
+    def conversation_busy(self):
+        session=self.window.active_realtime()
+        return bool(session and (session.progress.phase in BUSY_PHASES|{'listen','recognize'} or getattr(session,'listening',False) or (session.audio and session.audio.state()[0]) or getattr(session.transport,'notice_active',False)))
+
+    def execute_cues(self,seconds):
+        busy=self.conversation_busy()
+        if self.cue_audio and self.cue_audio.play_error:self.cue_status='セリフ：音声再生に失敗しました'
+        elif self.cue_audio and self.cue_audio.errors and not self.cue_audio.playing:
+            self.cue_status='セリフ：音声生成に失敗'
+        elif self.cue_audio and self.cue_status=='セリフ：生成中' and not self.cue_audio.generating:
+            self.cue_status='セリフ：再生中' if self.cue_audio.playing else 'セリフ：待機'
+        elif self.cue_audio and self.cue_status.startswith('セリフ：再生中') and not self.cue_audio.playing:
+            self.cue_status='セリフ：待機'
+        if busy and self.cue_audio and self.cue_audio.playing:
+            self.cue_audio.interrupt();self.cue_status='セリフ：通常会話を優先して中断'
+        for cue in self.cue_cursor.advance(self.current,seconds):
+            if 'message' in cue:self.window.ctl.dispatch.emit({'op':'show_message',**cue['message']})
+            if 'expression' in cue:
+                e=cue['expression'];self.window.ctl.dispatch.emit(dict(op='emotion',name=e['name'],value=e['intensity'],duration=e['duration'],fade_in=.15,fade_out=.3))
+            if 'speech' in cue:
+                if busy:self.cue_status='セリフ：通常会話を優先して省略'
+                elif not self.cue_audio:self.cue_status='セリフ：TTS未設定'
+                elif self.cue_audio.trigger(cue['speech']):self.cue_status='セリフ：生成中' if self.cue_audio.generating else 'セリフ：再生中'
+                else:self.cue_status='セリフ：別のセリフを生成・再生中のため省略'
+
     def tick(self):
         now=time.monotonic();dt=max(0,min(1,now-self.last_tick));self.last_tick=now
         if self.current is None or self.window.quitting:return
         if not self.window.walk_mode or self.window.studio_user:
+            if self.cue_audio:self.cue_audio.interrupt()
             self.restore_motion();self.motion_status="モーション：ユーザ制御中" if self.window.studio_user else "モーション：Studio Mode停止中";return
         p=self.window.music_player
         if self.current['clock']=='music':
             if p.current is not None:self.elapsed=max(0,p.player.position())/1000
-        else:self.elapsed+=dt
+        else:
+            self.elapsed+=dt
+        if self.current['clock']!='music' or (p.current is not None and p.playing.is_set() and not p.paused):
+            self.execute_cues(self.elapsed)
+        elif self.cue_audio:self.cue_audio.interrupt()
         rms=float(p.analysis.get('rms',0)) if p.playing.is_set() and not p.paused else 0.
         self.last_audio=rms
         self.window.ctl.dispatch.emit({'op':'director_clock','seconds':self.elapsed,'rms':rms})

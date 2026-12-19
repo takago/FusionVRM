@@ -1,4 +1,6 @@
-# AIモーションとVRM-Motion-API
+# AIモーションとVRM-Motion-Engine
+
+現在のサーバは [VRM-Motion-Engine](https://github.com/takago/VRM-Motion-Engine) です．GUIの設定名 `VRM-Motion-API設定…` は互換性のため残っています．自律動作とDirectorの設定は [AI Director](ai-director.md) を参照してください．以下には旧版からの設定・操作の説明も含みます．
 
 ## 統合APIを使う
 
@@ -7,7 +9,7 @@
 | 項目 | 設定値 |
 |---|---|
 | API URL | `http://127.0.0.1:28003/v1/motions/generations` |
-| APIキー | VRM-Motion-APIの `.env` にある `MOTION_API_KEY` の値 |
+| APIキー | VRM-Motion-Engineの `.env` にある `MOTION_API_KEY` の値 |
 | ARDY 拡散ステップ数 | 4 |
 | ARDY ストリーミング再生・現在の姿勢から生成 | オン |
 

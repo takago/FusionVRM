@@ -1,4 +1,6 @@
-# Studio Mode（v0.38.2 開発版）
+# Studio Mode — 手動モーション操作
+
+AI Directorによる空間演出は [AI Directorガイド](user/ai-director.md) を参照してください．以下はStudio ModeのUser制御・映像伝送の詳細です．
 
 旧Stage ModeをStudio Modeに名称変更しました．内部の`walk_mode`，`stage_options`，設定ファイルのキー名は互換性のため維持しています．WebSocketビデオ入力にはBearer認証に対応したVRM-Motion-Engine v0.10.2以降が必要です．Gateway経由の場合はバックエンドキーによる汎用WebSocket転送対応版を使用してください．カメラ接続時にHTTPと同じAuthorizationヘッダを送信し，接続後にAPIキーをJSONで送信しません．
 

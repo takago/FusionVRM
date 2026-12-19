@@ -4,7 +4,7 @@
 
 - [OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) — AI API統合ゲートウェイ．
 - [ChronoIris365](https://github.com/takago/chronoIris365) — 連続映像認識・時系列記録サーバ．OpenAI-Compat-GatewayのMCP機能を通じて利用できます．
-- [VRM-Motion-API](https://github.com/takago/VRM-Motion-API) — AIモーション生成サーバ．
+- [VRM-Motion-Engine](https://github.com/takago/VRM-Motion-Engine) — AIモーション生成サーバ．
 
 ## 基本操作
 
@@ -37,9 +37,9 @@
 
 X11では透明部分のクリックを背後へ透過します．Waylandなどでは描画や移動が制限される場合があります．小型ウィンドウ方式へ切り替えるには `fusionvrm --compact-window` を使用します．この方式ではShift＋ホイールで横幅を変更できます．通常モードでは全モニターの外接矩形を単一の透明ウィンドウで覆い，モニター間を移動できます．画面構成が変わった場合は描画領域を再計算します．異なるDPI倍率の混在環境は未検証です．
 
-### ステージモード
+### スタジオモード
 
-「表示設定 → ステージモード（Stage Mode）」で切り替えます．画面上部の操作バーからカメラ・追従・背景・床グリッド・照明・撮影を操作できます．マウスの床クリック，WASDとShift，Xbox互換ジョイパッドで移動できます．Fで注視，Escで通常のデスクトップ表示に戻ります．詳しい割り当ては [READMEのステージモード](../../README.md#ステージモードv0260) を参照してください．VRMAファイルの身体上へのドロップで直接再生できます．
+「表示設定 → スタジオモード（Studio Mode）」で切り替えます．画面上部の操作バーからカメラ・追従・背景・床グリッド・照明・撮影を操作できます．マウスの床クリック，WASDとShift，Xbox互換ジョイパッドで移動できます．Fで注視，Escで通常のデスクトップ表示に戻ります．詳しい割り当ては [Studio Mode](../studio-mode.md) と [AI Director](ai-director.md) を参照してください．VRMAファイルの身体上へのドロップで直接再生できます．
 
 v0.27.0では，上部操作バーの「散歩」で自由散歩を有効にでき，「Board」「チャット」で独立ウィンドウを切り替えられます．デスクトップでも「表示設定 → 自由散歩」「散歩設定…」を利用できます．既定は散歩OFFです．
 
@@ -84,7 +84,7 @@ v0.27.0では，上部操作バーの「散歩」で自由散歩を有効にで�
 fusionvrm --init
 ```
 
-「設定」の「LLM・STT設定…」「VRM-Motion-API設定…」を利用する機能に合わせて設定し，FusionVRMを再起動します．モーション生成には外部の [VRM-Motion-API](https://github.com/takago/VRM-Motion-API) サーバを推奨します．Docker Composeで導入できます．
+「設定」の「LLM・STT設定…」「VRM-Motion-API設定…」を利用する機能に合わせて設定し，FusionVRMを再起動します．モーション生成には外部の [VRM-Motion-Engine](https://github.com/takago/VRM-Motion-Engine) サーバを推奨します．Docker Composeで導入できます．
 
 AIによる身体動作は毎回新規生成します．生成失敗時は登録済みモーションへ切り替えません．手持ちのVRMAは `~/.local/share/fusionvrm/motions/` に配置できます．「モーションテスト…」では新規生成・再生後に任意で保存できます．
 

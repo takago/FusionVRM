@@ -8,6 +8,9 @@
 - [画像・動画生成と非同期タスク](media.md)
 - [カメラ撮影](vision.md)
 - [AIモーション](motion.md)
+- [Studio Mode](../studio-mode.md)
+- [AI Director](ai-director.md)
+- [音楽・非同期ジョブ](async_jobs.md)
 - [MCP](mcp.md)
 - [トラブルシューティング](troubleshooting.md)
 

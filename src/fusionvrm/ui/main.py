@@ -643,7 +643,7 @@ class Window(QWebEngineView):
                 if QMessageBox.question(self,'FusionVRM終了',f'実行中・待機中の作業が{self.media.count()}件あります．中止して終了しますか？（サーバ側は継続する場合があります）')!=QMessageBox.StandardButton.Yes:return
             finally:self._quit_confirming=False
         self.quitting=True
-        self.ai_director.stop_pending();self.ai_director.timer.stop()
+        self.ai_director.stop_pending();self.ai_director.close_cue_audio();self.ai_director.timer.stop()
         if self.motion_control:self.motion_control.stop(leave=True)
         self.motion_prompts.timer.stop()
         self.stage_pad_timer.stop();self.stage_gamepad.close()

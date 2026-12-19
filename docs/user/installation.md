@@ -17,7 +17,7 @@ pipx install git+https://github.com/takago/FusionVRM.git
 fusionvrm --setup-voxlock
 ```
 
-GPU環境の自動判定には `fusionvrm --setup-voxlock` を使用します．対応NVIDIA GPUがない場合はCPU版のままです．CUDAライブラリは専用venvに導入されます．`cpu` または `cuda` を引数に指定するとCPU固定またはCUDA構築必須にできます．詳細は[README](../../README.md)を参照してください．pipxのインストール自体は追加環境の構築を実行しません．
+GPU環境の自動判定には `fusionvrm --setup-voxlock` を使用します．対応NVIDIA GPUがない場合はCPU版のままです．CUDAライブラリは専用venvに導入されます．`cpu` または `cuda` を引数に指定するとCPU固定またはCUDA構築必須にできます．VoxLockの設定は[音声対話ガイド](realtime.md)を参照してください．pipxのインストール自体は追加環境の構築を実行しません．
 
 ## 旧版からの移行（初回起動前）
 
@@ -54,7 +54,7 @@ fusionvrm --install-desktop
 
 既定の登録先は `~/.local/share/applications/fusionvrm.desktop` と `~/.local/share/icons/hicolor/256x256/apps/fusionvrm.png` です．絶対パスの `XDG_DATA_HOME` が指定されている場合はそちらを優先します．
 
-最初に手持ちのVRMを選択します．選択したファイルは元の場所を参照し，自動コピーはしません．素材を一元管理したい場合は `~/.local/share/fusionvrm/characters/` に置いてから選択してください．音声連動でVADが必要な場合はGUIの取得ボタンまたは `fusionvrm --download-vad` を使用します．VRM・VRMAは自動取得しません．
+最初に手持ちのVRMを選択します．選択したVRMファイルは `~/.local/share/fusionvrm/characters/` にコピーして管理します．元のファイルは維持します．音声連動でVADが必要な場合はGUIの取得ボタンまたは `fusionvrm --download-vad` を使用します．VRM・VRMAは自動取得しません．
 
 ## 更新・アンインストール
 

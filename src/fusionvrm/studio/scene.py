@@ -4,6 +4,7 @@ import json
 import math
 import re
 import xml.etree.ElementTree as ET
+from .cues import validate_cues
 
 MAX_SCENE_BYTES = 180_000
 MAX_PARTICLES = 256
@@ -166,7 +167,7 @@ def validate_scene(raw, current=None):
     Timeline keys are partial, cumulative changes. Replacing the timeline is
     explicit; omitting it preserves existing keys (not generated code).
     """
-    if not isinstance(raw,dict) or set(raw)-{'name','duration','loop','clock','base','timeline'}:raise ValueError('Unknown Studio field')
+    if not isinstance(raw,dict) or set(raw)-{'name','duration','loop','clock','base','timeline','cues'}:raise ValueError('Unknown Studio field')
     if len(json.dumps(raw,ensure_ascii=False,allow_nan=False).encode())>MAX_SCENE_BYTES:raise ValueError('Studio scene too large')
     current=current or {}
     duration=number(raw.get('duration',current.get('duration',90)),1,3600)
@@ -198,6 +199,8 @@ def validate_scene(raw, current=None):
             changes['motion']['mode']=state['motion']['mode']
         result.append({'at':at,'set':changes});previous=at
     canonical={'name':text(raw.get('name',current.get('name','Studio')),100),'duration':duration,'loop':boolean(raw.get('loop',current.get('loop',False))),'clock':enum('elapsed','music')(raw.get('clock',current.get('clock','elapsed'))),'base':base,'timeline':result}
+    if 'cues' in raw or 'cues' in current:
+        canonical['cues']=validate_cues(raw.get('cues',current.get('cues',[])),duration)
     if len(json.dumps(canonical,ensure_ascii=False).encode())>MAX_SCENE_BYTES:raise ValueError('Canonical Studio scene too large')
     return canonical
 
