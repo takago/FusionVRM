@@ -23,7 +23,7 @@ def compile_method(path,name,**ns):
 def test_stage_toolbar_routes_panel_toggles():
     js=(ROOT/'renderer/avatar.js').read_text()
     assert "case 'board':case 'chat':interruptStroll();bridge?.stageAction(op,'');break;" in js
-    action=compile_method('ui/main.py','stage_action')
+    action=compile_method('ui/main_stage.py','stage_action')
     owner=SimpleNamespace(quitting=False,walk_mode=True,open_board_menu=Mock(),toggle_stage_chat=Mock())
     action(owner,'board','');action(owner,'chat','')
     owner.open_board_menu.assert_called_once_with();owner.toggle_stage_chat.assert_called_once_with()
@@ -68,7 +68,7 @@ def test_folder_leaves_stage_before_launching(tmp_path,monkeypatch):
 def test_stage_buttons_reflect_window_visibility():
     stage=(ROOT/'renderer/stage.js').read_text()
     avatar=(ROOT/'renderer/avatar.js').read_text()
-    main=(SRC/'ui/main.py').read_text()
+    main=(SRC/'ui/main_feedback.py').read_text()
     assert 'panelVisibility(c.board,c.chat)' in avatar
     assert 'aria-pressed' in stage
     assert 'chat=bool(chat and chat.isVisible())' in main
@@ -82,7 +82,7 @@ def test_stage_hides_generated_folder_shortcut_only_in_stage():
     assert 'folderButton.hidden=on' in avatar
     assert 'if(!walkMode)bridge?.openGeneratedFolder()' in avatar
     assert '#generated-folder[hidden]{display:none;}' in html
-    assert '生成物フォルダを開く' in (SRC/'ui/main.py').read_text()
+    assert '生成物フォルダを開く' in (SRC/'ui/main_menu.py').read_text()
 
 
 def test_board_proxy_uses_managed_child():

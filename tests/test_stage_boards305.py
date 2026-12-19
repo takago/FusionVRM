@@ -30,7 +30,7 @@ def test_boards_share_parent_across_mode_changes():
 
 
 def test_shared_menu_only_in_stage():
-    action=method('ui/main.py','stage_action',Slot=lambda *args:lambda fn:fn)
+    action=method('ui/main_stage.py','stage_action',Slot=lambda *args:lambda fn:fn)
     owner=NS(walk_mode=True,quitting=False,menu=Mock())
     action(owner,'settings','')
     owner.walk_mode=False

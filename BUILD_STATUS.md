@@ -1,3 +1,11 @@
+## v0.45.6 — IME・インストール整備（実機確認候補）
+
+Fcitx5＋QtのABI不整合対策とメニュー登録・解除を追加．v0.45.5の主要9機能はユーザが実機確認済み．手動のQt 6.10.2への調整ではX11上の日本語入力が復旧済み．関連Pythonテスト36件通過．Makefileのインストール・アンインストール順序は模擬pipxで確認．全Pythonテストは時間上限により完走せず，自動調整版のQt・pipx・Waylandの実機確認は未実施．
+
+## v0.45.5 — 総合リファクタリング（実機確認候補）
+
+Python 808件成功，9スキップ，MCP SDK不足による収集エラー1件．JavaScript 170件成功，依存不足8件．未使用コードの点検・削除を実施．完全ビルド，GUI，実サーバとの接続は未検証．詳細は `docs/development/refactoring-report.md`．
+
 ## v0.44.0 — AI Director 基盤（開発版）
 
 キャラクターとDirectorのチャット切替，独立したOpenAI互換Chat Completions設定，非同期演出生成，共通JSON・SVG検証・タイムライン，Three.jsの床発光・揺らめき・照明・パーティクル・カメラ，プリセット・保存・Undo/Redo・停止を追加しました．通常会話の `design_studio` からも依頼できます．Motion Engineの自律行動は既存の姿勢認識・自律機能を利用します．音楽連動は再生位置とRMSに対応します．楽曲BoardのDirectorへの移管は未実装です．関連Python 40件と新規JSタイムライン1件が通過しました．旧music executorを前提とする既存テスト1件は失敗しました（旧版にも同じassertが残っています）．Qt実画面，実LLM，Engine，GPU描画，npmレンダラー再ビルドは未検証です．ZIPはソースのみで，makeによるレンダラー再ビルドが必要です．

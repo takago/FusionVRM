@@ -66,7 +66,7 @@ def test_future_callback_never_runs_after_shutdown():
 
 
 def test_gamepad_timer_disabled_only_if_both_modes_do_not_need_it():
-    sync = method('ui/main.py', 'sync_stage_pad_timer')
+    sync = method('ui/main_stage.py', 'sync_stage_pad_timer')
     timer = Mock(); timer.isActive.return_value = False
     w = SimpleNamespace(walk_mode=False, config={'desktop_gamepad':False}, stage_pad_timer=timer, stage_gamepad=Mock(), ctl=Mock())
     sync(w); timer.stop.assert_called_once(); w.stage_gamepad.close.assert_called_once()

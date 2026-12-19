@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QRect, QTimer, QEvent
-from PySide6.QtGui import QImage, QPixmap, QIcon, QColor, QCursor, QActionGroup, QShortcut, QKeySequence
+from PySide6.QtGui import QIcon, QColor, QCursor, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -30,12 +30,11 @@ from fusionvrm.character.view_preferences import initial_view, normalize_view
 from fusionvrm.character.performance import renderer_performance
 from fusionvrm.character.lighting_preferences import lighting_options
 from fusionvrm.character.sway_preferences import sway_options
-from fusionvrm.character.stroll_preferences import stroll_options, should_pause_stroll
+from fusionvrm.character.stroll_preferences import stroll_options
 from fusionvrm.character.input_shape import InputShape, scaled_rects
 from fusionvrm.studio.input_policy import input_policy
 from fusionvrm.motion.autonomous import Autonomous
 from fusionvrm.board.board import BrowserTest
-from fusionvrm.board.settings import board_settings
 from fusionvrm.board.ids import BOARD_IDS
 from fusionvrm.ui.realtime_chat_test import RealtimeChatTest
 from fusionvrm.board.browser_proxy import BrowserProxy
@@ -49,7 +48,12 @@ from fusionvrm.ui.character_manager import CharacterManager
 from fusionvrm.mcp.control_server import create_app
 from fusionvrm.ui.tool_test import ToolTest
 from fusionvrm.ui.unified_log import UnifiedLog
-from fusionvrm.realtime.receive_progress import tray_state, BUSY_PHASES
+from fusionvrm.realtime.receive_progress import BUSY_PHASES
+
+from fusionvrm.ui.main_menu import populate_menu
+
+from fusionvrm.ui.main_feedback import refresh_feedback
+from fusionvrm.ui import main_stage
 
 class Window(QWebEngineView):
     vision_capture_requested = Signal(object)
@@ -163,72 +167,7 @@ class Window(QWebEngineView):
     def ai_available(self):
         return bool(self.auto_cfg['autonomous']['enabled'] and self.auto_cfg['llm']['enabled'] and self.auto_cfg['llm']['model'].strip())
     def populate_menu(self,m,tray=False):
-        if tray:m.addAction('キャラクター・ボードを表示' if self._tray_hidden else 'キャラクター・ボードを非表示',self.toggle_tray_visibility);m.addSeparator()
-        group=QActionGroup(m);group.setExclusive(True)
-        for title,mode in [('音声連動モード','audio'),('リアルタイムチャットモード','chat'),('待機モード','idle')]:
-            a=m.addAction(title);a.setCheckable(True);group.addAction(a);a.setChecked(self.mode==mode);a.setEnabled(not self.studio_user);a.triggered.connect(lambda checked=False,v=mode:self.set_mode(v))
-        if self.walk_mode:
-            a=m.addAction('ユーザ制御');a.setCheckable(True);a.setChecked(self.studio_user);a.triggered.connect(self.set_studio_user)
-            m.addAction('モーション操作…',self.open_motion_control).setEnabled(self.studio_user)
-            m.addAction('モーション停止',self.stop_studio_motion).setEnabled(self.studio_user)
-        m.addSeparator();a=m.addAction('AIモーション');a.setCheckable(True);a.setChecked(self.autonomy.enabled);a.setEnabled(not self.studio_user);a.triggered.connect(self.toggle_autonomy)
-        a=m.addAction('頭上の処理状況を表示');a.setCheckable(True);a.setChecked(self.realtime_status_enabled);a.triggered.connect(self.toggle_realtime_status)
-        a=m.addAction('カーソル重ね時に受信文字数を表示');a.setCheckable(True);a.setChecked(self.receive_progress_enabled);a.triggered.connect(self.toggle_receive_progress)
-        touch=m.addAction('マウス接触反応（音声）');touch.setCheckable(True);touch.setChecked(self.touch_enabled);touch.triggered.connect(self.toggle_touch)
-        m.addAction('マウス接触反応（音声）設定…',self.open_touch_settings)
-        physics=m.addAction('マウス接触反応（揺れ）');physics.setCheckable(True);physics.setChecked(physics_settings(self.config)['enabled']);physics.triggered.connect(self.toggle_touch_physics)
-        m.addAction('マウス接触反応（揺れ）設定…',self.open_touch_physics_settings)
-        m.addAction('応答生成を中断',self.cancel_realtime_response).setEnabled(bool(self._can_cancel))
-        m.addSeparator();fr=m.addMenu('表示設定');fg=QActionGroup(fr);fg.setExclusive(True)
-        for title,mode in [('全身','full'),('上半身','upper'),('胸上','bust'),('顔アップ','face')]:
-            a=fr.addAction(title);a.setCheckable(True);fg.addAction(a);a.setChecked(self.view_cfg['framing']==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_framing(v))
-        if not self.desktop_stage:fr.addSeparator();fr.addAction('横幅を自動調整',self.reset_width)
-        fr.addSeparator()
-        a=fr.addAction('スタジオモード（Studio Mode）');a.setCheckable(True);a.setChecked(self.walk_mode);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_walk_mode)
-        a=fr.addAction('自由散歩');a.setCheckable(True);a.setChecked(stroll_options(self.config.get('stage_options'))['stroll']);a.setEnabled(self.desktop_stage);a.triggered.connect(self.set_stroll_enabled)
-        foot = fr.addAction('足元にモーション生成プロンプトを表示')
-        foot.setCheckable(True)
-        foot.setChecked(self.config.get('foot_prompt',True))
-        foot.triggered.connect(self.set_foot_prompt)
-        cameras = fr.addMenu('カメラモード')
-        group_camera = QActionGroup(cameras)
-        group_camera.setExclusive(True)
-        for key, label in (('free','自由視点'), ('track','正面追従'), ('fps','一人称（ステージ）'),
-                           ('tps','後方追従'), ('orbit','周回'), ('live','ライブ')):
-            item = cameras.addAction(label)
-            item.setCheckable(True)
-            item.setChecked(self.camera_mode == key)
-            item.setEnabled((key != 'fps' or self.walk_mode) and (not self.walk_mode or input_policy(self.config.get('studio_input'))['rotate']))
-            group_camera.addAction(item)
-            item.triggered.connect(lambda checked=False, mode=key: self.select_user_camera(mode))
-        fr.addAction('カメラの自動ヨー揺らぎ…',self.open_sway_settings)
-        fr.addAction('散歩設定…',self.open_stroll_settings).setEnabled(self.desktop_stage)
-        fr.addAction('AI Director 接続設定…',self.ai_director.configure)
-        a=fr.addAction('デスクトップ：ジョイパッド操作');a.setCheckable(True);a.setChecked(self.config.get('desktop_gamepad',True));a.toggled.connect(lambda on:self.set_desktop_option('desktop_gamepad',on))
-        lighting=fr.addMenu('共通：照明方式');lg=QActionGroup(lighting);lg.setExclusive(True)
-        current_light=lighting_options(self.config)['lightMode']
-        for title,mode in [('カメラ水平追従','camera'),('固定照明','fixed'),('真上照明','overhead')]:
-            a=lighting.addAction(title);a.setCheckable(True);lg.addAction(a);a.setChecked(current_light==mode);a.triggered.connect(lambda checked=False,v=mode:self.set_lighting_mode(v))
-        fr.addAction('グリッドの原点へ歩いて戻る',lambda:self.ctl.submit('walk_home')).setEnabled(self.desktop_stage)
-        fr.addAction('3D空間内の位置をリセット（即時）',self.reset_world_position).setEnabled(self.desktop_stage)
-        fr.addAction('画面中央に表示位置を戻す',self.reset_position)
-        fr.addAction('姿勢をリセット（Aポーズ）',lambda:self.ctl.submit('reset_body_pose'))
-        cm=m.addMenu('キャラクター');cg=QActionGroup(cm);cg.setExclusive(True)
-        for profile in self.config['characters']:
-            a=cm.addAction(profile['name']);a.setCheckable(True);cg.addAction(a);a.setChecked(profile['id']==self.config['active_character']);a.triggered.connect(lambda checked=False,i=profile['id']:self.switch_character(i))
-        cm.addSeparator();cm.addAction('キャラクター管理…',self.manage_characters)
-        self.populate_board_menu(m.addMenu('ボード表示'))
-        chat=getattr(self,'text_input',None)
-        a=m.addAction('チャット表示');a.setCheckable(True);a.setChecked(bool(chat and chat.isVisible()));a.triggered.connect(self.toggle_stage_chat)
-        m.addAction('モーションモニター…', self.open_motion_monitor)
-        m.addSeparator();tests=m.addMenu('テスト');tests.addAction('モーションテスト…',self.open_motion_test);tests.addAction('リップシンクテスト…',self.open_lipsync_test).setEnabled(self.mode!='chat' and not (self.realtime_chat_test and self.realtime_chat_test.chat.transport));tests.addAction('ボード表示テスト…',self.open_board_test);tests.addAction('Realtime Chatテスト…',self.open_realtime_chat_test);tests.addAction('音声入力調整・診断…',self.open_input_test);tests.addAction('ツールテスト…',self.open_tool_test)
-        settings=m.addMenu('設定');settings.addAction('キャラクター設定…',self.manage_characters);settings.addAction('LLM・STT設定…',lambda:self.open_backend_settings('llm'));settings.addSeparator();settings.addAction('リアルタイムチャット設定…',self.open_realtime);settings.addAction('音声連動設定…',self.open_audio_settings);camera_menu=settings.addMenu('カメラデバイス');camera_menu.aboutToShow.connect(lambda:self.populate_camera_menu(camera_menu));settings.addSeparator();settings.addAction('生成・非同期処理設定…',self.open_media_settings);settings.addAction('VRM-Motion-API設定…',lambda:self.open_backend_settings('motion'));settings.addAction('自律モーション設定…',self.open_pose_recovery_settings)
-        video_settings=board_settings()
-        autoplay=settings.addAction('ボード動画の自動再生');autoplay.setCheckable(True);autoplay.setChecked(video_settings.value('video/autoplay',True,type=bool))
-        def save_autoplay(on):
-            video_settings.setValue('video/autoplay',on);video_settings.sync()
-        autoplay.triggered.connect(save_autoplay)
-        m.addSeparator();m.addAction('作業・生成物…',self.open_media_tasks);m.addAction('楽曲再生を停止',self.music_player.stop);m.addAction('モーションを停止',lambda:self.ctl.submit('stop'));m.addAction('生成物フォルダを開く',self.open_generated_folder);m.addAction('ログ…',self.open_logs);m.addAction('FusionVRMについて…',self.open_about);m.addSeparator();m.addAction('終了',self.quit_app)
+        return populate_menu(self, m, tray)
     def open_media_settings(self):
         from fusionvrm.ui.media_dialog import MediaSettings
         MediaSettings(self).exec()
@@ -567,74 +506,7 @@ class Window(QWebEngineView):
             self.hide();print('Desktop stage input shaping failed; use --compact-window',flush=True);return
         self.move_avatar(point)
     def refresh_feedback(self):
-        self.flush_media_notices()
-        session=self.active_realtime();phase=session.progress.phase if session else self.realtime_status_state[0]
-        if phase=='error' and time.monotonic()-self.realtime_status_stamp>4:phase=''
-        playing=bool(session and session.audio and session.audio.state()[0])
-        label=session.progress.receive_label() if session and self.receive_progress_enabled else ''
-        can_cancel=bool(self.music_player.playing.is_set() or (session and (phase in BUSY_PHASES or playing)))
-        voice=self.realtime_dialog if self.realtime_dialog and self.realtime_dialog.transport else None
-        ear=('muted' if voice.mic_muted else 'ready') if voice and voice.ready and voice.capture_worker else ('connecting' if voice and not voice.ready else 'off')
-        camera='off';camera_activity=''
-        if self.vision and self.vision.camera:
-            camera='ready' if self.vision.camera_ready() else 'starting'
-            if camera=='starting':camera_activity='カメラ起動確認中'
-            if self.vision.capture_request:camera_activity='撮影中'
-            elif self.vision.pending and self.vision.pending[1].get('local_camera'):camera_activity='画像受付待ち'
-        notices=session.transport.notifications.snapshot() if session and getattr(session.transport,'notifications',None) else ()
-        notice=''
-        if session and (getattr(session.transport,'notice_active',False) or (playing and getattr(session,'notice_playback',False))):
-            notice='🔔 お知らせ中' if playing else '🔔 通知を確認中'
-            if notices:notice+=f'（保留{len(notices)}件）'
-        elif notices:
-            recent=time.monotonic()-getattr(session,'notice_received_at',0)<1.2
-            notice=('🔔 通知を受信' if recent else '🔔 通知を保留中')+f'（{len(notices)}件）'
-        if hasattr(self,'music_player'):
-            self.music_player.tick(bool(playing or (session and (phase in BUSY_PHASES|{'listen','recognize'} or getattr(session,'listening',False) or getattr(session.transport,'notice_active',False) or notices))))
-        touch=touch_settings(active(self.config) or {})
-        chat=getattr(self,'text_input',None)
-        motion_state=self.ctl.snapshot()
-        engine_blocked=getattr(self,'studio_user',False) or should_pause_stroll(visible=self.isVisible() and not self._tray_hidden, switching=self.character_switching or self.quitting,
-            dialog=bool(QApplication.activeModalWidget() or QApplication.activePopupWidget()),
-            speaking=playing, listening=phase in ('listen','recognize') or bool(session and getattr(session,'listening',False)),
-            busy=phase in BUSY_PHASES or bool(session and getattr(session.transport,'notice_active',False)),
-            motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),
-            priority=self.ctl.text_motion.priority_pending() or bool(self.ctl.autonomous and self.ctl.autonomous.motion_blocked()) or (
-                any(row.get('kind')=='motion' and row.get('state') in ('queued','running','converting','cancelling') for row in self.media.snapshot())),
-            manual=time.monotonic()<self.ctl.manual_until)
-        self.ctl.engine_ui_busy=engine_blocked
-        stroll_blocked=engine_blocked or bool(chat and chat.isActiveWindow())
-        controls=dict(stroll_blocked=stroll_blocked or self.ctl.idle_return.mode()!='off',touch_physics=physics_settings(self.config),touch_enabled=self.touch_enabled,touch_available=self.touch_available(),touch_dwell=round(touch['dwell']*1000),touch_cooldown=round(touch['interval']*1000),board=bool(self.board and self.board.group_active),chat=bool(chat and chat.isVisible()),task_count=self.media.count(),ear=ear,camera=camera,notice=notice if self.realtime_status_enabled else '',activity=(camera_activity or ('接続中' if ear=='connecting' else '')) if self.realtime_status_enabled else '')
-        if label!=self._receive_label or can_cancel!=self._can_cancel or controls!=self._controls:
-            self._receive_label=label;self._can_cancel=can_cancel;self._controls=controls;self.send_receive_progress()
-        state=tray_state(phase,self._tray_hidden,playing,bool(session and session.ready),bool(session and getattr(session,'listening',False)))
-        pulse=state=='busy' and int(time.monotonic()*2)%2==0
-        key=(state,self._tray_hidden,pulse)
-        if key!=self._tray_key:
-            self._tray_key=key
-            if key not in self._tray_icons:
-                from PySide6.QtGui import QPainter,QBrush,QPen
-                icon=QIcon(str(ROOT/'assets/fusionvrm.png'))
-                image=icon.pixmap(64,64).toImage().convertToFormat(QImage.Format.Format_ARGB32)
-                if self._tray_hidden:
-                    for y in range(image.height()):
-                        for x in range(image.width()):
-                            c=image.pixelColor(x,y);gray=round(.299*c.red()+.587*c.green()+.114*c.blue());image.setPixelColor(x,y,QColor(gray,gray,gray,c.alpha()))
-                color={'busy':'#ffe0a3' if pulse else '#887044','speaking':'#a4edc5','listening':'#b7eeff','error':'#ff9696','connected':'#77bfff'}.get(state)
-                if color:
-                    painter=QPainter(image);painter.setRenderHint(QPainter.RenderHint.Antialiasing);painter.setPen(QPen(QColor('#263849'),2));painter.setBrush(QBrush(QColor(color)));painter.drawEllipse(43,43,18,18);painter.end()
-                self._tray_icons[key]=QIcon(QPixmap.fromImage(image))
-            self.tray.setIcon(self._tray_icons[key])
-        status={'busy':'処理中','speaking':'AI発話中','listening':'音声入力・認識中','error':'エラー','connected':'接続中','idle':'待機','hidden':'待機'}[state]
-        if self._tray_hidden:status+='（非表示）'
-        tooltip='FusionVRM — '+status
-        if label:tooltip+='\n'+label
-        if self.vision and self.vision.camera_ready():tooltip+=' / カメラON'
-        if tooltip!=self._tray_feedback[2]:self.tray.setToolTip(tooltip)
-        self._tray_feedback=(self._tray_icons[key],status,tooltip)
-        chat=getattr(self,'text_input',None)
-        if chat is not None and chat.isVisible():
-            chat.set_tray_feedback(*self._tray_feedback)
+        return refresh_feedback(self)
     def quit_app(self):
         if self.quitting or self._quit_confirming:return
         if self.media.count():
@@ -866,111 +738,15 @@ class Window(QWebEngineView):
             if self.board is not None:self.board.sync_parent(remap=True)
         QTimer.singleShot(0,sync)
     def sync_stage_pad_timer(self):
-        if self.walk_mode or self.config.get('desktop_gamepad',True):
-            if not self.stage_pad_timer.isActive():self.stage_pad_timer.start()
-        else:
-            self.stage_pad_timer.stop()
-            self.stage_gamepad.close()
-            self._stage_pad=None;self._stage_pad_sent=0.
-            self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
+        main_stage.sync_stage_pad_timer(self)
+
     def poll_stage_pad(self):
-        if self.quitting:return
-        if not self.walk_mode and not self.config.get('desktop_gamepad',True):
-            if self._stage_pad is not None:
-                self.stage_gamepad.close();self._stage_pad=None
-                self.ctl.dispatch.emit({'op':'stage_pad','pad':None,'paused':True})
-            return
-        if not self.ctl.snapshot().get('ready'):return
-        pad=self.stage_gamepad.poll()
-        # Chat is non-modal and does not own the native gamepad.
-        paused=bool(not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget())
-        state=(pad,self.stage_gamepad.status,paused)
-        now=time.monotonic()
-        if state!=self._stage_pad or now-self._stage_pad_sent>=.25:
-            if self._stage_pad is None or self._stage_pad[1]!=state[1]:print('Stage gamepad:',state[1],flush=True)
-            if pad and now-getattr(self,'_stage_pad_log',0.)>=1. and (self._stage_pad is None or pad!=self._stage_pad[0]):
-                print('Stage gamepad input:',state[1], 'axes=',[round(x,3) for x in pad['axes']], 'buttons=',[i for i,b in enumerate(pad['buttons']) if b], 'events=',pad.get('events',0),'paused=',paused,flush=True);self._stage_pad_log=now
-            self._stage_pad=state;self._stage_pad_sent=now
-            self.ctl.dispatch.emit({'op':'stage_pad','pad':pad,'status':state[1],'paused':paused})
+        main_stage.poll_stage_pad(self)
+
     @Slot(str,str)
     def stage_action(self,op,value):
-        if self.quitting:return
-        if op=='mode':
-            # Explicit target is idempotent if duplicate bridge messages arrive.
-            if value not in ('stage','desktop') or not self.desktop_stage:return
-            # Chat focus does not block gamepad controls; modal dialogs and popups do.
-            if not self.isVisible() or QApplication.activeModalWidget() or QApplication.activePopupWidget():return
-            enabled=value=='stage'
-            if enabled and not self.config.get('desktop_gamepad',True):return
-            if enabled!=self.walk_mode:self.set_walk_mode(enabled)
-            return
-        if op=='camera_mode':
-            self.set_camera_mode(value)
-            return
-        if op=='reset_projection':
-            if not self._projection_offset.isNull():
-                self._projection_offset=QPoint()
-                self.send_view()
-            return
-        if op=='desktop_camera':
-            if not self.walk_mode and not self.config.get('desktop_gamepad',True):return
-            try:
-                v=json.loads(value);yaw,pitch,zoom=(float(v[k]) for k in ('yaw','pitch','zoom'))
-                if not all(math.isfinite(x) for x in (yaw,pitch,zoom)):return
-            except (ValueError,TypeError,KeyError,OverflowError):return
-            self.view_cfg.update(yaw=yaw%360,pitch=max(-89.9,min(89.9,pitch)),zoom=max(.5,min(2.,zoom)))
-            if v.get('framing') in DEFAULT_ASPECTS:self.view_cfg['framing']=v['framing']
-            self.save_timer.start(400)
-            return
-        if not self.walk_mode and op not in ('manual','options','capture'):return
-        if op=='studio_owner' and value in ('agent','user'):self.set_studio_user(value=='user')
-        elif op=='studio_motion':self.open_motion_control()
-        elif op=='studio_stop':self.stop_studio_motion()
-        elif op=='exit':self.set_walk_mode(False)
-        elif op=='stop':
-            if self.studio_user:self.stop_studio_motion()
-            else:self.ctl.submit('stop')
-        elif op=='manual':
-            if self.studio_user and self.motion_control and self.motion_control.job:
-                self.motion_control.stop(leave=True,stop_body=False)
-            continuous=getattr(self.ctl,'continuous_motion',None)
-            if continuous:continuous.cancel()
-            self.ctl.manual_until=time.monotonic()+self.ctl.manual_seconds
-            self.ctl.idle_return.invalidate()
-            self.media.cancel_group('body_motion')
-            if self.ctl.autonomous:self.ctl.autonomous.user_motion.cancel()
-        elif op=='footstep':
-            try:volume=float(value)
-            except (TypeError,ValueError):return
-            if not math.isfinite(volume) or not self.isVisible():return
-            # Keep cues out of the TTS queue and avoid contaminating an
-            # active recognition/response or music playback.
-            session=self.active_realtime()
-            if self.music_player.playing.is_set():return
-            if session and (getattr(session,'listening',False) or session.progress.phase in BUSY_PHASES|{'listen','recognize'} or (session.audio and session.audio.state()[0])):return
-            self.footstep_sound.play(volume)
-        elif op=='options':
-            try:
-                options=json.loads(value)
-                if not isinstance(options,dict) or len(value)>16384:return
-                self.config['stage_options']={**options,**stroll_options(options)};self.save_timer.start(400)
-            except (ValueError,TypeError):return
-        elif op=='board':
-            self.open_board_menu()
-        elif op=='chat':
-            self.toggle_stage_chat()
-        elif op=='settings':
-            self.menu(None)
-        elif op=='image':
-            name,_=QFileDialog.getOpenFileName(self,'ステージ背景画像を選択',str(Path.home()),'画像 (*.png *.jpg *.jpeg *.webp *.bmp)')
-            if name:
-                self.config['stage_options']={**self.config.get('stage_options',{}),'background':'image','image':Path(name).resolve().as_uri()};self.send_view();self.save_view()
-        elif op=='capture':
-            try:
-                from fusionvrm.character.capture_storage import save_photo_pair
-                paths=save_photo_pair(self.media.output_dir(),value)
-                self.ctl.dispatch.emit(dict(op='show_message',text='写真2枚を保存: '+paths[0].parent.name,duration=3.,style='normal'))
-            except (OSError,ValueError,TypeError) as e:QMessageBox.warning(self,'撮影',str(e))
+        main_stage.stage_action(self,op,value)
+
     def send_idle(self):
         mode=self.view_cfg['idle'];p=motion_files().get(self.view_cfg['idle_motion']) if mode=='custom' else None
         if mode=='custom' and not p:mode='natural'

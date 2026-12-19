@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {StudioInputPolicy} from '../renderer/studio_input_policy.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
@@ -50,7 +51,7 @@ test('sway folding and unfolding preserve the actual camera target and position'
 // Exercise the actual renderer functions with minimal vector/camera doubles.
 const src=readFileSync(new URL('../renderer/avatar.js',import.meta.url),'utf8');
 const fn=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b));
-const code=fn('function setWalkMode(','let emotional=')+fn('function frameTarget(','function modelAspects()');
+const code=fn('function setWalkMode(','const facial=')+fn('function frameTarget(','function modelAspects()');
 class V {
     constructor(x=0,y=0,z=0){this.set(x,y,z);}
     set(x,y,z){Object.assign(this,{x,y,z});return this;}
@@ -63,7 +64,7 @@ class V {
 function context(framing='full',activeHip=false){
     const position=new V(2,0,-3),hip={position:new V(.25,.9,-.6),parent:null};
     const camera={position:new V(),look:null,setViewOffset(){},clearViewOffset(){},lookAt(x,y,z){this.look=v(x,y,z);},updateMatrixWorld(){},getWorldDirection(out){const d=sub(this.look,this.position),n=Math.hypot(d.x,d.y,d.z);return out.set(d.x/n,d.y/n,d.z/n);}};
-    const c={clearCapturePose(){},strolling:false,cancelDrag(){},maskRows:null,interruptStroll(){},strollSchedule:{reset(){}},desktopPadDirty:false,desktopPadLastMove:0,performance:{now:()=>1},light:{position:new V(),target:{position:new V(),updateMatrixWorld(){}}},saveDesktopPadCamera(){},vrm:{humanoid:{getNormalizedBoneNode(){return hip;}}},avatarRoot:{position,localToWorld(p){return p.add(position);},updateMatrixWorld(){}},motionHipRest:activeHip?new V(0,.9,0):null,hip,camera,THREE:{Vector3:V,MathUtils:{degToRad:x=>x*Math.PI/180}},
+    const c={studioInput:new StudioInputPolicy(),clearCapturePose(){},strolling:false,cancelDrag(){},maskRows:null,interruptStroll(){},strollSchedule:{reset(){}},desktopPadDirty:false,desktopPadLastMove:0,performance:{now:()=>1},light:{position:new V(),target:{position:new V(),updateMatrixWorld(){}}},saveDesktopPadCamera(){},vrm:{humanoid:{getNormalizedBoneNode(){return hip;}}},avatarRoot:{position,localToWorld(p){return p.add(position);},updateMatrixWorld(){}},motionHipRest:activeHip?new V(0,.9,0):null,hip,camera,THREE:{Vector3:V,MathUtils:{degToRad:x=>x*Math.PI/180}},
         cameraFollow:new HorizontalCameraFollow(),cameraOrbitOffset:new V(.3,.1,-.4),hudReference:new V(),center:new V(.05,.85,.08),currentFrame:null,frameTransition:null,bounds:{min:{y:0},max:{y:1.7}},framingBottom:{hips:.85,chest:1.25},framing,frameHeight:1.7,scale:1,cameraZoom:1.3,cameraYaw:42,cameraPitch:-7,cameraSway:4,walkYawBias:0,walkMode:false,stageSettings:{follow:true},stageTarget:new V(),stageFollowPos:new V(),stageDesktopOffset:new V(),stageFrame:null,stageLayout:'initial',stageYaw:0,stagePitch:0,stageZoom:1,stageView:'free',stageViewport:null,stageKeys:new Set(),oldButtons:[],nativePad:null,stage:{configure(){},update(){}},stageBar:{show(on){c.stageShown=on;},view(){},position(){}},renderer:{domElement:{focus(){}}},stageShown:false,folderButton:{hidden:false},destination:{visible:false},touchPhysics:{cancel(){}},endWalk(){},idleReturnRevision:0,lastMask:0,innerWidth:3840,innerHeight:1080,desktopStage:true,anchorX:2900,anchorY:620,avatarHeight:680,projectionKey:'',time:0,frameFor,interpolateFrame,stageProjection,perspectiveLens,subjectDepthOffset,orbitPoint,orbitOffset,zoomTarget,transferSwayOffset};
     runInNewContext(code+'\nfit();',c);return c;
 }

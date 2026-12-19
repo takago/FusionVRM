@@ -4,7 +4,7 @@ import threading
 from fusionvrm.motion.sequence_planner import plan_sequence
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
-from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QComboBox,
+from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,
     QPushButton,QDoubleSpinBox,QCheckBox,QPlainTextEdit,QFormLayout,QFileDialog,QMessageBox,QWidget,QRadioButton,QButtonGroup)
 
 from fusionvrm.motion.stream import MotionStream

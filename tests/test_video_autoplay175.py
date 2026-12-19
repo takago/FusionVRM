@@ -67,7 +67,7 @@ def test_clear_cancels_pending_and_late_status():
     p=panel();p.clear();loaded(p);p.player.play.assert_not_called();assert not p.want_play and p.pending_source is None
 
 def test_setting_persisted_and_read_for_each_new_video():
-    main=(ROOT/'src/fusionvrm/ui/main.py').read_text();s=SOURCE.read_text()
+    main=(ROOT/'src/fusionvrm/ui/main_menu.py').read_text();s=SOURCE.read_text()
     assert "settings.addAction('ボード動画の自動再生')" in main
     assert "video_settings.setValue('video/autoplay',on);video_settings.sync()" in main
     assert "self.settings.sync();self.want_play=self.settings.value('video/autoplay',True,type=bool)" in s

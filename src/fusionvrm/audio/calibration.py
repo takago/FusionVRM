@@ -4,17 +4,17 @@ measurement of real-time filter backlog or interruption scheduling.
 """
 import base64
 import csv
-import io
 import json
 import math
 import re
 import time
 import unicodedata
-import wave
-from urllib.request import Request
 from pathlib import Path
 import numpy as np
-from fusionvrm.audio.realtime_audio import RATE, Resampler, pcm
+from fusionvrm.audio.realtime_audio import RATE
+# Preserve the calibration module’s existing public imports.
+from fusionvrm.audio.speech import synthesize, play_pcm as play_guide
+from fusionvrm.network.openai_settings import validate_api, list_models
 
 PARAMS=('threshold','speech_start_ms','prefix_padding_ms','silence_duration_ms','aec','voxlock')
 PHRASES=['こんにちは，今日の天気を教えてください．','そうですね．もう少し詳しく教えてください．','右を向いてから，ゆっくり戻ってください．']
@@ -92,30 +92,6 @@ GUIDES={
  'complete':'自動評価が終了しました．画面の評価結果を確認してください．',
 }
 
-def play_guide(raw, speaker, gain, stop, audio_factory=None):
-    """Return only after the output queue and PortAudio device buffer drain.
-    Cancellation aborts rather than draining. Never use TTS generation completion as playback completion.
-    """
-    if stop.is_set():raise InterruptedError('中止')
-    if not raw:raise ValueError('再生音声がありません')
-    if audio_factory is None:
-        from fusionvrm.audio.realtime_audio import AudioIO
-        audio_factory=AudioIO
-    audio=audio_factory(speaker=speaker,capture=False,speaker_gain=gain)
-    try:
-        audio.write(raw);audio.start()
-        deadline=time.monotonic()+len(raw)/(RATE*2)+30
-        while audio.state()[0]:
-            audio.check()
-            if stop.wait(.02):raise InterruptedError('中止')
-            if time.monotonic()>deadline:raise TimeoutError('音声再生タイムアウト')
-        if stop.is_set():raise InterruptedError('中止')
-        audio.check()
-        # PortAudio stop waits for pending output buffers to play.
-        audio.sink.stop()
-        if stop.is_set():raise InterruptedError('中止')
-    finally:audio.close()
-
 
 def wizard_steps(enroll, llm, tts):
     """Separate instructions and reading text; gain recording may also enroll."""
@@ -152,28 +128,6 @@ def api_settings(saved, llm, realtime):
     return {k:{**v,**(saved.get(k,{}) if isinstance(saved.get(k),dict) else {})} for k,v in defaults.items()}
 
 
-def validate_api(cfg, kind, require_model=True):
-    from fusionvrm.core.config_store import check_url
-    check_url(cfg['base_url'])
-    if not cfg['base_url'].rstrip('/').endswith('/v1'):raise ValueError('Base URLは /v1 まで指定してください．')
-    if any(ord(c)<32 or ord(c)>126 for c in cfg['api_key']):raise ValueError('APIキーは印字可能なASCII文字を使用してください．')
-    if require_model and not cfg['model'].strip():raise ValueError('モデル名を指定してください．')
-    if kind=='llm':
-        from fusionvrm.core.config_store import validate_reasoning_effort
-        validate_reasoning_effort(cfg.get('reasoning_effort','none'))
-    if require_model and kind=='tts' and not cfg['voice'].strip():raise ValueError('Voice IDを指定してください．')
-
-
-def list_models(cfg):
-    from fusionvrm.network.backend_http import read_backend
-    validate_api(cfg,'llm',False)
-    headers={'Accept':'application/json'}
-    if cfg['api_key']:headers['Authorization']='Bearer '+cfg['api_key']
-    raw=read_backend(Request(cfg['base_url'].rstrip('/')+'/models',headers=headers),timeout=15,limit=2*1024*1024,label='モデル一覧')
-    if len(raw)>2*1024*1024:raise ValueError('モデル一覧が大きすぎます．')
-    return sorted({m['id'] for m in json.loads(raw)['data'] if isinstance(m,dict) and isinstance(m.get('id'),str)})
-
-
 def generate_phrases(cfg, *, report=False):
     from fusionvrm.motion.autonomous import request_json
     payload=dict(model=cfg['model'],stream=False,messages=[dict(role='user',content='日本語音声認識試験用の短文を3つ，JSON文字列配列だけで出力してください．挨拶，相づち，質問を含め，1文20〜35文字以内．')])
@@ -187,21 +141,6 @@ def generate_phrases(cfg, *, report=False):
     if not isinstance(values,list) or len(values)!=3 or any(not isinstance(v,str) or not 2<=len(v)<=80 for v in values):raise ValueError('LLMの試験文形式が不正です')
     if len(set(map(normalize,values)))!=3 or any(not normalize(v) for v in values):raise ValueError('LLMの試験文が重複または空です')
     return dict(phrases=values,elapsed_ms=round((time.monotonic()-started)*1000),usage=r.get('usage') or {},effort=effort) if report else values
-
-
-def synthesize(base,key,model,voice,text):
-    from fusionvrm.core.config_store import check_url
-    from fusionvrm.network.backend_http import read_backend
-    url=base.rstrip('/')+'/audio/speech';check_url(url)
-    payload=dict(model=model,voice=voice,input=text,response_format='wav')
-    headers={'Content-Type':'application/json','Accept':'audio/wav'}
-    if key:headers['Authorization']='Bearer '+key
-    raw=read_backend(Request(url,data=json.dumps(payload).encode(),headers=headers,method='POST'),timeout=60,limit=8*1024*1024,label='TTS')
-    if len(raw)>8*1024*1024:raise ValueError('TTS音声が大きすぎます')
-    with wave.open(io.BytesIO(raw),'rb') as w:
-        if w.getsampwidth()!=2 or not 1<=w.getnchannels()<=2 or not 8000<=w.getframerate()<=96000 or w.getnframes()>w.getframerate()*20:raise ValueError('TTSは20秒以内のPCM16 WAVが必要です')
-        x=np.frombuffer(w.readframes(w.getnframes()),dtype='<i2').reshape(-1,w.getnchannels()).astype(np.float32).mean(axis=1)
-        return pcm(Resampler(w.getframerate(),RATE).process(x))
 
 
 def gateway_trial(cfg, raw, stop, proxy=None, connect=None):

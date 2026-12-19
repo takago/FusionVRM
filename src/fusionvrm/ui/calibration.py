@@ -8,7 +8,9 @@ import numpy as np
 from PySide6.QtCore import Signal, Qt, QTimer
 from PySide6.QtGui import QColor, QBrush
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QPushButton,QLineEdit,QListWidget,QTableWidget,QTableWidgetItem,QMessageBox,QFileDialog,QDoubleSpinBox,QComboBox,QCheckBox,QHeaderView,QProgressBar,QGroupBox,QSpinBox,QSlider,QPlainTextEdit)
-from fusionvrm.audio.calibration import PHRASES,PARAMS,levels,fixed_gain,generate_phrases,synthesize,evaluate,recommended,ranked_results,eligible,export_csv,api_settings,validate_api,list_models,realtime_base,wizard_steps,cue_ready,GUIDES,play_guide
+from fusionvrm.audio.speech import synthesize, play_pcm as play_guide
+from fusionvrm.network.openai_settings import validate_api, list_models
+from fusionvrm.audio.calibration import PHRASES,PARAMS,levels,fixed_gain,generate_phrases,evaluate,recommended,ranked_results,eligible,export_csv,api_settings,realtime_base,wizard_steps,cue_ready,GUIDES
 from fusionvrm.audio.input_test import InputTest,save_wav
 from fusionvrm.audio.realtime_audio import RATE,Resampler,pcm
 from fusionvrm.audio.voice_isolation import SAMPLE,save_sample

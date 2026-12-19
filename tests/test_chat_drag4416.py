@@ -28,7 +28,9 @@ def make_widget(name,native=True):
     node=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.ClassDef) and n.name==name)
     node.body=[n for n in node.body if isinstance(n,ast.FunctionDef) and n.name.startswith('mouse')]
     ns=dict(QFrame=Frame,CornerGrip=Frame,Qt=SimpleNamespace(MouseButton=SimpleNamespace(LeftButton=1),Edge=SimpleNamespace(LeftEdge=1,RightEdge=2,TopEdge=4,BottomEdge=8)),QApplication=SimpleNamespace(startDragDistance=lambda:10))
-    exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])),str(path),'exec'),ns)
+    helper_tree=ast.parse(path.with_name('window_controls.py').read_text())
+    helpers=[n for n in helper_tree.body if isinstance(n,ast.FunctionDef) and n.name in ('request_native_resize','request_native_move')]
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[*helpers,node],type_ignores=[])),str(path),'exec'),ns)
     handle=SimpleNamespace(startSystemMove=Mock(return_value=native),startSystemResize=Mock(return_value=native))
     owner=SimpleNamespace(toggle_agent=Mock(),windowHandle=lambda:handle,move=Mock(),setGeometry=Mock())
     h=ns[name]();h.owner=h.board=owner;h.press=None;h.left=h.top=True
@@ -68,3 +70,17 @@ def test_title_and_profile_use_distinct_native_event_regions():
     assert 'for label in (self.avatar, brand, self.name, self.connection_icon, self.connection, self.switch_icon)' in init
     assert 'WA_TransparentForMouseEvents' in init
     assert '⋮⋮' not in path.read_text()
+
+
+def test_native_resize_clears_previous_manual_gesture():
+    path=Path(__file__).resolve().parents[1]/'src/fusionvrm/ui/window_controls.py'
+    tree=ast.parse(path.read_text())
+    cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='CornerGrip')
+    method=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='mousePressEvent')
+    ns=dict(Qt=SimpleNamespace(MouseButton=SimpleNamespace(LeftButton=1)),request_native_resize=Mock(return_value=True))
+    exec(compile(ast.Module(body=[method],type_ignores=[]),str(path),'exec'),ns)
+    grip=SimpleNamespace(start=object(),board=Mock(),left=True,top=True)
+    e=Event();ns['mousePressEvent'](grip,e)
+    assert grip.start is None
+    ns['request_native_resize'].assert_called_once_with(grip.board,True,True)
+    e.accept.assert_called_once()

@@ -4,6 +4,19 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 
+def request_native_move(window):
+    """Ask the window manager to move at the original pointer press."""
+    handle = window.windowHandle()
+    return bool(handle is not None and handle.startSystemMove())
+
+
+def request_native_resize(window, left, top):
+    """Ask the window manager to resize from the selected corner."""
+    edges = (Qt.Edge.LeftEdge if left else Qt.Edge.RightEdge) | (Qt.Edge.TopEdge if top else Qt.Edge.BottomEdge)
+    handle = window.windowHandle()
+    return bool(handle is not None and handle.startSystemResize(edges))
+
+
 class CornerGrip(QWidget):
     def __init__(self, board, left, top):
         super().__init__(board);self.board=board;self.left=left;self.top=top;self.start=None
@@ -22,9 +35,8 @@ class CornerGrip(QWidget):
         for n in (9,13,17):painter.drawLine(3,n,n,3)
     def mousePressEvent(self,event):
         if event.button()!=Qt.MouseButton.LeftButton:return
-        edges=(Qt.Edge.LeftEdge if self.left else Qt.Edge.RightEdge)|(Qt.Edge.TopEdge if self.top else Qt.Edge.BottomEdge)
-        handle=self.board.windowHandle()
-        if handle and handle.startSystemResize(edges):event.accept();return
+        self.start=None
+        if request_native_resize(self.board, self.left, self.top):event.accept();return
         self.start=(event.globalPosition().toPoint(),self.board.geometry());event.accept()
     def mouseMoveEvent(self,event):
         if self.start is None or not event.buttons() & Qt.MouseButton.LeftButton:return

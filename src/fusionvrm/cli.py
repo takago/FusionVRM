@@ -27,14 +27,16 @@ def doctor():
         print('OS依存関係: sudo apt-get install libportaudio2 libxcb-cursor0 libxcb-shape0 libgl1 libegl1 pulseaudio-utils')
         print('開発環境では ./setup.sh と ./build.sh を確認してください．')
     print('VAD model:', 'OK' if (DATA_DIR/'models/silero_vad.onnx').is_file() else 'optional / fusionvrm --download-vad')
+    from .core.ime import configure
+    ime_status = configure()
     print('この診断はライブラリの存在確認です．実際のGUI・音声デバイスは検証しません．')
-    return int(not all(checks.values()))
+    return int(not all(checks.values()) or bool(ime_status))
 
 
 def main(argv=None):
     args=list(sys.argv[1:] if argv is None else argv)
     # These administrative commands do not import Qt and can run headlessly.
-    if not args or not any(a in ('--paths','--doctor','--init','--migrate','--version','--download-vad','--setup-voxlock','--install-desktop','--uninstall-desktop','--help','-h') or a.startswith(('--migrate=','--setup-voxlock=')) for a in args):
+    if not args or not any(a in ('--paths','--doctor','--init','--migrate','--version','--download-vad','--setup-voxlock','--install-desktop','--uninstall-desktop','--setup-ime','--help','-h') or a.startswith(('--migrate=','--setup-voxlock=')) for a in args):
         if not (RESOURCES/'dist/index.html').is_file():
             print('レンダラーがありません．開発者は ./build.sh または npm run build を実行してください．',file=sys.stderr)
             return 1
@@ -49,6 +51,7 @@ def main(argv=None):
     group.add_argument('--setup-voxlock',nargs='?',const='auto',choices=('auto','cpu','cuda'),help='VoxLock CUDA環境を自動判定・構築')
     group.add_argument('--install-desktop',action='store_true',help='Linuxのアプリケーションメニューに登録')
     group.add_argument('--uninstall-desktop',action='store_true',help='Linuxのアプリケーションメニューから解除')
+    group.add_argument('--setup-ime',action='store_true',help='Fcitx5用の専用Qt環境を検査・調整')
     parser.epilog='GUI options: --model PATH, --no-monitor, --safe-view, --no-glass-browser, --no-free-window, --compact-window, --port PORT'
     a=parser.parse_args(args)
     try:
@@ -65,6 +68,9 @@ def main(argv=None):
         elif a.uninstall_desktop:
             from .core.desktop_entry import uninstall_desktop
             uninstall_desktop()
+        elif a.setup_ime:
+            from .core.ime import configure
+            return configure(repair=True)
         elif a.setup_voxlock:
             from .audio.voxlock_gpu import setup_gpu
             setup_gpu(a.setup_voxlock)

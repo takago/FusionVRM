@@ -47,6 +47,7 @@ Open a new terminal, then install from the repository with its prebuilt renderer
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
+fusionvrm --setup-ime
 fusionvrm --init
 fusionvrm --install-desktop
 fusionvrm --no-monitor
@@ -98,7 +99,7 @@ make
 make run
 ```
 
-Source-only archives require this build step. `make release` builds and stages the distributable files; it does not commit or push.
+Source-only archives require this build step. `make` and `make install` automatically check Fcitx5 integration. `make install` installs with pipx and registers the Linux application menu; `make uninstall` removes both while preserving user data. `make release` installs and stages the distributable files; it does not commit or push. See [IME troubleshooting](docs/user/troubleshooting.md#fcitx5で日本語入力できない) if Japanese input fails.
 
 ## Related projects
 

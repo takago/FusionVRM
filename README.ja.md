@@ -51,6 +51,7 @@ pipx ensurepath
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
+fusionvrm --setup-ime
 fusionvrm --init
 fusionvrm --install-desktop
 fusionvrm --no-monitor
@@ -102,7 +103,7 @@ make
 make run
 ```
 
-ソースのみのZIPもこの方法でビルドします．`make release` は配布用ビルドとGit登録を実行しますが，コミット・pushは行いません．
+ソースのみのZIPもこの方法でビルドします．`make` と `make install` はFcitx5環境を自動検査します．`make install` はpipx導入・メニュー登録，`make uninstall` はメニュー解除・アンインストール（ユーザデータ維持）を実行します．`make release` は導入とGit登録を実行しますが，コミット・pushは行いません．日本語入力については [トラブルシューティング](docs/user/troubleshooting.md#fcitx5で日本語入力できない) を参照してください．
 
 ## 関連プロジェクト
 

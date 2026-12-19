@@ -30,7 +30,7 @@ def test_chat_uses_same_icon_and_avoids_repeated_pixmap_conversion():
 
 
 def test_tray_and_chat_share_icon_in_one_update():
-    tree = ast.parse((ROOT / 'main.py').read_text())
+    tree = ast.parse((ROOT / 'main_feedback.py').read_text())
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'refresh_feedback')
     code = ast.unparse(fn)
     assert 'self.tray.setIcon(self._tray_icons[key])' in code
@@ -38,4 +38,9 @@ def test_tray_and_chat_share_icon_in_one_update():
     assert 'chat.set_tray_feedback(*self._tray_feedback)' in code
     chat = ast.parse((ROOT / 'text_input.py').read_text())
     refresh = next(n for n in ast.walk(chat) if isinstance(n, ast.FunctionDef) and n.name == 'refresh')
-    assert 'self.connection.setText' not in ast.unparse(refresh)
+    # Director has its own status; character feedback is still shared with the tray.
+    director_branch = refresh.body[0]
+    assert isinstance(director_branch, ast.If)
+    assert ast.unparse(director_branch.test) == "self.agent == 'director'"
+    assert 'self.connection.setText' in ast.unparse(director_branch)
+    assert 'self.connection.setText' not in ast.unparse(ast.Module(body=refresh.body[1:], type_ignores=[]))

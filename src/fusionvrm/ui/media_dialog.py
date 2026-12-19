@@ -3,11 +3,11 @@ import asyncio
 import threading
 import time
 from pathlib import Path
-from PySide6.QtCore import Qt,QTimer,QUrl,Signal
+from PySide6.QtCore import QTimer,QUrl,Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QCheckBox,QSpinBox,QPushButton,QLabel,QFileDialog,QMessageBox,QTableWidget,QTableWidgetItem,QTabWidget,QWidget,QAbstractItemView,QDialogButtonBox,QScrollArea,QComboBox,QPlainTextEdit,QInputDialog)
 from fusionvrm.media.client import DEFAULTS, settings, validate, model_ids
-from fusionvrm.media.guides import BUILTINS,KEYS,presets,validate_guides
+from fusionvrm.media.guides import BUILTINS,KEYS,presets
 
 class MediaSettings(QDialog):
     models_received=Signal(object,object)

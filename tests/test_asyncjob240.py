@@ -81,7 +81,7 @@ def test_fusionvrm_uses_composition_and_public_contract(tmp_path):
     bridge=TaskManager(tmp_path,cfg(),generator=generator);events=[];bridge.subscribe(events.append)
     try:
         assert type(bridge.engine) is AsyncJobManager
-        assert {'image','edit','video','music'} <= set(bridge.executor_names())
+        assert {'image','edit','video','music_mcp','music_download'} <= set(bridge.executor_names())
         tools=MediaTools(bridge,lambda _:None)
         result=tools.execute('generate_image',{'prompt':'test image'})
         assert result['ok'],result

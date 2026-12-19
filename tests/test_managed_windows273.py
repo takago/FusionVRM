@@ -66,7 +66,7 @@ def test_visible_board_content_update_does_not_raise_again():
 def test_tray_restore_maps_parent_before_unsuppressing_board():
     toggle=method('ui/main.py','toggle_tray_visibility')
     calls=[];b=SimpleNamespace(set_suppressed=lambda on:calls.append(('board',on)))
-    w=SimpleNamespace(_tray_hidden=False,board=b,hide=lambda:calls.append(('hide',)),restore=lambda:calls.append(('restore',)),refresh_feedback=Mock())
+    w=SimpleNamespace(_tray_hidden=False,studio_user=False,board=b,hide=lambda:calls.append(('hide',)),restore=lambda:calls.append(('restore',)),refresh_feedback=Mock())
     toggle(w);toggle(w)
     assert calls==[('board',True),('hide',),('restore',),('board',False)]
 

@@ -14,10 +14,15 @@ pipx ensurepath
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
+fusionvrm --setup-ime
 fusionvrm --setup-voxlock
 ```
 
 GPU環境の自動判定には `fusionvrm --setup-voxlock` を使用します．対応NVIDIA GPUがない場合はCPU版のままです．CUDAライブラリは専用venvに導入されます．`cpu` または `cuda` を引数に指定するとCPU固定またはCUDA構築必須にできます．VoxLockの設定は[音声対話ガイド](realtime.md)を参照してください．pipxのインストール自体は追加環境の構築を実行しません．
+
+## Fcitx5の日本語入力
+
+ソースからの `make` / `make install` ではFcitx5を選択している場合に専用venvのQtとIMEプラグインを自動検査します．直接pipxで導入・更新した場合は `fusionvrm --setup-ime` を実行してください．必要な場合に限り，OSのQtと同じバージョンのPySide6を取得できるか確認してから専用venvを調整します．OSのQtやFcitx5は変更しません．未対応環境は警告します．詳細は [トラブルシューティング](troubleshooting.md#fcitx5で日本語入力できない) を参照してください．
 
 ## 旧版からの移行（初回起動前）
 
@@ -60,6 +65,7 @@ fusionvrm --install-desktop
 
 ```bash
 pipx upgrade fusionvrm
+fusionvrm --setup-ime
 fusionvrm --setup-voxlock
 ```
 
@@ -70,7 +76,7 @@ fusionvrm --uninstall-desktop
 pipx uninstall fusionvrm
 ```
 
-設定と素材は維持されます．
+設定と素材は維持されます．ソースの作業ディレクトリでは `make install` と `make uninstall` でメニュー登録・解除もまとめて実行できます．
 
 ## 保存先
 
@@ -83,6 +89,6 @@ pipx uninstall fusionvrm
 
 XDG環境変数の絶対パスを優先します．
 
-`fusionvrm --doctor` は依存関係の存在を確認します．GUI・音声デバイスの実機試験は別途必要です．
+`fusionvrm --doctor` は依存関係の存在とFcitx5プラグインの読み込みを確認します（環境の変更は行いません）．GUI・音声デバイスの実機試験は別途必要です．
 
 [利用者向け目次](README.md)

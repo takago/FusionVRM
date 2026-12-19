@@ -62,7 +62,7 @@ def test_live_proc_child():
 def test_main_has_single_log_entry_and_no_old_dialogs():
     ui=Path(__file__).resolve().parents[1]/'src/fusionvrm/ui'
     main=(ui/'main.py').read_text();rt=(ui/'realtime_dialog.py').read_text()
-    assert "m.addAction('ログ…',self.open_logs)" in main
+    assert "m.addAction('ログ…',self.open_logs)" in (ui/'main_menu.py').read_text()
     assert 'self.log_dialog=UnifiedLog(self)' in main
     assert not any(s in main for s in ('self.open_chat_log','self.open_tool_monitor','self.open_autonomy_monitor','open_notice_history'))
     assert 'self.system_log=LogBuffer()' in rt and 'notice_view' not in rt

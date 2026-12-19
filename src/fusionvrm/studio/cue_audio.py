@@ -39,7 +39,8 @@ class CueAudio:
             if not raw:
                 try:
                     if self.synth is None:
-                        from fusionvrm.audio.calibration import synthesize, validate_api
+                        from fusionvrm.audio.speech import synthesize
+                        from fusionvrm.network.openai_settings import validate_api
                         validate_api(self.config, 'tts')
                         self.synth = synthesize
                     if self.stop_event.is_set() or stop.is_set():
@@ -60,8 +61,8 @@ class CueAudio:
             if self.stop_event.is_set() or stop.is_set():
                 return
             if self.play is None:
-                from fusionvrm.audio.calibration import play_guide
-                self.play = play_guide
+                from fusionvrm.audio.speech import play_pcm
+                self.play = play_pcm
             with _PLAY_LOCK:
                 if not self.stop_event.is_set() and not stop.is_set():
                     self.play(raw, self.speaker, self.gain, stop)

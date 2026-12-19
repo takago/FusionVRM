@@ -5,6 +5,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from .cues import validate_cues
+from fusionvrm.core.numbers import is_number_in_range
 
 MAX_SCENE_BYTES = 180_000
 MAX_PARTICLES = 256
@@ -71,7 +72,7 @@ def svg_texture(raw):
 
 
 def number(v,lo,hi):
-    if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi:raise ValueError(f'Expected number in {lo}..{hi}')
+    if not is_number_in_range(v,lo,hi):raise ValueError(f'Expected number in {lo}..{hi}')
     return float(v)
 
 

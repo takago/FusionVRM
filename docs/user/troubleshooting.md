@@ -52,3 +52,23 @@ v0.10.10から，これらのHTTP APIもRealtimeと同じプロキシ判定を�
 - 下部に「サーバ応答待ち」が表示される場合，5秒以上テキストのdeltaが届いていません．必ずしもフリーズではありません．Gateway側のLLM・TTSログを確認してください．必要ならトレイのメニューから応答を中断できます．
 
 Boardが前面に出ない場合は，現象が発生している状態で別の端末から `python3 tools/window-state.py` を実行してください（X11用，`x11-utils` が必要）．本体とBoardのXID，WM_TRANSIENT_FOR，ウィンドウ種別・状態・配置を一度だけ取得します．常時監視やウィンドウの変更は行いません．
+
+
+## Fcitx5で日本語入力できない
+
+Linux Mint / UbuntuのQtとpip版PySide6のQtのABIが異なると，Fcitx5のQt6用プラグインが読み込めません．`Qt_6_PRIVATE_API` や `undefined symbol` が目印です．OS更新後に発生することがあります．Mint 27 / Ubuntu 26.04系を含め，OS名ではなく実際のQtバージョンを検出します．
+
+```bash
+fusionvrm --doctor
+fusionvrm --setup-ime
+```
+
+開発版の場合は `make run RUN_ARGS=--doctor` / `make run RUN_ARGS=--setup-ime` を使用します．FusionVRMを終了してから調整してください．
+
+- Fcitx5のQt6プラグインがない場合は，Mint/Ubuntuでは `sudo apt install fcitx5-frontend-qt6` を実行します．OS側のパッケージ導入は自動では行いません．
+- 現在のQtで読み込みできるならバージョン変更は行いません．できない場合はOS Qtと同じPySide6（6.8以上）を取得できるか事前に検査します．対応ホイールがあれば専用venvのQt関連パッケージだけを調整します．古い版に統合されているPDF/WebEngineの分離パッケージは必要に応じて除去します．
+- Qt変更後に依存関係・プラグインの読み込みを確認します．失敗時は元のQtパッケージへの復旧を試みます．ネットワークやパッケージ配布状況によって復旧できない場合は，専用venvを再構築してください．
+- 他のIME，未選択のFcitx5，検出できないOS Qtや対応ホイールのない環境では無理にQtを変更しません．既存の管理対象外プラグインは上書きしません．
+- `FUSIONVRM_SKIP_IME=1 make` / `FUSIONVRM_SKIP_IME=1 make install` で調整を無効にできます．通常のGUI起動時にはパッケージの変更は行いません．
+
+初回はQtの通常導入後に調整するため，追加のダウンロードが発生する場合があります．読み込み検査は日本語変換の実機動作を保証しません．X11/Waylandのチャットで実際に変換を確認してください．

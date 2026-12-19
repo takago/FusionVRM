@@ -1,6 +1,6 @@
 """Character profiles in application-owned config.json."""
 from pathlib import Path
-import math
+from fusionvrm.core.numbers import bounded_float
 from uuid import uuid4
 from copy import deepcopy
 from fusionvrm.core.paths import DATA_DIR as ROOT
@@ -34,9 +34,7 @@ def migrate(config):
         v=p.setdefault('view',{})
         if v.get('framing') not in ('full','upper','bust','face'):v['framing']='full'
         for key,default,lo,hi in [('zoom',1.,.5,2.),('height',680,180,2400)]:
-            try:
-                value=float(v.get(key,default));value=max(lo,min(hi,value)) if math.isfinite(value) else default
-            except (TypeError,ValueError):value=default
+            value=bounded_float(v.get(key,default),default,lo,hi)
             v[key]=int(value) if key=='height' else value
     config['schema_version']=max(1,config.get('schema_version',1))
     config.pop('model',None)

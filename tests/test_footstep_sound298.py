@@ -24,7 +24,7 @@ def test_stage_audio_does_not_interfere_with_voice_or_music():
     from types import SimpleNamespace
     from unittest.mock import Mock
     from test_stage_panels271 import compile_method
-    action = compile_method('ui/main.py', 'stage_action', math=math, BUSY_PHASES={'think', 'speak'})
+    action = compile_method('ui/main_stage.py', 'stage_action', math=math, BUSY_PHASES={'think', 'speak'})
     owner = SimpleNamespace(quitting=False, walk_mode=True, isVisible=lambda:True,
         active_realtime=lambda:None, music_player=SimpleNamespace(playing=Mock()), footstep_sound=Mock())
     owner.music_player.playing.is_set.return_value=False

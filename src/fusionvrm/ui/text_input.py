@@ -7,19 +7,17 @@ from fusionvrm.realtime.receive_progress import BUSY_PHASES
 from fusionvrm.character.character_profiles import active,model_path
 from fusionvrm.core.asset_manager import model_thumbnail
 from fusionvrm.ui.chat_geometry import bubble_width
-from fusionvrm.ui.window_controls import CornerGrip, position_grips
+from fusionvrm.ui.window_controls import CornerGrip, position_grips, request_native_resize, request_native_move
 from fusionvrm.ui.x11_transient import publish_parent
 from fusionvrm.board.icons import vector_icon
 from fusionvrm.ui.chat_style import chat_palette, chat_stylesheet, normalize_opacity
 
 
 class ChatGrip(CornerGrip):
-    """Same resize behavior as the board, with theme-aware lines."""
+    """Native-only resize with theme-aware lines."""
     def mousePressEvent(self,event):
         if event.button()!=Qt.MouseButton.LeftButton:return
-        edges=(Qt.Edge.LeftEdge if self.left else Qt.Edge.RightEdge)|(Qt.Edge.TopEdge if self.top else Qt.Edge.BottomEdge)
-        handle=self.board.windowHandle()
-        if handle is not None and handle.startSystemResize(edges):event.accept();return
+        if request_native_resize(self.board, self.left, self.top):event.accept();return
         event.ignore()
     def grip_color(self):
         color=QColor(chat_palette(self.board.dark,self.board.agent=='director')['muted']);color.setAlpha(225 if self.underMouse() else 135)
@@ -71,8 +69,7 @@ class MoveHeader(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
     def mousePressEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton:
-            handle=self.owner.windowHandle()
-            if handle is not None and handle.startSystemMove():
+            if request_native_move(self.owner):
                 event.accept();return
             event.ignore();return
         super().mousePressEvent(event)

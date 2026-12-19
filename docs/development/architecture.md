@@ -45,3 +45,24 @@ FusionVRM UI / Function Calling / MCP
 - `renderer/input_mask_render.js`：ボディ用GPU描画パス，レンダーターゲット，読み出しバッファ．マスクの領域計算は `performance.js`，X11の入力領域設定は `character/input_shape.py` が担当します．
 
 [開発者向け目次](README.md)
+
+## v0.45.0 の分離境界
+
+- `ui/main_menu.py`：コンテキストメニューとトレイメニューの構築．
+- `ui/main_feedback.py`：会話・モーション・トレイの状態表示．
+- `realtime/realtime_client.py`：接続とセッション実行の分離．入力・アイドル状態は `response_state.InputActivity` に保持．
+- `renderer/avatar.js`：シミュレーション，描画，HUD更新の関数分離．実行順序とフレーム制御を維持．
+- `ui/window_controls.py`：ネイティブリサイズ要求の共通化．Boardの既存フォールバックは維持．
+
+詳細は [リファクタリング計画](refactoring-plan.md) と [検証報告](refactoring-report.md) を参照．
+
+## v0.45.1 の分離境界
+
+- `ui/main_stage.py`：Studioのブリッジ命令とゲームパッド監視・配信．WindowがQtスロット，タイマー，所有権を維持する．
+- `realtime/response_state.py`：`ToolBatch` と `UnsolicitedState` を追加．各WebSocket接続に独立した状態を持ち，送受信とキャンセルの順序は維持する．
+- `renderer/avatar.js`：`applyViewCommand` と `applyReceiveProgress` に同期処理を分離．命令形式と戻り値は維持する．
+- `ui/window_controls.py`：ネイティブ移動要求を共通化．Boardのフォールバックは維持する．
+
+### Shared speech and settings (v0.45.4)
+
+`audio/speech.py` provides HTTP WAV synthesis and cancellable PCM playback for calibration and Director cues. `network/openai_settings.py` validates OpenAI-compatible HTTP settings and lists models. Realtime streaming retains its separate lifecycle. `core/numbers.py` distinguishes coercing/clamping persisted preferences from strict numeric validation.

@@ -2,12 +2,11 @@
 from copy import deepcopy
 import json
 import threading
-import time
 from urllib.request import Request
-from PySide6.QtCore import Signal, QTimer
-from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QLineEdit,
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QLineEdit,
     QCheckBox,QComboBox,QSpinBox,QDoubleSpinBox,QPushButton,QLabel,QMessageBox,
-    QDialogButtonBox,QApplication,QScrollArea,QWidget)
+    QDialogButtonBox,QScrollArea,QWidget)
 from fusionvrm.core.config_store import DEFAULTS, validate_config, check_url, write_config, CONFIG
 from fusionvrm.network.backend_http import read_backend
 from fusionvrm.motion.motion_api import MOTION_API_URL

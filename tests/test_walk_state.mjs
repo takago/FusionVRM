@@ -10,7 +10,7 @@ test('floor bounds accept arbitrary non-grid coordinates',()=>{
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const src=readFileSync(new URL('../renderer/avatar.js',import.meta.url),'utf8');
-const funcs=src.slice(src.indexOf('function finishMotion('),src.indexOf('let emotional='));
+const funcs=src.slice(src.indexOf('function finishMotion('),src.indexOf('const facial='));
 for(const mode of [false,true])test('motion completion never starts walking: '+mode,()=>{
  let reports=[]; const c={walkMode:mode,motionNotify:true,motionId:"test",sampledPose:null,report:v=>reports.push(v),startWalk(){throw Error('automatic walk')}};
  runInNewContext(funcs+'finishMotion()',c); assert.equal(reports.length,1);assert.equal(reports[0].event,'motion_done');

@@ -93,7 +93,7 @@ class AIDirector(QObject):
                 cfg=director_config({'base_url':url.text(),'model':model.text(),'api_key':key.text(),'reasoning_effort':effort.currentText()})
                 tts_cfg={'base_url':tts_url.text().strip(),'model':tts_model.text().strip(),'voice':tts_voice.text().strip(),'api_key':tts_key.text().strip()}
                 if any(tts_cfg.values()):
-                    from fusionvrm.audio.calibration import validate_api
+                    from fusionvrm.network.openai_settings import validate_api
                     validate_api(tts_cfg,'tts')
                 old=self.window.config.get('director');old_tts=self.window.config.get('director_tts');self.window.config['director']=cfg;self.window.config['director_tts']=tts_cfg
                 try:write_config(CONFIG,self.window.config)

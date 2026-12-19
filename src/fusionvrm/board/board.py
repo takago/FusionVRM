@@ -5,7 +5,7 @@ import sys
 from fusionvrm.board.settings import board_settings
 from fusionvrm.board.appearance import DEFAULT_OPACITY, initial_appearance, scrollbar_script
 from fusionvrm.board.icons import vector_icon
-from fusionvrm.ui.window_controls import CornerGrip, position_grips
+from fusionvrm.ui.window_controls import CornerGrip, position_grips, request_native_move
 from fusionvrm.ui.x11_transient import publish_parent
 from collections import deque
 from PySide6.QtCore import Qt, QUrl, QTimer, QEvent, QRect, QSize
@@ -528,8 +528,7 @@ class MiniBrowser(QWidget):
             self.reset_position()
             return True
         if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton and (obj is self.handle or event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
-            handle = self.windowHandle()
-            if handle is not None and handle.startSystemMove():
+            if request_native_move(self):
                 return True
             self._drag_offset = event.globalPosition().toPoint() - self.pos()
             return True

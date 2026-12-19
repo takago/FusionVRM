@@ -1,5 +1,5 @@
 """Visual orbit preferences, independent of walk and camera tracking."""
-import math
+from fusionvrm.core.numbers import is_number_in_range
 
 
 def sway_options(raw=None):
@@ -7,7 +7,7 @@ def sway_options(raw=None):
 
     def number(key, default, low, high):
         value = data.get(key)
-        if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
+        if not is_number_in_range(value, low, high):
             return default
         return float(value)
 

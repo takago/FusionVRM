@@ -15,7 +15,7 @@ def test_fullscreen_geometry_and_mode_switch_preserve_window_and_panels():
     screen.geometry.return_value = (-1920, 0, 1920, 1080)
     calls = []
     handle = Mock(); handle.screen.return_value = object()
-    w = SimpleNamespace(desktop_stage=True, walk_mode=False, stage_screen=lambda:screen,
+    w = SimpleNamespace(desktop_stage=True, walk_mode=False, studio_user=False, stage_screen=lambda:screen,
         shape=Mock(), winId=lambda:42, windowHandle=lambda:handle,_tray_hidden=False,setWindowFlags=Mock(),
         setGeometry=lambda r:calls.append(('geometry',r)),
         showFullScreen=lambda:calls.append(('fullscreen',)),

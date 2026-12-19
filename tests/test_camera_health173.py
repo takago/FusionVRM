@@ -117,7 +117,7 @@ def test_no_vision_window():
     assert not (root/'vision/window.py').exists()
     main=(root/'ui/main.py').read_text()
     assert 'toggle_vision' not in main and 'カメラ・画像入力を表示' not in main
-    assert 'カメラデバイス' in main and 'self.media.import_files(paths)' in main
+    assert 'カメラデバイス' in (root/'ui/main_menu.py').read_text() and 'self.media.import_files(paths)' in main
 
 
 def test_camera_timer_stops_when_idle_and_restarts_when_selected(window):

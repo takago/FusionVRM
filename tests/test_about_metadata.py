@@ -19,7 +19,7 @@ def test_about_menu_shared_and_dialog_nonmodal():
     about = (ROOT / 'src/fusionvrm/ui/about_dialog.py').read_text()
     ast.parse(main)
     ast.parse(about)
-    assert "m.addAction('FusionVRMについて…',self.open_about)" in main
+    assert "m.addAction('FusionVRMについて…',self.open_about)" in (ROOT / "src/fusionvrm/ui/main_menu.py").read_text()
     assert 'self.populate_menu(self.traymenu,True)' in main
     assert 'self.setModal(False)' in about
     assert 'setOpenExternalLinks(True)' in about

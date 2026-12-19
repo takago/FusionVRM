@@ -23,4 +23,3 @@ export function samplePose(h, Vector3, seq, time){
   hipsOffset[0]=hipsOffset[2]=0;
   return {type:'pose',seq,time,rotations,positions,hipsOffset};
 }
-export function constraint(frame){return {rotations:frame.rotations,hipsOffset:frame.hipsOffset};}

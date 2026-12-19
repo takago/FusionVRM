@@ -1,6 +1,6 @@
 """Priority lane for explicit spoken motion requests; independent of speech epochs."""
 from fusionvrm.core.paths import temporary_motion_dir
-import json, queue, re, threading, time, tempfile
+import json, queue, re, threading, time
 from pathlib import Path
 from fusionvrm.motion.autonomous import request_json, decision_duration
 from fusionvrm.core.config_store import motion_config

@@ -1,5 +1,5 @@
 """One-shot acting cues, separate from interpolated scene state."""
-import math
+from fusionvrm.core.numbers import is_number_in_range
 from fusionvrm.core.head_message import validate_message
 
 
@@ -10,7 +10,7 @@ def validate_cues(raw, duration):
         try:
             if not isinstance(cue,dict) or set(cue)-{'at','message','speech','expression'} or 'at' not in cue or len(cue)<2:raise ValueError('Invalid cue fields')
             at=cue['at']
-            if type(at) not in (int,float) or not math.isfinite(at) or not 0<=at<=duration:raise ValueError('Invalid cue time')
+            if not is_number_in_range(at,0,duration):raise ValueError('Invalid cue time')
             if out and at<=out[-1]['at']:raise ValueError('Cue times must strictly increase')
             c={'at':float(at)}
             if 'message' in cue:
@@ -26,7 +26,7 @@ def validate_cues(raw, duration):
                 e=cue['expression']
                 if not isinstance(e,dict) or set(e)-{'name','intensity','duration'} or e.get('name') not in ('happy','angry','sad','relaxed','surprised','neutral'):raise ValueError('Invalid expression')
                 v=e.get('intensity',.7);d=e.get('duration',2.)
-                if type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=1 or type(d) not in (float,int) or not math.isfinite(d) or not .1<=d<=15:raise ValueError('Invalid expression range')
+                if not is_number_in_range(v,0,1) or not is_number_in_range(d,.1,15):raise ValueError('Invalid expression range')
                 c['expression']={'name':e['name'],'intensity':float(v),'duration':float(d)}
             out.append(c)
         except ValueError as e:raise ValueError(f'Invalid cue index {i}: {e}') from None

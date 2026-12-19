@@ -35,6 +35,12 @@ if ! command -v v4l2-ctl >/dev/null 2>&1; then
 fi
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+ime_status=0
+.venv/bin/python main.py --setup-ime || ime_status=$?
+if [[ "$ime_status" == 2 ]]; then exit 2; fi
+if [[ "$ime_status" != 0 ]]; then
+    echo 'IME自動調整を完了できませんでした．make run RUN_ARGS=--doctor で確認してください．' >&2
+fi
 if ! .venv/bin/voxlock download; then
     echo "VoxLockモデルの取得に失敗しました．後で .venv/bin/voxlock download を実行してください．" >&2
 fi

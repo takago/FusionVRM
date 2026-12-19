@@ -1,4 +1,3 @@
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QPlainTextEdit,QLabel,QDialogButtonBox,QScrollArea,QWidget,QComboBox,QDoubleSpinBox,QCheckBox
 from fusionvrm.character.touch_reactions import REGIONS,phrases,touch_settings
 
