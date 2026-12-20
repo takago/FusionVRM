@@ -31,10 +31,11 @@ class Outbox:
             # A local cancellation or text turn may overtake queued PCM, but never a preceding
             # protocol control (e.g. user item, commit, response.create).
             index=0
-            for i,item in enumerate(self.items):
-                if not self.is_audio(item):
-                    if item.get('type') in ('local.cancel_response','local.text_turn'):index=i
-                    break
+            if self.control_count:
+                for i,item in enumerate(self.items):
+                    if not self.is_audio(item):
+                        if item.get('type') in ('local.cancel_response','local.text_turn'):index=i
+                        break
             e=self.items[index]
             del self.items[index]
             if self.is_audio(e):self.audio_count-=1
@@ -42,6 +43,7 @@ class Outbox:
             return e
     def discard_audio(self):
         with self.lock:
+            if not self.audio_count:return
             self.items=deque(e for e in self.items if not self.is_audio(e))
             self.audio_count=0
     def diagnostics(self):

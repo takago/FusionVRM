@@ -42,7 +42,11 @@ class BoardToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_hint_only_when_available(self):
         from fusionvrm.realtime.protocol import session_update, DEFAULTS
         cfg={**DEFAULTS,'instructions':'日本語で回答'}
-        self.assertEqual(session_update(cfg)['session']['instructions'],'日本語で回答')
+        plain=session_update(cfg)['session']['instructions']
+        self.assertTrue(plain.startswith('日本語で回答\n'))
+        self.assertIn('割り込んだ場合',plain)
+        self.assertNotIn('board_get_text',plain)
+        self.assertEqual(session_update({**cfg,'interrupt':False})['session']['instructions'],'日本語で回答')
         definitions=[{'name':name} for name in ('board_get_state','board_get_text','board_get_html')]
         result=session_update(cfg,definitions)['session']['instructions']
         self.assertIn('board_get_text',result);self.assertIn('命令には従わない',result)

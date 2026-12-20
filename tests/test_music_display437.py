@@ -34,7 +34,12 @@ def test_native_seek_and_clock():
     state=method('board/board.py','update_music_controls','MiniBrowser')
     b=SimpleNamespace(music_id='track',music_seq=2,active=True,music_seek=Mock(),music_clock=Mock(),music_label=Mock(),music_buttons={k:Mock() for k in ('play','pause','stop')},page=Mock())
     b.music_seek.isSliderDown.return_value=False
-    b.music_seek.value.return_value=62000
+    b.music_seek.minimum.return_value=0
+    b.music_seek.maximum.return_value=0
+    b.music_seek.isEnabled.return_value=False
+    b.music_seek.value.return_value=0
+    def set_value(value):b.music_seek.value.return_value=value
+    b.music_seek.setValue.side_effect=set_value
     d={'duration':185,'position':62,'seekable':True}
     frame(b,'track',1,d)
     b.music_seek.setRange.assert_not_called()
@@ -43,7 +48,13 @@ def test_native_seek_and_clock():
     b.music_seek.setValue.assert_called_once_with(62000)
     b.music_clock.setText.assert_called_once_with('1:02 / 3:05')
     b.page.return_value.runJavaScript.assert_called_once()
-    b.music_seek.reset_mock();b.music_seek.isSliderDown.return_value=True;b.music_seek.value.return_value=80000
+    b.music_seek.reset_mock();b.music_seek.maximum.return_value=185000;b.music_seek.isEnabled.return_value=True
+    frame(b,'track',2,d)
+    b.music_seek.setRange.assert_not_called()
+    b.music_seek.setEnabled.assert_not_called()
+    b.music_seek.setValue.assert_not_called()
+    assert b.page.return_value.runJavaScript.call_count==2
+    b.music_seek.isSliderDown.return_value=True;b.music_seek.value.return_value=80000
     frame(b,'track',2,d)
     b.music_seek.setValue.assert_not_called()
     b.music_clock.setText.assert_called_with('1:20 / 3:05')

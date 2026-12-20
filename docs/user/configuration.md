@@ -1,6 +1,6 @@
 # 設定の保存とアップデート
 
-- `~/.config/fusionvrm/config.json`：LLM・STT・VRM-Motion-API・Realtime・キャラクター等の共通設定．GUIから編集可能です．
+- `~/.config/fusionvrm/config.json`：LLM・STT・VRM-Motion-Engine・Realtime・キャラクター等の共通設定．GUIから編集可能です．
 - 旧 `config.toml` は初回に統合され，元ファイルと移行前のバックアップ（`.pre-v0153.bak`）が残ります．以後，通常起動ではTOMLを読みません．同一項目は既存JSONを優先します．
 - `board.ini` は独立ボードプロセスのQt設定として維持します．旧 `text_motion.json` はアプリ本体の接続設定には使用しません．
 
@@ -12,7 +12,7 @@ STT・LLM・VRM-Motion-APIの設定例は [AIモーション](motion.md)，音�
 
 [READMEへ戻る](README.md)
 
-## キャラクター管理（v0.11.0）
+## キャラクター管理
 
 右クリックまたはトレイの「キャラクター」→「キャラクター管理…」で登録・編集・複製・削除できます．保存時に選択中のキャラクターへ切り替えます．VRMファイルを専用の `~/.local/share/fusionvrm/characters/` にコピーします．登録削除時にもVRMファイル自体は削除しません．音声IDは手入力で，空欄はサーバ既定値です．表示サイズ・表示範囲は操作時にキャラクターごとに保存します．位置・ボード・API接続・モーション生成設定は共通です．
 

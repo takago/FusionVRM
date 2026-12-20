@@ -27,3 +27,9 @@ test('default uses rAF; avatar selects mode before starting the scheduler',()=>{
     assert.match(source,/new DrawScheduler\(drawTick,drawingMode\).start\(\)/);
     assert.doesNotMatch(source,/requestAnimationFrame\(/);
 });
+
+test('rAF does not measure drawing duration or schedule a timer',()=>{
+ const q=[];let count=0;
+ const s=new DrawScheduler(()=>{count++;},'raf',{now:()=>assert.fail('clock is unused in rAF mode'),raf:f=>q.push(f),timer:()=>assert.fail('timer')});
+ s.start();q.shift()();q.shift()();assert.equal(count,2);assert.equal(q.length,1);
+});

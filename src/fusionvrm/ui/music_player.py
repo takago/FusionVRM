@@ -3,7 +3,6 @@ import html
 import json
 import threading
 from collections import deque
-from pathlib import Path
 from fusionvrm.media.music_display import display_options
 from PySide6.QtCore import QObject, QUrl
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
@@ -64,8 +63,7 @@ class MusicPlayer(QObject):
             from fusionvrm.media.music_analysis import analyze_pcm
             fmt=buffer.format()
             if not buffer.isValid():self.analysis={};return
-            if buffer.isValid():
-                self.analysis=analyze_pcm(bytes(buffer.constData() if hasattr(buffer,'constData') else buffer.data()),fmt.sampleFormat().name,fmt.channelCount(),fmt.sampleRate())
+            self.analysis=analyze_pcm(bytes(buffer.constData() if hasattr(buffer,'constData') else buffer.data()),fmt.sampleFormat().name,fmt.channelCount(),fmt.sampleRate())
         except (ValueError,TypeError,AttributeError,RuntimeError,BufferError):self.analysis={}
 
     def publish_frame(self):

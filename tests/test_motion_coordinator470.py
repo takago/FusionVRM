@@ -65,3 +65,18 @@ def test_ack_queue_retains_order_until_receipt():
     s.set_behavior({'mode':'autonomous','revision':1});n=s.behavior_state_seq
     s.set_behavior({'mode':'autonomous','revision':1});assert s.behavior_state_seq==n
     s.set_behavior({'mode':'autonomous','revision':2});assert s.behavior_state_seq==n+1
+
+
+def test_busy_reason_reuses_diagnostic_snapshot_and_skips_unneeded_checks():
+    a,c,_,state,_=fixture()
+    c.snapshot=Mock(return_value=state)
+    assert a.busy_reason(state)==''
+    c.snapshot.assert_not_called()
+    a.phase='loading'
+    assert a.state_message()['busy_reason']=='engine_loading'
+    a.phase='playing'
+    assert a.state_message()['busy_reason']=='engine_playback'
+    c.snapshot.assert_not_called()
+    a.phase='idle'
+    assert not a.state_message()['busy']
+    c.snapshot.assert_called_once()

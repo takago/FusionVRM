@@ -27,7 +27,13 @@ def test_chat_window_controls(monkeypatch,tmp_path):
     from fusionvrm.ui.text_input import TextInput
     app=QApplication.instance() or QApplication([])
     QSettings.setPath(QSettings.Format.NativeFormat,QSettings.Scope.UserScope,str(tmp_path))
+    from types import SimpleNamespace
+    # Character-only chat still constructs the Director controls.
+    director = SimpleNamespace(configure=lambda: None, stop=lambda: None,
+                               resume_camera=lambda: None,
+                               changed=SimpleNamespace(connect=lambda callback: None))
     class Owner(QWidget):
+        ai_director=director
         config={}
         realtime_dialog=None
         def cancel_realtime_response(self):pass

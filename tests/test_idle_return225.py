@@ -21,20 +21,17 @@ def test_http_pose_payload(tmp_path):
         c.update(pose_conditioning=True);c.generate('wave');assert 'initialPose' in json.loads(read.call_args.args[0].data)
 
 
-def test_explicit_waits_for_return_request(tmp_path):
-    c=TextMotion(tmp_path/'config.json',tmp_path/'motions');c.update(engine='ardy',timeout=2)
-    entered=threading.Event();release=threading.Event();errors=[];requests=[]
-    def read(req,**kw):
-        requests.append(json.loads(req.data)['input'])
-        if len(requests)==1:entered.set();assert release.wait(1)
-        return glb()
-    def gen(prompt,**kw):
-        try:c.generate(prompt,**kw)
-        except Exception as exc:errors.append(exc)
-    with patch('fusionvrm.motion.motion_api.read_backend',side_effect=read):
-        a=threading.Thread(target=gen,args=('return',),kwargs={'autonomous':True,'idle_return':True});a.start();assert entered.wait(1)
-        b=threading.Thread(target=gen,args=('user',));b.start();release.set();a.join(3);b.join(3)
-    assert not errors and requests==['return','user'] and not c.busy.locked()
+def test_http_generation_is_fail_fast_when_busy(tmp_path):
+    import pytest
+    c=TextMotion(tmp_path/'config.json',tmp_path/'motions')
+    with patch('fusionvrm.motion.motion_api.read_backend',return_value=glb()) as read:
+        with c.busy:
+            for autonomous in (False,True):
+                with pytest.raises(RuntimeError,match='already in progress'):
+                    c.generate('wave',autonomous=autonomous)
+        read.assert_not_called()
+        c.generate('wave')
+    assert not c.busy.locked()
 
 
 def test_completion_does_not_arm_legacy_return_timer():

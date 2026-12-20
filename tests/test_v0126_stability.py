@@ -44,3 +44,17 @@ class StabilityTests(unittest.TestCase):
         cfg={**DEFAULTS,'instructions':'test'}
         self.assertIn('背景を原則透明',session_update(cfg,[{'name':'board_show_html'}])['session']['instructions'])
         self.assertEqual(cfg['instructions'],'test')
+
+
+def test_audio_only_outbox_does_not_scan_pending_frames():
+    from unittest.mock import Mock
+    q=Outbox()
+    frames=[{'type':'input_audio_buffer.append','audio':n} for n in range(100)]
+    for frame in frames:q.put_nowait(frame)
+    q.is_audio=Mock(wraps=q.is_audio)
+    assert [q.get_nowait() for _ in frames]==frames
+    assert q.is_audio.call_count==len(frames)
+    q.put_nowait({'type':'response.create'})
+    items=q.items
+    q.discard_audio()
+    assert q.items is items and q.get_nowait()['type']=='response.create'

@@ -11,9 +11,9 @@ export class DrawScheduler {
         this.draw=draw;this.mode=drawMode(mode);this.now=now;
         this.raf=raf;this.timer=timer;this.started=false;
         this.callback=()=>{
-            const start=this.now();
+            const start=this.mode==='timer'?this.now():0;
             try{this.draw();}
-            finally{this.schedule(Math.max(1,1000/60-(this.now()-start)));}
+            finally{this.schedule(this.mode==='timer'?Math.max(1,1000/60-(this.now()-start)):undefined);}
         };
     }
     schedule(delay=1000/60) {

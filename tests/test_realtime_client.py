@@ -50,7 +50,11 @@ class TestRealtime(unittest.TestCase):
                 async with serve(handler,'127.0.0.1',0) as target:
                     port=target.sockets[0].getsockname()[1]
                     cfg={**DEFAULTS,'url':f'ws://127.0.0.1:{port}/v1/realtime','model':'test'}
-                    with patch.dict(os.environ,{'ws_proxy':f'http://127.0.0.1:{pp}'},clear=True):
+                    # Exercise environment discovery, independent of the host desktop's
+                    # GNOME ignore-hosts/mode and Qt's system proxy selection.
+                    with (patch.dict(os.environ,{'ws_proxy':f'http://127.0.0.1:{pp}'},clear=True),
+                          patch('fusionvrm.network.system_proxy._gnome_settings', return_value=None),
+                          patch('fusionvrm.network.system_proxy._qt_query', return_value=None)):
                         t=Transport(cfg,'secret-key',lambda *a:None,lambda *a:None)
                         with self.assertRaises(InvalidProxyStatus) as ctx:await asyncio.wait_for(t.connect(),5)
                         msg=connection_error(ctx.exception)

@@ -24,18 +24,34 @@ class PoseSession:
     def session_id(self, endpoint=None, key=None):
         if endpoint is not None and endpoint.rstrip('/')!=self.endpoint.rstrip('/'):return None
         if key is not None and key.strip()!=self.key:return None
-        with self.lock:return self.sid if time.monotonic()-self.ack_at<.75 and time.monotonic()-self.frame_at<.75 else None
+        with self.lock:
+            now=time.monotonic()
+            return self.sid if now-self.ack_at<.75 and now-self.frame_at<.75 else None
     def connected_id(self):
         """Connection identity is distinct from pose freshness."""
         with self.lock:return self.sid
     def latest_caption(self):
-        with self.lock:return {**self.caption,"received_age_seconds":round(time.monotonic()-self.caption_at,2)} if self.caption and self.sid and time.monotonic()-self.caption_at<30 else None
+        with self.lock:
+            if not self.caption or not self.sid:return None
+            age=time.monotonic()-self.caption_at
+            return {**self.caption,"received_age_seconds":round(age,2)} if age<30 else None
     def set_behavior(self, state):
         with self.lock:
             if self.behavior_state and self.behavior_state.get('revision')!=state.get('revision'):self.behavior_info=None
             if state==self.behavior_state:return
             self.behavior_state_seq+=1;self.behavior_state=dict(state)
         self.changed.set()
+    def outgoing_behavior(self, last_seq, sent_at, now):
+        """Snapshot only a changed state or a due heartbeat, plus pending ACKs."""
+        with self.lock:
+            seq = self.behavior_state_seq
+            state = self.behavior_state
+            if state and (seq != last_seq or now-sent_at > .4):
+                state = {**state, 'state_seq':seq}
+            else:
+                state = None
+            return state, tuple(self.behavior_acks.values()) if self.behavior_acks else ()
+
     def latest_behavior(self):
         with self.lock:
             info=self.behavior_info
@@ -76,7 +92,7 @@ class PoseSession:
                 with connect(url,additional_headers={'Authorization':'Bearer '+self.key},proxy=proxy,open_timeout=4,close_timeout=1,max_size=12*1024*1024) as ws:
                     send(ws,json.dumps({'type':'start','version':1,'recognize':self.recognize,'behavior_version':2}), 'handshake_send')
                     if diag:diag.network_phase('handshake_receive')
-                    ready=json.loads(ws.recv(timeout=5));sid=ready['session_id'];last=-1;last_state=None;sent_at=0.
+                    ready=json.loads(ws.recv(timeout=5));sid=ready['session_id'];last=-1;last_state_seq=None;sent_at=0.
                     if diag:diag.connected(sid);diag.network_phase('connected')
                     supported='behavior-v2' in ready.get('features',[]);ack_sent={}
                     with self.lock:self.behavior_supported=supported
@@ -94,11 +110,7 @@ class PoseSession:
                             send(ws,json.dumps(frame,separators=(',',':'),allow_nan=False),'pose_send');last=frame['seq']
                             if diag:diag.sent(last,time.monotonic()-started)
                         if self.recognize and supported:
-                            with self.lock:
-                                state=dict(self.behavior_state) if self.behavior_state else None
-                                if state is not None:state['state_seq']=self.behavior_state_seq
-                                acks=list(self.behavior_acks.values())
-                            heartbeat=state and (state!=last_state or time.monotonic()-sent_at>.4)
+                            state,acks=self.outgoing_behavior(last_state_seq,sent_at,time.monotonic())
                             # v2 terminal events precede the new idle/revision snapshot.
                             # Keep them until the server confirms receipt; retransmission
                             # is idempotent and cannot make an old motion finish twice.
@@ -106,8 +118,8 @@ class PoseSession:
                                 ident=ack['event_seq']
                                 if time.monotonic()-ack_sent.get(ident,-1e9)>=.4:
                                     send(ws,json.dumps(ack),'behavior_ack_send');ack_sent[ident]=time.monotonic()
-                            if heartbeat:
-                                send(ws,json.dumps(state),'state_send');last_state=state;sent_at=time.monotonic()
+                            if state is not None:
+                                send(ws,json.dumps(state),'state_send');last_state_seq=state['state_seq'];sent_at=time.monotonic()
                         # ACK/caption receive is nonblocking, independent of sampling.
                         while True:
                             try:event=json.loads(ws.recv(timeout=0))

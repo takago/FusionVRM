@@ -52,7 +52,9 @@ def search_motions(query='',limit=30,offset=0):
     words=query.casefold().split()
     for name,p in motion_files().items():
         info=motion_info(name,p)
-        if not all(w in (name+' '+str(info['description'])).casefold() for w in words):continue
+        if words:
+            searchable=(name+' '+str(info['description'])).casefold()
+            if not all(w in searchable for w in words):continue
         results.append(info)
     return {'total':len(results),'offset':offset,'motions':results[offset:offset+limit]}
 

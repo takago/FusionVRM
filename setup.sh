@@ -47,4 +47,4 @@ fi
 .venv/bin/python main.py --setup-voxlock "$VOX_DEVICE"
 bash tools/build_renderer.sh
 if [[ "$NO_VAD" == 0 ]]; then .venv/bin/python setup_vad.py; fi
-printf '\nセットアップ完了．以下で起動してください．\nsource .venv/bin/activate\npython main.py\n'
+printf '\nセットアップ完了．以下で起動してください．\nmake run\n'

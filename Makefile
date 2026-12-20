@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := setup
-.PHONY: all setup run build install uninstall test test-js test-python stage release help
+.PHONY: all setup run build install uninstall test test-js test-python stage release prepare-release help
 
 PYTHON = .venv/bin/python
 VERSION := $(strip $(shell cat VERSION))
@@ -51,6 +51,10 @@ stage:
 	git status
 	git diff --cached --stat
 
+# Build and stage without changing the installed application.
+prepare-release: build
+	$(MAKE) stage
+
 # Sequential even with make -j; never stage after a failed build/install.
 release: install
 	$(MAKE) stage
@@ -63,6 +67,7 @@ help:
 	  'make uninstall   : メニュー解除・pipx削除（設定・素材維持）' \
 	  'make test        : JS/Pythonテスト（pytestが必要）' \
 	  'make stage       : 成果物検査・Git登録・差分表示' \
+	  'make prepare-release : ビルド・Git登録（pipx導入・pushなし）' \
 	  'make release     : インストール・Git登録（pushしない）' \
 	  'make setup SETUP_ARGS="--cpu --no-vad"' \
 	  'make run RUN_ARGS="--no-monitor"'

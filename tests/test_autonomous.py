@@ -137,3 +137,13 @@ class TestAutonomous(unittest.TestCase):
             p.write_text('[autonomous]\nmotion_frequency="invalid"\n')
             with self.assertRaises(ValueError):read_config(p)
         self.assertEqual(len({motion_frequency_prompt(k) for k in ('low','normal','high')}),3)
+
+
+def test_motion_in_progress_uses_one_snapshot():
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from fusionvrm.motion.autonomous import Autonomous
+    a=Autonomous.__new__(Autonomous)
+    a.ctl=SimpleNamespace(snapshot=Mock(return_value={'motion':None,'motion_loading':'clip'}))
+    assert a.motion_in_progress()
+    a.ctl.snapshot.assert_called_once()

@@ -8,7 +8,7 @@ import wave
 from pathlib import Path
 import numpy as np
 from fusionvrm.core.paths import DATA_DIR
-from fusionvrm.audio.realtime_audio import Resampler, pcm, choose_format
+from fusionvrm.audio.realtime_audio import Resampler, pcm
 
 SAMPLE = DATA_DIR / 'voice' / 'enrollment.wav'
 
@@ -28,20 +28,6 @@ def save_sample(raw, path=SAMPLE):
         os.replace(name, path)
     finally:
         if os.path.exists(name): os.unlink(name)
-
-
-def record_sample(device, seconds=5):
-    import sounddevice as sd
-    rate, channels = choose_format(device, True, 'native')
-    with sd.RawInputStream(device=device, samplerate=rate, channels=channels, dtype='int16') as s:
-        chunks = []
-        for remaining in range(rate*seconds, 0, -max(1,rate//10)):
-            raw, overflow = s.read(min(remaining,max(1,rate//10)))
-            if overflow: raise RuntimeError('録音が途切れました．再登録してください．')
-            chunks.append(bytes(raw))
-    raw = b''.join(chunks)
-    x = np.frombuffer(raw, dtype='<i2').reshape(-1, channels).astype(np.float32).mean(axis=1)/32768
-    return Resampler(rate, 16000).process(x)
 
 
 # 24 kHz mono PCM16, one IPC message per 40 ms of input.

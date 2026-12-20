@@ -38,6 +38,13 @@ def test_release_order():
     assert 'git commit' not in output and 'git push' not in output
 
 
+@pytest.mark.skipif(not shutil.which('make'), reason='GNU Make unavailable')
+def test_prepare_release_does_not_install():
+    output = subprocess.check_output(['make', '-n', 'prepare-release'], cwd=ROOT, text=True)
+    assert output.index('./build.sh') < output.index('renderer_manifest.py --check') < output.index('git add -A')
+    assert 'pipx' not in output and 'git commit' not in output and 'git push' not in output
+
+
 def test_version_metadata_agree():
     import tomllib
     from fusionvrm import __version__

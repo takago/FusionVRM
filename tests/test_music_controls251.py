@@ -1,5 +1,6 @@
 """Exercise the real playback state machine and board IPC without native Qt."""
 import ast
+import builtins
 import json
 from collections import deque
 from pathlib import Path
@@ -33,13 +34,33 @@ def music(tmp_path):
     class PlayerFactory:
         MediaStatus = media.MediaStatus
         def __new__(cls, owner): return player
-    ns = dict(QObject=QObject, QMediaPlayer=PlayerFactory, QAudioOutput=lambda _: Mock(),
+    # This extracted class uses a Python QObject substitute. Its local imports
+    # must not construct native Qt children with that substitute as a parent.
+    timer, buffer_output = Mock(), Mock()
+    qt_core = SimpleNamespace(QTimer=Mock(return_value=timer))
+    qt_multimedia = SimpleNamespace(QAudioBufferOutput=Mock(return_value=buffer_output))
+    def fixture_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if level == 0 and name == 'PySide6.QtCore' and tuple(fromlist) == ('QTimer',):
+            return qt_core
+        if level == 0 and name == 'PySide6.QtMultimedia' and tuple(fromlist) == ('QAudioBufferOutput',):
+            return qt_multimedia
+        return builtins.__import__(name, globals, locals, fromlist, level)
+    # Restrict the replacement to this namespace; real Qt tests remain intact.
+    ns = dict(__builtins__={**vars(builtins), '__import__': fixture_import},
+              QObject=QObject, QMediaPlayer=PlayerFactory, QAudioOutput=lambda _: Mock(),
               QUrl=type('Url', (), {'fromLocalFile': staticmethod(str)}), html=html, json=json,
               Path=Path, threading=threading, deque=deque, display_options=display_options)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), ns)
     board, session = Mock(), Mock()
     owner = SimpleNamespace(board=board, ensure_board=lambda: board, ctl=Mock(), quitting=False, active_realtime=lambda:session)
     m = ns['MusicPlayer'](owner)
+    qt_core.QTimer.assert_called_once_with(m)
+    timer.setInterval.assert_called_once_with(50)
+    timer.timeout.connect.assert_called_once_with(m.publish_frame)
+    timer.start.assert_called_once_with()
+    qt_multimedia.QAudioBufferOutput.assert_called_once_with(m)
+    buffer_output.audioBufferReceived.connect.assert_called_once_with(m.audio_buffer)
+    player.setAudioBufferOutput.assert_called_once_with(buffer_output)
     path = tmp_path / 'music' / 'track1' / 'song.flac'; path.parent.mkdir(parents=True); path.touch()
     path.with_name('song.json').write_text(json.dumps({'title':'Test <song>', 'lyrics':'<script>hi</script>'}))
     m.enqueue({'id':'track1', 'result':str(path)})

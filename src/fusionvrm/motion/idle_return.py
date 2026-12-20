@@ -57,8 +57,8 @@ class MotionCoordinator:
         self.renderer_revision=None;self.renderer_control_revision=None;self.expected_control_revision=None
         self.invalidate()
 
-    def unavailable_reason(self):
-        c=self.ctl;s=c.snapshot();a=c.autonomous;tm=c.text_motion;rs=c.engine_renderer_state
+    def unavailable_reason(self, state=None):
+        c=self.ctl;s=c.snapshot() if state is None else state;a=c.autonomous;tm=c.text_motion;rs=c.engine_renderer_state
         if self.mode()=='off' or not s.get('ready') or not s.get('model'):return 'inactive'
         if c.direct_control:return 'direct_control'
         if s.get('motion_loading'):return 'motion_loading'
@@ -104,10 +104,14 @@ class MotionCoordinator:
         if renderer_id is not None and (not self.active or renderer_id!=self.active.get('renderer_id')):return False
         return self.finish('finished' if reason=='finished' else 'stopped',boundary)
 
+    def busy_reason(self, state=None):
+        # The wire state and diagnostics share the same ownership priority.
+        if self.phase=='loading' or self.future is not None:return 'engine_loading'
+        if self.phase=='playing':return 'engine_playback'
+        return self.unavailable_reason(state)
+
     def state_message(self):
-        reason=self.unavailable_reason()
-        if self.phase=='loading' or self.future is not None:reason='engine_loading'
-        elif self.phase=='playing':reason='engine_playback'
+        reason=self.busy_reason()
         return {'type':'behavior_state','mode':self.mode(),'policy':self.cfg.get('behavior_policy',''),
                 'revision':self.seq,'playing_id':self.active['id'] if self.active and self.phase=='playing' and self.active['revision']==self.seq else None,
                 'loading_id':self.active['id'] if self.active and self.phase=='loading' and self.active['revision']==self.seq else None,

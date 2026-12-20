@@ -71,11 +71,10 @@ def test_stream_adapter(tmp_path,pose):
             server.shutdown();m.close()
 
 
-def test_no_stream_for_idle_return_or_independent(tmp_path):
+def test_no_stream_for_independent_motion(tmp_path):
     tm=TextMotion(root=tmp_path,connection=dict(engine='ardy',stream=True))
     tm.pose_provider=lambda: {'pose':{'test':True}}
     with patch('fusionvrm.motion.motion_api.read_backend',return_value=glb()) as read:
-        tm.generate('wave',initial_pose={'test':True},idle_return=True,playback=MotionStream(None))
         tm.generate(segments=[dict(text='wave',duration=2)],continuous=False,playback=MotionStream(None))
         assert 'initialPose' not in json.loads(read.call_args.args[0].data)
         assert all('stream' not in json.loads(c.args[0].data) for c in read.call_args_list)

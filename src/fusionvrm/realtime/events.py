@@ -52,8 +52,8 @@ class EventQueue:
         return e
 
     def _prune(self, now):
-        self.items[:] = [e for e in self.items if e.expires > now]
-        self.seen = {k:v for k,v in self.seen.items() if v > now}
+        if self.items:self.items[:] = [e for e in self.items if e.expires > now]
+        if self.seen:self.seen = {k:v for k,v in self.seen.items() if v > now}
 
     def snapshot(self):
         with self.lock:
@@ -90,12 +90,12 @@ class CompletionOutbox:
                 self.pending.remove(entry);continue
             old=entry['queue']
             if old is not None:
-                if not any(e.id==entry['ident'] for e in old.snapshot()):
+                old_event=next((e for e in old.snapshot() if e.id==entry['ident']),None)
+                if old_event is None:
                     self.pending.remove(entry);continue
                 if old is queue:continue
                 # Old transport stopped; remove its still-pending copy before handing over.
-                old_event=next((e for e in old.snapshot() if e.id==entry['ident']),None)
-                if old_event is None or not old.take(old_event):
+                if not old.take(old_event):
                     self.pending.remove(entry);continue
                 entry.update(queue=None,ident=None)
             if queue is None:continue

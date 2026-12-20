@@ -134,7 +134,7 @@ def test_director_motion_diagnostics():
     from types import SimpleNamespace as S
     from fusionvrm.studio.motion_status import motion_blocker,motion_progress
     cfg={'enabled':True,'pose_stream':True,'pose_recognition':False}
-    a=S(cfg=cfg,active=None,available=lambda:True)
+    a=S(cfg=cfg,active=None,unavailable_reason=lambda:'')
     p=S(recognize=True,session_id=lambda:'sid',behavior_supported=True,latest_behavior=lambda:{'stage':'generation'})
     ctl=S(idle_return=a,direct_control=False,pose_session=p,music_playback=False,local_lipsync=False,autonomous=None)
     assert '連続動作認識' in motion_blocker(ctl,'autonomous')

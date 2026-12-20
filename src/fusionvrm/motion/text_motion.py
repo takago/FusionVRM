@@ -38,7 +38,6 @@ class TextMotion:
         self.pose_conditioning = None
         self.stream_submit = None
         self.priority_callback = None
-        self.return_inflight = False
         if self.connection is not None:
             self.config = {**DEFAULTS, **self.connection}
         self.config.pop('mode',None)
@@ -70,7 +69,7 @@ class TextMotion:
         with self.lock:self.priority_count=max(0,self.priority_count-1)
     def priority_pending(self):
         with self.lock:return self.priority_count>0
-    def generate(self,prompt="",duration=None,*,segments=None,continuous=True,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,idle_return=False,playback=None):
+    def generate(self,prompt="",duration=None,*,segments=None,continuous=True,override=None,api_key=None,save=True,preview_dir=None,autonomous=False,initial_pose=None,target_pose=None,playback=None):
         c=self.settings() if override is None else dict(override)
         self.validate(c)
         if not isinstance(prompt,str):raise ValueError('Invalid prompt')
@@ -82,18 +81,12 @@ class TextMotion:
             if duration is not None:raise ValueError('Specify duration per segment, not at the top level')
             prompt=prompt or ' → '.join(s['text'] for s in sequence)[:4000]
         if not 1<=len(prompt)<=4000: raise ValueError('Prompt must contain 1–4000 characters')
-        # An explicit request may wait for an in-flight idle HTTP request to finish.
-        # Do not queue ordinary autonomous requests or change existing busy semantics otherwise.
-        deadline=time.monotonic()+float(c['timeout'])
-        while True:
-            with self.lock:
-                if autonomous and self.priority_count:raise RuntimeError('Explicit motion pending')
-                if self.busy.acquire(blocking=False):
-                    self.return_inflight=idle_return
-                    break
-                if autonomous or not self.return_inflight or time.monotonic()>=deadline:
-                    raise RuntimeError('Motion generation already in progress')
-            time.sleep(.05)
+        # Engine recovery does not use this HTTP lane. Keep ordinary requests
+        # fail-fast and preserve explicit-request priority.
+        with self.lock:
+            if autonomous and self.priority_count:raise RuntimeError('Explicit motion pending')
+            if not self.busy.acquire(blocking=False):
+                raise RuntimeError('Motion generation already in progress')
         try:
             started=time.monotonic()
             payload = dict(model='ardy', input=prompt, response_format='vrma')
@@ -117,7 +110,7 @@ class TextMotion:
                 if not math.isfinite(duration) or duration <= 0:
                     raise ValueError('Invalid duration')
                 payload['duration'] = duration
-            live = playback is not None and c.get('stream') and continuous and not idle_return
+            live = playback is not None and c.get('stream') and continuous
             api = MotionAPI(c, self.api_key if api_key is None else api_key)
             data = api.generate(payload, playback if live else None)
             if len(data)>64*1024*1024: raise ValueError('Response too large')
@@ -151,7 +144,6 @@ class TextMotion:
             raise
         finally:
             with self.lock:
-                self.return_inflight=False
                 self.busy.release()
 
     def save_preview(self,result,filename,description):

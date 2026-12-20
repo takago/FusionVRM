@@ -32,7 +32,13 @@ def test_qt_chat_new_messages_and_streaming(monkeypatch,tmp_path):
     from fusionvrm.realtime.conversation_log import ConversationLog
     app=QApplication.instance() or QApplication([])
     QSettings.setPath(QSettings.Format.NativeFormat,QSettings.Scope.UserScope,str(tmp_path))
+    from types import SimpleNamespace
+    # Character-only chat still constructs the Director controls.
+    director = SimpleNamespace(configure=lambda: None, stop=lambda: None,
+                               resume_camera=lambda: None,
+                               changed=SimpleNamespace(connect=lambda callback: None))
     class Owner(QWidget):
+        ai_director=director
         config={};realtime_dialog=None
         def cancel_realtime_response(self):pass
     owner=Owner();chat=TextInput(owner);chat.resize(400,350);chat.show();chat.timer.stop()

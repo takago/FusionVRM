@@ -437,7 +437,8 @@ class Window(QWebEngineView):
             self.ctl.continuous_motion.cancel()
             # Stop a prior body's clip without resetting the current pose.
             self.ctl.manual_until=0.
-            if self.ctl.snapshot().get('motion') or self.ctl.snapshot().get('motion_loading'):
+            state=self.ctl.snapshot()
+            if state.get('motion') or state.get('motion_loading'):
                 self.ctl.submit('stop',director_transition=True)
             for dialog in (self.realtime_dialog,self.realtime_chat_test):
                 if dialog:dialog.hide()

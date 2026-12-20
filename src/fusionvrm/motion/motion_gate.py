@@ -18,9 +18,7 @@ def motion_gate(ctl, now=None):
     mode = adapter.mode()
     reason = ''
     if mode != 'off':
-        # Same priority as the behavior_state that IdleReturn sends to Engine.
-        reason = ('engine_loading' if adapter.future is not None else
-                  'engine_playback' if adapter.active else adapter.unavailable_reason())
+        reason = adapter.busy_reason(state)
         if not reason:
             if not session.session_id():
                 reason = 'pose_connection_wait'

@@ -178,3 +178,14 @@ def test_ffmpeg_vp9_and_audio(tmp_path):
     client.video_convert(p,o,{'gpu':False},threading.Event(),time.monotonic()+15)
     info=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_name,width,height','-of','json',str(o)]));assert [s['codec_name'] for s in info['streams']]==['vp9','opus'];assert info['streams'][0]['width']==64
     client.video_convert(o,tmp_path/'copy.webm',{'gpu':False},threading.Event(),time.monotonic()+15)
+
+
+def test_notice_transfer_reads_old_queue_once():
+    from unittest.mock import Mock
+    old=EventQueue();new=EventQueue();out=CompletionOutbox()
+    out.add({'message':'done','dedup_key':'transfer'})
+    out.flush(old)
+    old.snapshot=Mock(wraps=old.snapshot)
+    out.flush(new)
+    old.snapshot.assert_called_once()
+    assert old.peek() is None and new.peek().message=='done'

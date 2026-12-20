@@ -624,7 +624,9 @@ class Transport:
                 if e.get('type')=='conversation.item.truncate' and e.get('item_id') in touch_items:continue
                 if e.get('type')=='local.touch_reaction':
                     # Optional low-priority reaction. Drop, never queue until later.
-                    if self.cfg.get('text_test') or not self.cfg.get('interrupt') or not input_state.ready or activity.user_busy or time.monotonic()-activity.quiet_since<.7 or response_state.current_response or response_state.continuation_requested or (tool_batch.task and not tool_batch.task.done()) or (camera_state.turn_task and not camera_state.turn_task.done()) or camera_tasks or (camera_state.cleanup_task and not camera_state.cleanup_task.done()) or (self.notifications and self.notifications.peek()) or (self.music_playing and self.music_playing()) or not self.playback_state or self.playback_state()[0] or not self.playback_state()[1] or self.out.diagnostics()['control'] or time.monotonic()>e.get('expires',0):continue
+                    if self.cfg.get('text_test') or not self.cfg.get('interrupt') or not input_state.ready or activity.user_busy or time.monotonic()-activity.quiet_since<.7 or response_state.current_response or response_state.continuation_requested or (tool_batch.task and not tool_batch.task.done()) or (camera_state.turn_task and not camera_state.turn_task.done()) or camera_tasks or (camera_state.cleanup_task and not camera_state.cleanup_task.done()) or (self.notifications and self.notifications.peek()) or (self.music_playing and self.music_playing()) or not self.playback_state:continue
+                    playing,ui_ready=self.playback_state()
+                    if playing or not ui_ready or self.out.diagnostics()['control'] or time.monotonic()>e.get('expires',0):continue
                     from fusionvrm.character.touch_reactions import reaction_request
                     request=reaction_request(e,self.cfg['instructions'])
                     if not request:continue

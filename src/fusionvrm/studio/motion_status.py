@@ -43,8 +43,9 @@ def motion_progress(ctl, adapter):
         return 'Engineエラー：'+str(info.get('detail',''))[:160]
     if info and info.get('stage'):
         return behavior_label(info,ctl)
-    if not adapter.available():
-        return '動作可能になるまで待機中（'+reason_label(adapter.unavailable_reason(),ctl)+'）'
+    reason=adapter.unavailable_reason()
+    if reason:
+        return '動作可能になるまで待機中（'+reason_label(reason,ctl)+'）'
     return 'Engineへの指示設定済み・応答待ち'
 
 

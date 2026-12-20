@@ -448,8 +448,13 @@ class MiniBrowser(QWidget):
     def update_music_frame(self,ident,seq,data):
         if (ident,seq)!=(self.music_id,self.music_seq) or not self.active:return
         duration=max(0,min(3600000,int(data['duration']*1000)))
-        self.music_seek.setRange(0,duration);self.music_seek.setEnabled(duration>0 and data.get('seekable',False))
-        if not self.music_seek.isSliderDown():self.music_seek.setValue(max(0,min(duration,int(data['position']*1000))))
+        seek=self.music_seek
+        if seek.minimum()!=0 or seek.maximum()!=duration:seek.setRange(0,duration)
+        enabled=bool(duration>0 and data.get('seekable',False))
+        if seek.isEnabled()!=enabled:seek.setEnabled(enabled)
+        if not seek.isSliderDown():
+            position=max(0,min(duration,int(data['position']*1000)))
+            if seek.value()!=position:seek.setValue(position)
         def fmt(ms):
             seconds=max(0,int(ms)//1000)
             return f'{seconds//60}:{seconds%60:02d}'

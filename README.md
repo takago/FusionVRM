@@ -6,34 +6,32 @@
 
 **An interactive AI studio for VRM characters.**
 
-Talk to a 3D character, generate natural motion, and direct entire scenes with everyday language. FusionVRM brings together real-time AI conversation, MotionAI, generative media, and an AI Director in a Linux desktop application.
+Talk to a 3D character, generate natural motion, and direct scenes in everyday language. FusionVRM is the Linux desktop application of the [MotionAI](https://github.com/takago/MotionAI) ecosystem. AI inference runs on separately configured services.
 
-[日本語](README.ja.md) · [Quick start](#quick-start) · [User guides (Japanese)](docs/user/README.md) · [MotionAI](https://github.com/takago/MotionAI)
+[日本語](README.ja.md) · [Quick start](#quick-start) · [User guides](docs/user/README.md)
 
 ## Demo
 
 [![AI Director demo](https://img.youtube.com/vi/RtXeNgq0a3Y/mqdefault.jpg)](https://www.youtube.com/watch?v=RtXeNgq0a3Y&t=60s)
 
-**AI Director — a haunted scene created on the fly.** The instruction was: “Create an eerie space filled with drifting ghosts. Have the character keep walking cautiously, then become startled and fall into a seated position after 30 seconds.”
-
-The LLM generates the scene and performance instructions at runtime. The first ~60 seconds of the recording are spent waiting for inference. [Watch the performance](https://www.youtube.com/watch?v=RtXeNgq0a3Y&t=60s) · [Watch from the beginning](https://www.youtube.com/watch?v=RtXeNgq0a3Y) · [Earlier FusionVRM demo](https://www.youtube.com/watch?v=Lx7I9qF3LtU)
+AI Director creates a haunted scene and directs the character at runtime. [Watch from the beginning](https://www.youtube.com/watch?v=RtXeNgq0a3Y) (the first minute is inference) · [Earlier demo](https://www.youtube.com/watch?v=Lx7I9qF3LtU).
 
 ## Features
 
-- **AI conversation:** voice and text chat, lip sync, character profiles and optional camera input.
-- **AI Director:** generate backgrounds, glowing floors, lights, SVG particles, camera animation and timed performance cues from natural language. Generate scene tracks separately with live progress and targeted retries. Save and reuse scenes.
-- **MotionAI:** generate and recognize motion, stream continuous animation and direct autonomous behavior through VRM-Motion-Engine. Play local VRMA files as well.
-- **Studio Mode:** move the character, adjust the camera, and control motion using text, voice or video with compatible backends.
-- **Generative media:** create images, videos and music asynchronously; display them on interactive Boards. Music Boards support lyrics and AI-generated audio-reactive visuals.
-- **Open integration:** OpenAI-compatible APIs, external MCP tools, and a local MCP server for controlling FusionVRM.
+- **AI conversation:** real-time voice and text, lip sync, character profiles and optional camera input.
+- **MotionAI:** generated and recognized motion, continuous generation, autonomous behavior and standing recovery via VRM-Motion-Engine; local VRMA playback.
+- **Studio Mode:** character movement, camera control and manual motion generation from text, voice or video.
+- **AI Director:** natural-language scenes with lighting, floors, backgrounds, particles, camera work, timed speech and performance; save and reuse scenes, including music-associated scenes.
+- **Generative media and Boards:** asynchronous image, video and music generation, interactive Boards, lyrics and audio-reactive visuals.
+- **Open integration:** OpenAI-compatible APIs, external MCP tools and a local MCP control server.
 
-AI Director and autonomous motion are experimental. Generated scenes and performances depend on the connected models and services; exact motion timing is not guaranteed.
+AI Director and autonomous motion are experimental; quality and timing depend on the connected services.
 
 ## Quick start
 
-**Requirements:** Linux/X11 (Linux Mint or Ubuntu), Python 3.11+ (3.12 recommended), a working OpenGL environment and your own `.vrm` model. No AI server is required for basic avatar display and local VRMA playback. AI inference runs on separately configured services.
+Linux/X11 (Mint or Ubuntu), Python 3.11+ (3.12 recommended), OpenGL and a user-provided VRM model are required. Basic avatar display and local VRMA playback do not require AI servers.
 
-### Install
+Install OS dependencies (see [installation guide](docs/user/installation.md) for optional audio/video packages):
 
 ```bash
 sudo apt update
@@ -43,7 +41,7 @@ sudo apt install -y pipx git python3-venv pulseaudio-utils \
 pipx ensurepath
 ```
 
-Open a new terminal, then install from the repository with its prebuilt renderer:
+Open a new terminal. The published repository includes the built renderer; Node.js is not needed for this installation.
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
@@ -53,44 +51,37 @@ fusionvrm --install-desktop
 fusionvrm --no-monitor
 ```
 
-Select your VRM file when prompted. Right-click the avatar or tray icon for settings. Drag the avatar to move it and use the mouse wheel to resize it. Click the chat icon to open the chat window. For voice setup, optional VoxLock speaker extraction, updates and migration, see the [installation guide](docs/user/installation.md).
+Select your VRM file. Right-click the avatar or tray icon for settings; drag the avatar to move it, scroll to resize, and use the chat icon to open the conversation window. For migration from an older installation, see the installation guide **before** initializing.
 
-### Connect AI services
+## Connect AI services
 
-Configure only the services needed for the features you want to use.
+Configure only the features you need.
 
 | Feature | Service | Guide |
 |---|---|---|
-| Voice and text conversation | OpenAI-compatible Realtime API | [Realtime](docs/user/realtime.md) |
+| Conversation | OpenAI-compatible Realtime API | [Realtime](docs/user/realtime.md) |
 | AI Director | OpenAI-compatible Chat Completions API | [AI Director](docs/user/ai-director.md) |
-| Generated and autonomous motion | [VRM-Motion-Engine](https://github.com/takago/VRM-Motion-Engine) | [Motion](docs/user/motion.md) |
-| Director dialogue / voice cues | OpenAI-compatible TTS (PCM16 WAV) | [AI Director](docs/user/ai-director.md) |
-| Image and video generation | OpenAI-compatible Images / Videos APIs | [Media](docs/user/media.md) |
-| Music and external tools | Compatible MCP servers | [MCP and music](docs/user/media.md) |
+| Motion | [VRM-Motion-Engine](https://github.com/takago/VRM-Motion-Engine) | [Motion](docs/user/motion.md) |
+| Director speech | OpenAI-compatible TTS (PCM16 WAV) | [AI Director](docs/user/ai-director.md) |
+| Images and videos | OpenAI-compatible Images / Videos APIs | [Media](docs/user/media.md) |
+| Music and tools | Compatible MCP servers | [MCP](docs/user/mcp.md), [Media](docs/user/media.md) |
 
-[OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) can provide a unified API entry point. It is optional when compatible services are available directly.
+For autonomous motion and standing recovery, use a behavior-v2 Engine (v0.16.0 or a compatible newer release), and enable pose streaming and continuous recognition. Pose stream version 1 is still used. [OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) is optional; compatible services can be used directly.
 
-### Try AI Director
+## Try AI Director
 
-1. Open the chat window and click the profile area at the top left to switch to **AI Director**.
-2. Open its settings and enter the Chat Completions base URL (ending in `/v1`), model and API key.
-3. Try a preset or enter a request, e.g. “Create a glowing blue floor and let golden stars drift around the character.”
-4. To direct body motion, configure VRM-Motion-Engine with continuous pose streaming, recognition and autonomous motion support. Use Agent control in Studio Mode.
+Open the chat window, switch the profile at the top left to AI Director, and configure its Chat Completions URL (ending in `/v1`), model and API key. Try “Create a glowing blue floor and let golden stars drift around the character.” For body motion, configure the Engine as above and select Agent control in Studio Mode. See the [AI Director guide](docs/user/ai-director.md).
 
-See the [AI Director guide](docs/user/ai-director.md) for motion, speech, timelines and user controls.
+## Update and develop
 
-## Documentation
+For a pipx installation, quit FusionVRM before updating:
 
-| Using FusionVRM | Developing FusionVRM |
-|---|---|
-| [User guide index](docs/user/README.md) | [Developer guide index](docs/development/README.md) |
-| [Installation and updates](docs/user/installation.md) | [Build from source](docs/development/setup.md) |
-| [Studio and motion controls](docs/studio-mode.md) | [Architecture](docs/development/architecture.md) |
-| [AI Director](docs/user/ai-director.md) | [Tests and release](docs/development/release.md) |
-| [Boards and generated media](docs/user/media.md) | [Development and release history](CHANGELOG.md) |
-| [Troubleshooting](docs/user/troubleshooting.md) | [Third-party notices](THIRD_PARTY_NOTICES.md) |
+```bash
+pipx upgrade fusionvrm
+fusionvrm --setup-ime
+```
 
-For development, install Python, Node.js 22/npm, GNU Make and the OS dependencies above, then:
+For source development (Python, Node.js 22/npm, GNU Make and OS dependencies):
 
 ```bash
 git clone https://github.com/takago/FusionVRM.git
@@ -99,17 +90,25 @@ make
 make run
 ```
 
-Source-only archives require this build step. `make` and `make install` automatically check Fcitx5 integration. `make install` installs with pipx and registers the Linux application menu; `make uninstall` removes both while preserving user data. `make release` installs and stages the distributable files; it does not commit or push. See [IME troubleshooting](docs/user/troubleshooting.md#fcitx5で日本語入力できない) if Japanese input fails.
+`make` builds the renderer automatically. See [development setup](docs/development/setup.md) and [release workflow](docs/development/release.md). User settings and assets are stored separately from the checkout.
+
+## Documentation
+
+| User guides | Developer guides |
+|---|---|
+| [Installation, updates and migration](docs/user/installation.md) | [Development setup](docs/development/setup.md) |
+| [Basic operation and settings](docs/user/guide.md) | [Architecture](docs/development/architecture.md) |
+| [Studio Mode](docs/studio-mode.md) | [Tests and releases](docs/development/release.md) |
+| [AI Director](docs/user/ai-director.md) | [Motion diagnostics](docs/development/draw-mode-diagnostics.md) |
+| [Boards and media](docs/user/media.md) | [Changelog](CHANGELOG.md) |
+| [Troubleshooting](docs/user/troubleshooting.md) | [All developer guides](docs/development/README.md) |
 
 ## Related projects
 
-- [MotionAI](https://github.com/takago/MotionAI) — platform for naturally moving 3D characters.
-- [VRM-Motion-Engine](https://github.com/takago/VRM-Motion-Engine) — motion generation, recognition and autonomous behavior.
-- [OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) — unified AI API gateway.
-- [ChronoIris365](https://github.com/takago/chronoIris365) — continuous visual recognition and timeline records.
+[MotionAI](https://github.com/takago/MotionAI) · [VRM-Motion-Engine](https://github.com/takago/VRM-Motion-Engine) · [OpenAI-Compat-Gateway](https://github.com/takago/OpenAI-Compat-Gateway) · [ChronoIris365](https://github.com/takago/chronoIris365).
 
 ## License and acknowledgments
 
-FusionVRM is developed by TAKAGO_LAB and licensed under the [MIT License](LICENSE). Third-party libraries, models and assets retain their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). VRM avatars are not bundled.
+Developed by TAKAGO_LAB under the [MIT License](LICENSE). Third-party libraries, models and assets retain their own terms; see [third-party notices](THIRD_PARTY_NOTICES.md). VRM avatars are not bundled.
 
-Thanks to the developers of [Three.js](https://github.com/mrdoob/three.js), [three-vrm](https://github.com/pixiv/three-vrm), [three-procedural-locomotion](https://github.com/PabloMesquida/three-procedural-locomotion), [xpbd-body](https://github.com/opaopa6969/xpbd-body), [Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma), NVIDIA ARDY and the other open-source technologies used by this project.
+Thanks to the developers of [Three.js](https://github.com/mrdoob/three.js), [three-vrm](https://github.com/pixiv/three-vrm), [three-procedural-locomotion](https://github.com/PabloMesquida/three-procedural-locomotion), [xpbd-body](https://github.com/opaopa6969/xpbd-body), [Text-to-VRMA](https://github.com/Kirakun0328/text-to-vrma), NVIDIA ARDY and other open-source technologies.

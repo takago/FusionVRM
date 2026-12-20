@@ -1,12 +1,14 @@
 from types import SimpleNamespace as NS
 from threading import Lock, Event
 from fusionvrm.motion.motion_gate import motion_gate
+from fusionvrm.motion.idle_return import MotionCoordinator
 from fusionvrm.character.draw_mode import draw_mode
 
 
 def setup():
     state={'ready':True,'model':'avatar'}
-    adapter=NS(mode=lambda:'autonomous',active=None,future=None,unavailable_reason=lambda:'')
+    adapter=NS(mode=lambda:'autonomous',active=None,future=None,phase='idle',unavailable_reason=lambda state=None:'')
+    adapter.busy_reason=lambda state=None:MotionCoordinator.busy_reason(adapter,state)
     session=NS(enabled=True,thread=object(),stop=Event(),lock=Lock(),frame={},frame_at=10.,
                session_id=lambda:'id',behavior_supported=True,latest_behavior=lambda:{})
     ctl=NS(idle_return=adapter,pose_session=session,snapshot=lambda:state)
@@ -16,9 +18,9 @@ def setup():
 def test_gate_ready_ui_and_normal_playback():
     c,a,s,_=setup()
     assert motion_gate(c,10.)==dict(mode='autonomous',start_blocked=False,reason='',pose_stale=False)
-    a.unavailable_reason=lambda:'ui_busy'
+    a.unavailable_reason=lambda state=None:'ui_busy'
     assert motion_gate(c,10.)['reason']=='ui_busy'
-    a.active={'id':'clip'}
+    a.active={'id':'clip'};a.phase='playing'
     assert motion_gate(c,10.)['reason']=='engine_playback'
     assert not motion_gate(c,10.)['pose_stale']
     assert motion_gate(c,10.75)['pose_stale']

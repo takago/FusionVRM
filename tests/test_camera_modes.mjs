@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Object3D, PerspectiveCamera, Vector3} from 'three';
+import {Object3D, PerspectiveCamera, SkinnedMesh, Vector3} from 'three';
 import {CameraDirector} from '../renderer/camera_modes.js';
 
 function rig(eyes=true) {
-    const head = new Object3D(), bones = {head};
+    const scene = new Object3D(), head = new Object3D(), bones = {head};
+    scene.add(head);
+    const mesh = new SkinnedMesh();
     head.position.y = 1.5;
     if (eyes) for(const [name,x] of [['leftEye',.03],['rightEye',-.03]]) {
         const eye = bones[name] = new Object3D();
@@ -13,14 +15,16 @@ function rig(eyes=true) {
     }
     const director = new CameraDirector(), camera = new PerspectiveCamera();
     let count = 0;
-    director.bind({humanoid:{getRawBoneNode:name=>bones[name]},
-        firstPerson:{setup(){count++},firstPersonOnlyLayer:9,thirdPersonOnlyLayer:10}},1.7);
-    return {director,camera,head,count:()=>count};
+    director.bind({scene,humanoid:{getRawBoneNode:name=>bones[name]},
+        firstPerson:{setup(){count++;scene.add(mesh)},firstPersonOnlyLayer:9,thirdPersonOnlyLayer:10}},1.7);
+    return {director,camera,head,mesh,count:()=>count};
 }
 
 test('eye center, asymmetric viewport, visibility and repeated selection',()=>{
-    const {director:d,camera:c,count} = rig();
+    const {director:d,camera:c,mesh,count} = rig();
+    assert.equal(mesh.frustumCulled,true);
     d.select('fps',c);
+    assert.equal(mesh.frustumCulled,false);
     d.firstPerson(c,.016,2000,1000,{x:1000,y:0,width:1000,height:1000});
     assert.ok(c.layers.isEnabled(9) && !c.layers.isEnabled(10));
     assert.ok(Math.abs(c.position.y-1.55)<1e-6);

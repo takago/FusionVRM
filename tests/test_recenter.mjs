@@ -6,14 +6,20 @@ import {Vector3} from 'three';
 import {HorizontalCameraFollow} from '../renderer/camera_follow.js';
 
 const source=readFileSync(new URL('../renderer/avatar.js',import.meta.url),'utf8');
-const fn=name=>source.slice(source.indexOf('function '+name+'('),source.indexOf('\nfunction ',source.indexOf('function '+name+'(')));
+const fn=name=>{
+    const start=source.indexOf('function '+name+'(');
+    assert.ok(start>=0, 'missing renderer function: '+name);
+    const next=source.slice(start+1).search(/\n(?:async )?function /);
+    assert.ok(next>=0, 'missing function boundary: '+name);
+    return source.slice(start,start+1+next);
+};
 const view=source.slice(source.indexOf('case \'view\':'),source.indexOf("case 'idle':",source.indexOf('case \'view\':')));
-const code=fn('stageRecenter')+'\n'+fn('horizontalAvatarPosition')+'\nswitch(c.op){'+view+'}';
+const code=fn('stageRecenter')+'\n'+fn('horizontalAvatarPosition')+'\n'+fn('applyViewCommand')+'\nswitch(c.op){'+view+'}';
 for(const walkMode of [false,true])for(const follow of [false,true]){
     test('center displaced avatar including VRMA hips, stage='+walkMode+', follow='+follow,()=>{
         const root=new Vector3(8,0,-4),hip=new Vector3(1,.9,2);
         const ctx={bridge:{stageAction:op=>assert.equal(op,"reset_projection")},c:{op:'view',walk_mode:walkMode,stage:true,anchor_x:640,anchor_y:360,recenter:true},
-            walkMode,frontEnabled:false,autoOrbit:false,desktopPadDirty:true,configurePerformance(){},setWalkMode(){},interruptStroll(){},
+            walkMode,frontEnabled:false,autoOrbit:false,desktopPadDirty:true,configurePerformance(){},layoutDirectorFade(){},setWalkMode(){},interruptStroll(){},
             avatarRoot:{position:root},motionHipRest:new Vector3(0,.9,0),
             vrm:{humanoid:{getNormalizedBoneNode:()=>({position:hip})}},
             cameraOrbitOffset:new Vector3(20,1,30),stageTarget:new Vector3(20,1,30),

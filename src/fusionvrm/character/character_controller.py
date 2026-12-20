@@ -95,7 +95,8 @@ class Controller(QObject):
         self.simulation_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.simulation_timer.setInterval(25)
         self.simulation_timer.timeout.connect(self.assist_simulation)
-        self.simulation_timer.start()
+        if self.pose_session.thread:
+            self.simulation_timer.start()
     def assist_simulation(self):
         if self.pose_session.thread and not self.pose_session.stop.is_set():
             self.simulation_pulse.poll(self.view_window,self.pose_session,self.snapshot().get('ready'))
@@ -254,8 +255,11 @@ class Controller(QObject):
         if c.get('autonomous') and (self.autonomous is None or not self.autonomous.enabled or (self.local_lipsync and not self.autonomous.realtime) or time.monotonic()<self.manual_until):
             if c.get('id'):self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'manual control priority'}))
             return
-        if c.get('autonomous') and 'auto_epoch' in c and (not self.autonomous.valid(c['auto_epoch'],c['auto_stamp']) or (c.get('op')=='motion' and (self.snapshot()['motion'] or self.snapshot().get('motion_loading')))):
-            self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'stale or busy'}));return
+        if c.get('autonomous') and 'auto_epoch' in c:
+            valid=self.autonomous.valid(c['auto_epoch'],c['auto_stamp'])
+            state=self.snapshot() if valid and c.get('op')=='motion' else {}
+            if not valid or state.get('motion') or state.get('motion_loading'):
+                self.report(json.dumps({'event':'result','id':c['id'],'ok':False,'error':'stale or busy'}));return
         if not self.snapshot()['ready']:
             self.report(json.dumps({'event':'result','id':c.get('id'),'ok':False,'error':'renderer not ready'})); return
         if c.get('op') in ('board_get_state','board_get_text','board_get_html','board_list','board_set_opacity','board_show_url','board_show_html','board_show','board_hide','board_show_media'):

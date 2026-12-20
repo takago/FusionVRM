@@ -10,7 +10,7 @@ sudo apt-get install -y pipx git python3-venv pulseaudio-utils libportaudio2 lib
 pipx ensurepath
 ```
 
-ビルド済みレンダラーが登録されたリポジトリからインストールします．必要に応じて端末を開き直してください．
+ビルド済みレンダラーが登録されたリポジトリからインストールします．通常のpipx導入にはNode.js/npmは不要です．必要に応じて端末を開き直してください．
 
 ```bash
 pipx install git+https://github.com/takago/FusionVRM.git
@@ -18,7 +18,7 @@ fusionvrm --setup-ime
 fusionvrm --setup-voxlock
 ```
 
-GPU環境の自動判定には `fusionvrm --setup-voxlock` を使用します．対応NVIDIA GPUがない場合はCPU版のままです．CUDAライブラリは専用venvに導入されます．`cpu` または `cuda` を引数に指定するとCPU固定またはCUDA構築必須にできます．VoxLockの設定は[音声対話ガイド](realtime.md)を参照してください．pipxのインストール自体は追加環境の構築を実行しません．
+音声分離を利用する場合のGPU環境の自動判定には `fusionvrm --setup-voxlock` を使用します．対応NVIDIA GPUがない場合はCPU版のままです．CUDAライブラリは専用venvに導入されます．`cpu` または `cuda` を引数に指定するとCPU固定またはCUDA構築必須にできます．VoxLockの設定は[音声対話ガイド](realtime.md)を参照してください．pipxのインストール自体は追加環境の構築を実行しません．
 
 ## Fcitx5の日本語入力
 
@@ -63,6 +63,7 @@ fusionvrm --install-desktop
 
 ## 更新・アンインストール
 
+FusionVRMを終了してから更新します．
 ```bash
 pipx upgrade fusionvrm
 fusionvrm --setup-ime
@@ -77,6 +78,8 @@ pipx uninstall fusionvrm
 ```
 
 設定と素材は維持されます．ソースの作業ディレクトリでは `make install` と `make uninstall` でメニュー登録・解除もまとめて実行できます．
+
+映像や動画変換には `sudo apt install ffmpeg`，カメラの対応モード取得には `sudo apt install v4l-utils` を必要に応じて実行してください．ソース開発時の手順は [開発環境](../development/setup.md) を参照してください．
 
 ## 保存先
 

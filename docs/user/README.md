@@ -5,7 +5,7 @@
 - [設定とキャラクタープロファイル](configuration.md)
 - [リアルタイム音声対話・Function Calling](realtime.md)
 - [ボード](board.md)
-- [画像・動画生成と非同期タスク](media.md)
+- [画像・動画・音楽生成と非同期タスク](media.md)
 - [カメラ撮影](vision.md)
 - [AIモーション](motion.md)
 - [Studio Mode](../studio-mode.md)
