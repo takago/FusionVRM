@@ -6,7 +6,7 @@ import {InputMaskRender} from '../renderer/input_mask_render.js';
 
 const src=readFileSync(new URL('../renderer/avatar.js',import.meta.url),'utf8');
 const extract=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b));
-const code=extract('function renderAvatar(){','function tick(');
+const code=extract('function renderAvatar(){','function simulationTick(');
 function setup(){
     const draws=[],scene={},camera={},destination={visible:true};
     let activeTarget=null,scissor=false,bodyOnly=false;

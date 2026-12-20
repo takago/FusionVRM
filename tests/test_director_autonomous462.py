@@ -32,7 +32,7 @@ def test_window_focus_and_popup_do_not_block_engine(director_visible):
     qt.activePopupWidget.return_value=object()
     assert gate(w,chat,'',False,None) # procedural stroll still blocked
     assert not c.engine_ui_busy and a.available()
-    assert gate(w,chat,'respond',False,None)
+    assert gate(w,chat,'respond',False,NS(transport=NS()))
     assert c.engine_ui_busy and a.unavailable_reason()=='ui_busy'
 
 
@@ -77,7 +77,7 @@ def test_chat_focus_does_not_block_idle_stroll(chat_visible,chat_active):
     assert not gate(w,chat,'',False,None)
     assert not c.engine_ui_busy and a.available()
     for phase,playing in [('respond',False),('listen',False),('recognize',False),('',True)]:
-        assert gate(w,chat,phase,playing,None)
+        assert gate(w,chat,phase,playing,NS(transport=NS()))
     state['motion']='manual VRMA';assert gate(w,chat,'',False,None)
     state['motion']=None
     state['motion_loading']=True;assert gate(w,chat,'',False,None)
@@ -87,3 +87,16 @@ def test_chat_focus_does_not_block_idle_stroll(chat_visible,chat_active):
     qt.activeModalWidget.return_value=object();assert gate(w,chat,'',False,None)
     qt.activeModalWidget.return_value=None
     assert not gate(w,chat,'',False,None)
+
+
+def test_disconnected_conversation_phase_cannot_hold_autonomous_motion():
+    a,c,_,_,_=fixture();gate,_=feedback_gate()
+    w=NS(ctl=c,isVisible=lambda:True,_tray_hidden=False,character_switching=False,quitting=False,studio_user=False,media=NS(has_active=lambda kind:False))
+    chat=NS(isVisible=lambda:False)
+    assert not gate(w,chat,'respond',False,None)
+    assert a.available() and c.engine_ui_reasons==[] and c.engine_ui_phase==''
+    assert gate(w,chat,'respond',False,NS(transport=NS()))
+    assert c.engine_ui_reasons==['conversation_busy'] and c.engine_ui_phase=='respond'
+    assert '会話処理中' in reason_label('ui_busy',c)
+    assert gate(w,chat,'',False,NS(transport=NS(notice_active=True)))
+    assert c.engine_ui_reasons==['notice_active'] and '通知処理中' in reason_label('ui_busy',c)

@@ -32,7 +32,7 @@ function mouseHarness(policy){
    stageRecenter:()=>log.push('reset'),cameraMove:null,lastMouseCamera:0};
  runInNewContext(source.slice(source.indexOf('let rightBody=false;'),source.indexOf('canvas.tabIndex'))+
    source.slice(source.indexOf("canvas.addEventListener('pointerdown'"),source.indexOf("window.addEventListener('blur',cancelDrag)"))+
-   source.slice(source.indexOf("canvas.addEventListener('wheel'"),source.lastIndexOf('timer.reset();')),c);
+   source.slice(source.indexOf("canvas.addEventListener('wheel'"),source.lastIndexOf('// Simulation is scheduled independently')),c);
  const send=(type,x,y,button=0,shiftKey=false)=>events[type]({type,button,buttons:button===1?4:button===2?2:1,shiftKey,pointerId:1,clientX:x,clientY:y,screenX:x,screenY:y,preventDefault(){}});
  return {log,send,wheel:()=>events.wheel({deltaY:-1,preventDefault(){}})};
 }

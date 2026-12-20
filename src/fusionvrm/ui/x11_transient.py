@@ -94,3 +94,48 @@ def publish_parent(child, parent, label):
         return False
     print(f'{label}: X11 parent hint failed (0x{child:x} -> 0x{parent:x})', flush=True, file=sys.stderr)
     return False
+
+
+def is_below_parent(child, parent):
+    """Read EWMH stacking order (bottom to top), or None if unavailable.
+
+    Use a separate short-lived X connection; do not subscribe to or change
+    root window events. A missing/unmanaged window is not evidence of hiding.
+    """
+    if not child or not parent or child == parent:
+        return None
+    try:
+        x = C.CDLL(ctypes.util.find_library('X11') or 'libX11.so.6')
+        P, W, I, L, U = C.c_void_p, C.c_ulong, C.c_int, C.c_long, C.c_ulong
+        def bind(name, args, result):
+            f = getattr(x, name)
+            f.argtypes, f.restype = args, result
+            return f
+        open_display = bind('XOpenDisplay', [C.c_char_p], P)
+        close = bind('XCloseDisplay', [P], I)
+        root = bind('XDefaultRootWindow', [P], W)
+        atom = bind('XInternAtom', [P, C.c_char_p, I], W)
+        get = bind('XGetWindowProperty', [P,W,W,L,L,I,W,C.POINTER(W),C.POINTER(I),C.POINTER(U),C.POINTER(U),C.POINTER(P)], I)
+        free = bind('XFree', [P], I)
+        display = open_display(None)
+        if not display:
+            return None
+        data = P()
+        try:
+            prop = atom(display, b'_NET_CLIENT_LIST_STACKING', 1)
+            if not prop:
+                return None
+            actual, fmt, count, remaining = W(), I(), U(), U()
+            status = get(display,root(display),prop,0,65536,0,33,C.byref(actual),C.byref(fmt),C.byref(count),C.byref(remaining),C.byref(data))
+            if status or actual.value != 33 or fmt.value != 32 or remaining.value or not data:
+                return None
+            # Xlib represents format-32 values as unsigned long, also on LP64.
+            order = list(C.cast(data,C.POINTER(W))[:count.value])
+            if child not in order or parent not in order:
+                return None
+            return order.index(child) < order.index(parent)
+        finally:
+            if data: free(data)
+            close(display)
+    except (OSError, AttributeError, ValueError):
+        return None

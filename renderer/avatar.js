@@ -1,3 +1,5 @@
+import {DrawScheduler,drawMode} from './draw_scheduler.js';
+import {SimulationClock} from './simulation_clock.js';
 import {DirectorFade} from './director_fade.js';
 import {FacialAnimation} from './facial_animation.js';
 import {StudioInputPolicy} from './studio_input_policy.js';
@@ -32,7 +34,13 @@ import {capturePose,restorePose,blendPose} from './pose_transition.js';
 import {CaptureInterpolation} from './capture_interpolation.js';
 import {captureRootBasis,applyCaptureRoot} from './capture_root_motion.js';
 import {fromNormalizedPose,classifyStanding} from './pose_constraints.js';
-let idleReturnRevision=0;
+const drawingMode=drawMode(new URLSearchParams(location.search).get("draw_mode"));
+let idleReturnRevision=0, controlRevision=null;
+let modelLoading=false;
+let lastMotionStart=null;
+const motionTerminals=[];
+const motionLoads=new Map();
+const motionBoundary=()=>({pose_seq:poseWireSeq,pose_time:performance.now()/1000});
 let poseWireFPS=0,poseWireAt=-Infinity,poseWireSeq=0,poseDiag=null;
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -223,7 +231,7 @@ function strollVisible(point){
     }return true;
 }
 function updateStroll(){
-    if(!stageSettings.stroll||!vrm||!desktopStage||document.hidden||strollBlocked||action||poseTransition||cameraMove||frameTransition||dragPointer!==null||touchPhysics.active||msg.textContent){interruptStroll();stageBar.stroll(stageSettings.stroll?'一時停止中':'OFF');return;}
+    if(!stageSettings.stroll||!vrm||!desktopStage||document.hidden||strollBlocked||action||poseTransition||cameraMove||frameTransition||dragPointer!==null||touchPhysics.active||modelLoading||loadingUserMotions.size||captureToken!==null){interruptStroll();stageBar.stroll(stageSettings.stroll?'一時停止中':'OFF');return;}
     if(strolling){const pos=horizontalAvatarPosition(),origin=strollSchedule.origin;if(time>strollDeadline||!strollVisible(pos)||(origin&&Math.hypot(pos.x-origin.x,pos.z-origin.z)>stageSettings.strollRadius+.25))interruptStroll();stageBar.stroll(strolling?'散歩中':'休憩中');return;}
     if(walker){strollSchedule.defer(time,3);stageBar.stroll('他の移動を優先');return;}
     // Never replace a fallen/sitting pose with walking; pose recovery wins.
@@ -281,7 +289,7 @@ function commitMotionPosition(){
 }
 function finishMotion(reason='finished'){
     streamBuffer=null;
-    if(motionNotify&&motionId){lastMotionDone={motion_id:motionId,reason};report({event:'motion_done',...lastMotionDone});}
+    if(motionNotify&&motionId){lastMotionDone={motion_id:motionId,reason,...motionBoundary()};motionTerminals.push(lastMotionDone);if(motionTerminals.length>16)motionTerminals.shift();report({event:'motion_done',...lastMotionDone});}
     motionNotify=false;motionId=null;sampledPose=null;
 }
 function setWalkMode(on){
@@ -371,7 +379,7 @@ const folderButton=shortcutButton('generated-folder','生成物フォルダを�
 const taskButton=document.createElement('button');taskButton.type='button';taskButton.id='media-tasks';taskButton.hidden=true;taskButton.title='作業・生成物を確認';taskButton.addEventListener('click',e=>{e.stopPropagation();bridge?.openMediaTasks();});
 function updateTasks(n){n=Number.isInteger(n)&&n>0?n:0;if(taskButton.hidden!==!n)taskButton.hidden=!n;const text=n?`作業中：${n}件`:'';if(taskButton.textContent!==text)taskButton.textContent=text;}
 receiveHUD.append(earButton,chatButton,cameraButton,boardButton,cancelButton,folderButton,taskButton);document.body.append(receiveHUD);let headTopOffset=.15;const headPoint=new THREE.Vector3(), headBase=new THREE.Vector3();
-const msg=document.getElementById('msg');const timer=new THREE.Timer();timer.connect(document);let time=0;
+const msg=document.getElementById('msg');let time=0;
 const framePacer=new FramePacer(),floorMasks=new FloorMaskCache(),metrics=new Metrics();
 let idleFPS=30,activeFPS=60,projectionKey='';
 function configurePerformance(p={}){
@@ -398,7 +406,15 @@ function horizontalAvatarPosition(){
     }
     return position;
 }
-function syncCameraFollow(){return cameraFollow.update(horizontalAvatarPosition(),cameraOrbitOffset,!walkMode&&stageSettings.follow&&!strolling);}
+function syncCameraFollow(){
+    const position=horizontalAvatarPosition();
+    // Engine root motion is visible on the desktop, rather than cancelled
+    // visually by centering the camera on every step. At a monitor edge the
+    // camera follows only the new delta, leaving the body pose untouched.
+    const engineTravel=!walkMode&&desktopStage&&enginePose&&!strolling;
+    const following=engineTravel?!strollVisible(position):!walkMode&&stageSettings.follow&&!strolling;
+    return cameraFollow.update(position,cameraOrbitOffset,following);
+}
 function avatarPivot(target){
     const pivot=avatarRoot.localToWorld(target.clone()),position=horizontalAvatarPosition();
     pivot.x+=position.x-avatarRoot.position.x;pivot.z+=position.z-avatarRoot.position.z;
@@ -509,12 +525,18 @@ function modelAspects(){
 resize();addEventListener('resize',resize);
 function report(data){bridge?.report(JSON.stringify(data));}
 function expr(name,v){const e=vrm?.expressionManager;if(e?.getExpression(name))e.setValue(name,v);}
-async function load(url){cameraTransition.clear();interruptStroll();strollSchedule.reset();cameraMove=null;const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}++motionGeneration;if(vrm){touchPhysics.reset();endWalk();mixer?.stopAllAction();avatarRoot.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}finishMotion('model_changed');cameraTransition.clear();vrm=next;lastMotionDone=null;vrm.scene.traverse(node=>{if(node.isSkinnedMesh)node.frustumCulled=false;});frontFollow.reset();stage.clearTrail();VRMUtils.rotateVRM0(vrm);cameraOrbitOffset.set(0,0,0);cameraFollow.reset();cameraSway=0;avatarRoot.position.set(0,0,0);avatarRoot.quaternion.identity();motionHipRest=null;avatarRoot.add(vrm.scene);stage.applyModel(vrm);if(walkMode)stageTarget.set(0,0,0);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;heldPose=null;motionExpressions.clear();idleAction=null;++idleGeneration;facial.resetExpressions();resetBodyPose();vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);
+async function loadModel(url){cameraTransition.clear();interruptStroll();strollSchedule.reset();cameraMove=null;const gen=++modelGeneration;++motionGeneration;msg.textContent='読み込み中…';const loader=new GLTFLoader();loader.register(p=>new VRMLoaderPlugin(p));const gltf=await loader.loadAsync(url);const next=gltf.userData.vrm;if(!next)throw Error('VRMモデルではありません');if(gen!==modelGeneration){VRMUtils.deepDispose(next.scene);return false;}++motionGeneration;if(vrm){touchPhysics.reset();endWalk();mixer?.stopAllAction();avatarRoot.remove(vrm.scene);VRMUtils.deepDispose(vrm.scene);}finishMotion('model_changed');cameraTransition.clear();vrm=next;lastMotionDone=null;lastMotionStart=null;motionTerminals.length=0;vrm.scene.traverse(node=>{if(node.isSkinnedMesh)node.frustumCulled=false;});frontFollow.reset();stage.clearTrail();VRMUtils.rotateVRM0(vrm);cameraOrbitOffset.set(0,0,0);cameraFollow.reset();cameraSway=0;avatarRoot.position.set(0,0,0);avatarRoot.quaternion.identity();motionHipRest=null;avatarRoot.add(vrm.scene);stage.applyModel(vrm);if(walkMode)stageTarget.set(0,0,0);if(vrm.lookAt){const proxy=new VRMLookAtQuaternionProxy(vrm.lookAt);proxy.name='VRMLookAtQuaternionProxy';vrm.scene.add(proxy);}mixer=new THREE.AnimationMixer(vrm.scene);action=null;poseTransition=null;heldPose=null;motionExpressions.clear();idleAction=null;++idleGeneration;facial.resetExpressions();resetBodyPose();vrm.update(0);vrm.scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(vrm.scene,true);bounds=box.clone();box.getCenter(center);frameHeight=Math.max(.5,box.max.y-box.min.y);
 director.bind(vrm,frameHeight);
 camera.layers.set(0);
 if(director.first){director.mode='free';switchCamera('fps');}
 const head=vrm.humanoid.getRawBoneNode('head');headTopOffset=head?Math.max(.04,box.max.y-head.getWorldPosition(headPoint).y):frameHeight*.1;framingBottom={};for(const name of ["hips","chest","head"]){const n=vrm.humanoid.getNormalizedBoneNode(name);if(n)framingBottom[name]=n.getWorldPosition(new THREE.Vector3()).y;}frameTransition=null;if(walkMode){stageDesktopOffset.set(0,0,0);stageRecenter();}else fit();msg.textContent='';prepareIdle();report({event:'loaded',expressions:Object.keys(vrm.expressionManager?.expressionMap||{}),frame_aspects:modelAspects()});return true;}
-function canIdleReturn(){return !!vrm&&!walker&&!action&&!poseTransition&&dragPointer===null&&!touchPhysics.active&&!msg.textContent;}
+let loadRequests=0;
+async function load(url){
+    ++loadRequests;modelLoading=true;
+    try{return await loadModel(url);}
+    finally{if(--loadRequests===0){modelLoading=false;msg.textContent='';}}
+}
+function canIdleReturn(){return !!vrm&&!modelLoading&&!walker&&!action&&!poseTransition&&dragPointer===null&&!touchPhysics.active&&captureToken===null&&!loadingUserMotions.size;}
 function currentBodyPose(includeLegacyPosture=false){
     if(!vrm)throw Error('モデル未ロード');
     const h=vrm.humanoid;
@@ -531,6 +553,7 @@ async function motion(url,loop,fade,speed=1,id,autonomous=false,returnRevision=n
     if(returnRevision!==null&&(returnRevision!==idleReturnRevision||!canIdleReturn()))return false;
     if(manualWalking||(autonomous&&(action||walker||poseTransition)))return false;
     const gen=++motionGeneration,model=vrm;
+    motionLoads.set(id,gen);
     let a;
     if(stream) {
         a=stream.queue.shift();
@@ -557,7 +580,7 @@ async function motion(url,loop,fade,speed=1,id,autonomous=false,returnRevision=n
     next.setEffectiveTimeScale(speed);next.clampWhenFinished=true;next.setEffectiveWeight(1).play();action=next;
     mixer.update(0);sampledPose=capturePose(vrm.humanoid);restorePose(from);
     beginPoseTransition(from,fade??.6);
-    report({event:'motion_started',motion_id:id});return true;
+    lastMotionStart={motion_id:id,...motionBoundary()};report({event:'motion_started',...lastMotionStart});return {motion_boundary:{pose_seq:lastMotionStart.pose_seq,pose_time:lastMotionStart.pose_time}};
 }
 // Determine the arm direction from the normalized skeleton instead of assuming
 // a fixed left/right X-axis convention. Evaluate against the normalized rest pose.
@@ -600,7 +623,7 @@ function applyViewCommand(c){
     if(c.recenter && vrm)stageRecenter();
     else fit();
 }
-async function command(c){switch(c.op){case 'receive_progress':applyReceiveProgress(c);break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':clearCapturePose();return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'pose_wire_config':poseWireFPS=Math.max(0,Math.min(60,Number(c.fps)||0));poseDiag=c.diagnostics?new PoseDiagnostics(performance.now()):null;if(poseDiag)window.__fusionvrmPoseProbe=()=>poseDiag.probe(performance.now(),{configured_fps:poseWireFPS,model:!!vrm,bridge:!!bridge});else delete window.__fusionvrmPoseProbe;break;
+async function command(c){switch(c.op){case 'receive_progress':applyReceiveProgress(c);break;case 'realtime_status':statusHUD.set(c.phase,c.elapsed);break;case 'foot_prompt':footPrompt.set(c.motion_id,c.text);break;case 'show_message':statusHUD.message(c.text,c.duration,c.style);break;case 'load':clearCapturePose();return await load(c.url);case 'get_body_pose':return currentBodyPose();case 'pose_wire_config':poseWireFPS=Math.max(0,Math.min(60,Number(c.fps)||0));poseDiag=c.diagnostics?new PoseDiagnostics(performance.now()):null;if(poseDiag)window.__fusionvrmPoseProbe=()=>poseDiag.probe(performance.now(),{configured_fps:poseWireFPS,model:!!vrm,bridge:!!bridge,draw_mode:drawingMode});else delete window.__fusionvrmPoseProbe;break;
 case 'get_current_pose':return snapshotPose(vrm?.humanoid);
 case 'director_resume_camera':studioInput.newScene();framePacer.invalidate();break;
 case 'director_manual_camera':studioInput.manualCamera();break;
@@ -634,13 +657,15 @@ case 'capture_pose':{
     }
     return true;
 }
-case 'invalidate_idle_return':++idleReturnRevision;break;case 'motion':{
+case 'cancel_motion_load':if(motionLoads.get(c.motion_id)===motionGeneration)++motionGeneration;break;
+case 'invalidate_idle_return':if(controlRevision===null||c.control_revision>=controlRevision){++idleReturnRevision;controlRevision=c.control_revision??null;}break;case 'motion':{
+    if(c.return_revision!=null&&(c.return_revision!==idleReturnRevision||!canIdleReturn()))return false;
     clearCapturePose();
     const stream=c.piece?new MotionBuffer(c.stream_id):null;
     stream?.append(c.piece);
     const loading={};if(c.return_revision==null)loadingUserMotions.add(loading);
     try{return await motion(c.url,c.loop,c.fade,c.speed,c.id,!!c.autonomous,c.return_revision??null,stream);}
-    finally{loadingUserMotions.delete(loading);}
+    finally{loadingUserMotions.delete(loading);motionLoads.delete(c.id);}
 }
 case 'stream_append':
 case 'stream_end':
@@ -661,12 +686,17 @@ function renderAvatar(){
     renderer.render(scene,camera);
 }
 function notifyFootstep(){bridge?.stageAction('footstep',String(stageSettings.footstepVolume));}
-function tick(now=performance.now()){requestAnimationFrame(tick);if(poseDiag){poseDiag.tick(now);poseDiag.phase="stage_input";}if(metrics.enabled)metrics.ticks++;timer.update(now);const dt=Math.min(timer.getDelta(),.05);time+=dt;updateStageInput(dt);updateCameraMove();updateStroll();
-if(poseDiag){poseDiag.phase="diagnostic_report";const sample=poseDiag.report(now,{visibility:document.visibilityState,focused:document.hasFocus(),model:!!vrm,configured_fps:poseWireFPS});if(sample)try{report({event:'pose_diagnostics',...sample});}catch(e){poseDiag.error('report',e);}}
+function simulationTick(now,dt){if(poseDiag){poseDiag.tick(now);poseDiag.phase="stage_input";}if(metrics.enabled)metrics.ticks++;time+=dt;updateStageInput(dt);updateCameraMove();updateStroll();
+if(poseDiag){poseDiag.phase="diagnostic_report";const sample=poseDiag.report(now,{visibility:document.visibilityState,focused:document.hasFocus(),model:!!vrm,configured_fps:poseWireFPS,draw_mode:drawingMode});if(sample)try{report({event:'pose_diagnostics',...sample});}catch(e){poseDiag.error('report',e);}}
 if(poseDiag)poseDiag.phase="simulation";
 updateAvatarSimulation(now,dt);
+if(poseDiag)poseDiag.phase="idle";
+}
+
+function drawTick(){
+const now=performance.now();
 if(poseDiag)poseDiag.phase="frame_pacing";
-// Keep VRM, animation, physics and audio timing at the original simulation rate.
+// Only rendering is paced here; the simulation clock is independent.
 const active=!!(cameraTransition.active||cameraMove||(walkMode&&stage.showDirector.plan)||captureInterpolation.active(now)||director.dynamic||walker||action||poseTransition||frameTransition||dragPointer!==null||hoverPoint||touchPhysics.active||facial.active||idleAction?.isRunning());
 if(!framePacer.due(now,active?activeFPS:idleFPS)){if(poseDiag)poseDiag.phase="idle";return;}
 if(poseDiag)poseDiag.phase="draw";
@@ -716,7 +746,7 @@ if(walker){try{if(walker.update(dt,walkMode&&stageSettings.footsteps&&stageSetti
 // Keep other bones, blink, facial expressions and lip sync independent.
 if(captureToken===null&&stageSettings.stroll&&stageSettings.strollLook&&!strollBlocked&&!walker&&!action&&!poseTransition&&!gazeHeld&&dragPointer===null&&!idleAction?.isRunning()){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head)head.rotateY(strollSchedule.look(time));}
 if(captureToken===null&&gazeHeld&&!walker){const head=vrm.humanoid.getNormalizedBoneNode('head');if(head){const f=1-Math.exp(-dt*12);for(let i=0;i<2;i++)gazeCurrent[i]+=(gaze[i]-gazeCurrent[i])*f;head.rotation.set(THREE.MathUtils.degToRad(gazeCurrent[1]),THREE.MathUtils.degToRad(gazeCurrent[0]),0,'YXZ');}}facial.update(time,dt,auto,animatedExpression,expr);let restorePhysics=null;try{restorePhysics=touchPhysics.update(vrm,camera,hoverPoint,studioInput.allows('touch',walkMode)&&captureToken===null&&!walker&&!action&&!poseTransition&&dragPointer===null&&!msg.textContent,dt,performance.now(),innerWidth,innerHeight,bodyHover);}catch(e){console.warn('touch physics:',e);statusHUD.message('マウス接触反応（揺れ）エラー（設定を切り替えて再試行）',3,'normal');}try{vrm.update(dt);}finally{restorePhysics?.();}
-if(poseWireFPS&&bridge&&now-poseWireAt>=1000/poseWireFPS){poseWireAt=now;let phase='sample';poseDiag?.attempt();try{const eligible=canIdleReturn(),frame=samplePose(vrm.humanoid,THREE.Vector3,++poseWireSeq,now/1000);poseDiag?.sample(now);phase='report';if(poseDiag)poseDiag.phase="pose_report";report({event:"pose_wire",eligible,revision:idleReturnRevision,motion_id:motionId,last_motion_done:lastMotionDone,frame});poseDiag?.wire();}catch(e){poseDiag?.error(phase,e);}}
+if(poseWireFPS&&bridge&&now-poseWireAt>=1000/poseWireFPS){poseWireAt=now;let phase='sample';poseDiag?.attempt();try{const eligible=canIdleReturn(),frame=samplePose(vrm.humanoid,THREE.Vector3,++poseWireSeq,now/1000);poseDiag?.sample(now);phase='report';if(poseDiag)poseDiag.phase="pose_report";report({event:"pose_wire",eligible,engine_owned:enginePose,revision:idleReturnRevision,control_revision:controlRevision,motion_id:motionId,last_motion_start:lastMotionStart,last_motion_done:lastMotionDone,motion_terminals:motionTerminals,frame});poseDiag?.wire();}catch(e){poseDiag?.error(phase,e);}}
 updateSimulationCamera(dt);
 }
 }
@@ -960,5 +990,14 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelDrag(
 
 canvas.addEventListener('auxclick',e=>{if(e.button===1)e.preventDefault();});
 canvas.addEventListener('wheel',e=>{if(!bridge)return;if(walkMode){e.preventDefault();if(!studioInput.allows('zoom'))return;studioInput.manualCamera();}lastMouseCamera=performance.now();interruptStroll();e.preventDefault();if(director.first){director.look(0,0,e.deltaY<0?4:-4);return;}if(walkMode){cameraMove=null;setStageZoom(THREE.MathUtils.clamp(stageZoom*(e.deltaY<0?1.1:1/1.1),.5,2));fit();}else bridge.wheel(e.deltaY<0?1.1:1/1.1,e.ctrlKey,e.shiftKey);},{passive:false});
-timer.reset();
-tick();
+// Simulation is scheduled independently of the compositor. The Qt pulse
+// uses the same clock when Chromium delays timers, never a second simulation.
+const simulationClock=new SimulationClock(simulationTick);
+function scheduleSimulation(){
+    const now=performance.now();
+    try{simulationClock.step(now);}
+    finally{setTimeout(scheduleSimulation,Math.max(0,1000/60-(performance.now()-simulationClock.last)));}
+}
+window.__fusionvrmSimulationPulse=()=>simulationClock.step(performance.now(),true);
+setTimeout(scheduleSimulation,1000/60);
+new DrawScheduler(drawTick,drawingMode).start();

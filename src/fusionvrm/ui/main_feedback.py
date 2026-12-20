@@ -39,13 +39,20 @@ def refresh_feedback(self):
     motion_state=self.ctl.snapshot()
     visible=self.isVisible() and not self._tray_hidden
     switching=self.character_switching or self.quitting
-    listening=phase in ('listen','recognize') or bool(session and getattr(session,'listening',False))
-    busy=phase in BUSY_PHASES or bool(session and getattr(session.transport,'notice_active',False))
+    # The last published display phase can outlive a disconnected session.
+    # Only a live session may use that phase to inhibit autonomous motion.
+    director_active=bool(getattr(self.ctl,'director_active',False))
+    motion_phase=phase if session is not None and not director_active else ''
+    listening=motion_phase in ('listen','recognize') or bool(session and not director_active and getattr(session,'listening',False))
     # Engine owns its playback exclusion. Modal dialogs and popups inhibit
     # procedural strolling; ordinary chat focus inhibits neither motion mode.
-    self.ctl.engine_ui_busy=bool(not visible or switching or getattr(self,'studio_user',False) or playing or listening or busy or self.media.has_active('motion'))
-    if getattr(getattr(self.ctl,'pose_session',None),'diagnostics',None):
-        self.ctl.engine_ui_reasons=[name for name,flag in (('hidden',not visible),('switching',switching),('studio_user',getattr(self,'studio_user',False)),('speaking',playing),('listening',listening),('conversation_busy',busy),('media_motion',self.media.has_active('motion'))) if flag]
+    self.ctl.engine_ui_reasons=[name for name,flag in (
+        ('hidden',not visible),('switching',switching),('studio_user',getattr(self,'studio_user',False)),
+        ('speaking',playing and not director_active),('listening',listening),('conversation_busy',motion_phase in BUSY_PHASES),
+        ('notice_active',bool(session and not director_active and getattr(session.transport,'notice_active',False))),
+        ('media_motion',self.media.has_active('motion') and not director_active)) if flag]
+    self.ctl.engine_ui_busy=bool(self.ctl.engine_ui_reasons)
+    self.ctl.engine_ui_phase=motion_phase
     stroll_blocked=self.ctl.engine_ui_busy or should_pause_stroll(
         dialog=bool(QApplication.activeModalWidget() or QApplication.activePopupWidget()),
         speaking=playing, motion=bool(motion_state.get('motion') or motion_state.get('motion_loading')),

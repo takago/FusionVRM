@@ -1,25 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
+import {SimulationClock} from '../renderer/simulation_clock.js';
 const source=readFileSync(new URL('../renderer/avatar.js',import.meta.url),'utf8');
-test('renderer updates Timer exactly once per simulation tick, before reading delta',()=>{
-    const init=source.slice(source.indexOf('const timer=new THREE.Timer()'),source.indexOf('let time=0;')+'let time=0;'.length);
-    const prefix=source.slice(source.indexOf('function tick(now='),source.indexOf('updateStageInput(dt);'));
-    const events=[], doc={};
-    let delta=.016;
-    class Timer {connect(d){assert.equal(d,doc);events.push('connect');} reset(){events.push('reset');} update(t){events.push(['update',t]);} getDelta(){events.push('delta');return delta;}}
-    const context={THREE:{Timer},document:doc,metrics:{enabled:false},requestAnimationFrame(){events.push('raf');},performance};
-    runInNewContext(init+'\n'+prefix+'return {dt,time};}\ntimer.reset();globalThis.step=tick;',context);
-    assert.deepEqual(events,['connect','reset']);
-    const first=context.step(100);
-    assert.equal(first.dt,.016);assert.equal(first.time,.016);
-    delta=2;
-    const second=context.step(2100);
-    assert.equal(second.dt,.05);assert.equal(second.time,.066);
-    assert.deepEqual(events,['connect','reset','raf',['update',100],'delta','raf',['update',2100],'delta']);
+
+test('simulation and drawing have independent schedulers',()=>{
+    const sim=source.slice(source.indexOf('function simulationTick('),source.indexOf('function drawTick('));
+    const draw=source.slice(source.indexOf('function drawTick('),source.indexOf('function updateAvatarSimulation('));
+    assert.match(sim,/updateAvatarSimulation\(now,dt\)/);
+    assert.doesNotMatch(sim,/requestAnimationFrame|renderStageFrame\(/);
+    assert.doesNotMatch(draw,/requestAnimationFrame\(/);
+    assert.match(source,/new DrawScheduler\(drawTick,drawingMode\).start\(\)/);
+    assert.match(draw,/renderStageFrame\(/);
+    assert.doesNotMatch(draw,/updateAvatarSimulation\(|simulationClock\.step/);
+    assert.match(source,/setTimeout\(scheduleSimulation/);
+    assert.match(source,/__fusionvrmSimulationPulse=\(\)=>simulationClock\.step/);
 });
 
-test('renderer has no secondary pose simulation watchdog',()=>{
-    assert.doesNotMatch(source,/fusionvrmPoseWatchdog|function poseWatchdog\(|function advanceTick\(/);
+test('normal and assisted updates share one delta and cannot double-advance',()=>{
+    const updates=[];
+    const c=new SimulationClock((now,dt)=>{updates.push([now,dt]);assert.equal(c.step(now+30,true),false);},0);
+    assert.equal(c.step(16),true);
+    assert.equal(c.step(17,true),false);
+    assert.equal(c.step(40,true),true);
+    assert.equal(c.step(41),false);
+    assert.equal(c.step(56),true);
+    assert.deepEqual(updates,[[16,.016],[40,.024],[56,.016]]);
+});
+
+test('no catch-up burst after long hidden interval; monotonic clock resumes',()=>{
+    let total=0, count=0;
+    const c=new SimulationClock((now,dt)=>{total+=dt;count++;},0);
+    for(let t=25;t<=1000;t+=25)assert.equal(c.step(t,true),true);
+    assert.ok(Math.abs(total-1)<1e-9);
+    assert.equal(c.step(71000,true),true);
+    assert.equal(count,41);assert.ok(Math.abs(total-1.05)<1e-9);
+    assert.equal(c.step(71016),true);
+    assert.ok(Math.abs(total-1.066)<1e-9);
+    assert.equal(c.step(70000),false);
+});
+
+test('a failing simulation step does not lock the clock',()=>{
+    let calls=0;
+    const c=new SimulationClock(()=>{if(++calls===1)throw Error('failure');},0);
+    assert.throws(()=>c.step(16));
+    assert.equal(c.step(32),true);
+    assert.equal(c.running,false);
 });

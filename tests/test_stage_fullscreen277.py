@@ -101,7 +101,7 @@ def test_native_fullscreen_with_transient_panels():
     import re
     import subprocess
     import time
-    from fusionvrm.ui.x11_transient import set_transient_for
+    from fusionvrm.ui.x11_transient import set_transient_for, is_below_parent
     x=C.CDLL('libX11.so.6'); P=C.c_void_p; W=C.c_ulong; I=C.c_int; U=C.c_uint; L=C.c_long
     def f(n,a,r):
         v=getattr(x,n);v.argtypes=a;v.restype=r;return v
@@ -143,6 +143,9 @@ def test_native_fullscreen_with_transient_panels():
         def ordered():
             order=stacking();return all(order.index(w)>order.index(avatar) for w in (board,chat,monitor))
         assert wait(ordered)
+        assert is_below_parent(monitor,avatar) is False
+        assert is_below_parent(avatar,monitor) is True
+        assert is_below_parent(0,avatar) is None
         # A sibling taking focus must not obscure the other with its parent.
         for w in (board,chat,monitor,avatar):
             wm('-ia',hex(w));time.sleep(.15);assert wait(ordered)

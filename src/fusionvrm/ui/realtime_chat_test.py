@@ -41,7 +41,7 @@ class BoardChat(QWidget):
     def refresh(self):
         self.connect_button.setText('切断' if self.transport else '接続');self.send_button.setEnabled(self.ready and not self.busy and not (self.audio and self.audio.state()[0]));self.voice.setEnabled(not self.busy);self.cancel_button.setEnabled(bool(self.transport and (self.busy or (self.audio and self.audio.state()[0]))))
     def toggle(self):
-        if getattr(self.owner,'character_switching',False) or getattr(self.owner,'studio_user',False):return
+        if getattr(self.owner,'character_switching',False) or getattr(self.owner,'studio_user',False) or getattr(getattr(self.owner,'ctl',None),'director_active',False):return
         panel=getattr(self.owner,'motion_control',None)
         if panel and panel.job:return
         if self.transport:self.disconnect();return

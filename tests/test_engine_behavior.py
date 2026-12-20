@@ -32,7 +32,7 @@ def test_only_play_engine_result(tmp_path,monkeypatch):
     assert op=='motion' and kw['return_revision']==3 and kw['motion_prompt']=='walk'
     file=Path(kw['url'].removeprefix('file://'));assert file.exists()
     f.set_result({'ok':True});a.tick();assert not file.exists()
-    a.motion_done('finished');s.ack_behavior.assert_called_once();assert s.ack_behavior.call_args.args[1]=='finished'
+    a.motion_done('finished');assert [call.args[1] for call in s.ack_behavior.call_args_list]==['started','finished']
 
 
 def test_busy_stale_and_disabled():
@@ -69,7 +69,7 @@ def test_music_does_not_reject_or_interrupt_engine_clip(tmp_path,monkeypatch,mod
     f.set_result({'ok':True});a.tick()
     state['motion']='Engine behavior';c.music_playback=False;a.tick()
     assert a.active and a.seq==0
-    s.ack_behavior.assert_not_called()
+    assert [call.args[1] for call in s.ack_behavior.call_args_list]==['started']
     state['motion']=None;a.motion_done('finished');a.tick()
     assert s.ack_behavior.call_args.args[1]=='finished'
     assert not a.active

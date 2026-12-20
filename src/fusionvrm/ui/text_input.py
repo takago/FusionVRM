@@ -346,6 +346,8 @@ class TextInput(QDialog):
             button.setText(label+'：'+('ON' if checked else 'OFF'))
 
     def switch_agent(self,agent):
+        if agent=='character' and getattr(getattr(self.window,'ctl',None),'director_active',False):
+            self.error='演出中はVRMチャットを利用できません．演出停止後に切り替えてください．';self.refresh();return
         if agent==self.agent:return
         self.drafts[self.agent]=self.entry.toPlainText();self.agent=agent;self.entry.setPlainText(self.drafts[agent]);self.error=''
         self.director_controls.setVisible(agent=='director');self.operation_toggle.setVisible(agent=='director');self.show_operations(self.operation_toggle.isChecked())
@@ -427,6 +429,7 @@ class TextInput(QDialog):
             try:self.window.ai_director.submit(text,replace=True);self.entry.clear();self.refresh()
             except Exception as exc:self.error=str(exc);self.refresh()
             return
+        if getattr(getattr(self.window,'ctl',None),'director_active',False):return
         d=self.window.realtime_dialog
         ident=uuid.uuid4().hex
         try:

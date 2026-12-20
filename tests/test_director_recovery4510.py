@@ -17,31 +17,12 @@ def test_completion_replayed_once_and_never_clears_new_clip():
     c.idle_return.motion_done.assert_called_once_with('finished')
 
 
-def test_orphan_playback_requires_five_seconds_of_idle_and_cooldown():
-    a,c,s,state,clock=fixture()
-    s.latest_behavior.return_value={'stage':'playback','revision':0}
-    def tick(t):
-        clock[0]=t;c.engine_renderer_state=(t,True,3);return a.stalled_playback()
-    assert not tick(10);assert not tick(14.9);assert tick(15)
-    assert not tick(16);assert not tick(22)
-    state['motion']='user';assert not tick(35)
-    state['motion']=None;assert not tick(36);assert tick(41)
-
-
-def test_no_recovery_for_real_waits_or_active_clip():
-    a,c,s,state,clock=fixture()
-    for stage in ('waiting','planning','generation','recognition','pose','busy'):
-        s.latest_behavior.return_value={'stage':stage,'revision':0}
-        for t in (10,100):
-            clock[0]=t;c.engine_renderer_state=(t,True,3);assert not a.stalled_playback()
-    s.latest_behavior.return_value={'stage':'prefetched','revision':0};a.active=event()
-    assert not a.stalled_playback()
-    a.active=None;c.engine_ui_busy=True;assert not a.stalled_playback()
-
-
-def test_missing_start_and_finish_requires_fresh_renderer_evidence():
-    a,c,s,state,clock=fixture();a.active=event();a.accepted_at=10
-    c.engine_renderer_motion=(10,None);clock[0]=10.5;c.engine_renderer_state=(10.5,True,3);a.tick();assert a.active
-    c.engine_renderer_motion=(12,'playing');clock[0]=12;c.engine_renderer_state=(12,True,3);a.tick();assert a.active
-    c.engine_renderer_motion=(13,None);clock[0]=13;c.engine_renderer_state=(13,True,3);a.tick();assert a.active is None
-    s.ack_behavior.assert_called_once_with(event(),'stopped')
+def test_no_inferred_terminal_from_missing_pose_id():
+    a,c,s,state,clock=fixture();a.active={**event(),'renderer_id':'render'};a.phase='playing'
+    for t in (10.,20.,100.):
+        clock[0]=t;c.engine_renderer_state=(t,True,3);c.engine_renderer_motion=(t,None);a.tick()
+    assert a.active and a.phase=='playing';s.ack_behavior.assert_not_called()
+    assert a.motion_done('finished','render',{'pose_seq':5,'pose_time':1.})
+    assert not a.active and a.phase=='idle'
+    assert not a.motion_done('finished','render',{'pose_seq':5,'pose_time':1.})
+    s.ack_behavior.assert_called_once()

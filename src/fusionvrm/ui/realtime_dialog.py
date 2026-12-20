@@ -93,7 +93,7 @@ class RealtimeDialog(QDialog):
         else:self.status.setText('設定の保存に失敗しました')
     def start(self, *, reconnect=False, mic_muted=False):
         if self.transport or self.enrolling:return
-        if getattr(self.window,'studio_user',False):return
+        if getattr(self.window,'studio_user',False) or getattr(self.window.ctl,'director_active',False):return
         panel=getattr(self.window,'motion_control',None)
         if panel and panel.job:return
         cfg=self.config();key=self.key.text().strip()

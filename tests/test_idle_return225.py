@@ -37,7 +37,7 @@ def test_explicit_waits_for_return_request(tmp_path):
     assert not errors and requests==['return','user'] and not c.busy.locked()
 
 
-def test_only_normal_completed_motion_arms_return():
+def test_completion_does_not_arm_legacy_return_timer():
     from test_motion_lifecycle186 import handler
     c=SimpleNamespace(lock=threading.RLock(),state={'motion':None,'motion_id':None,'motion_loading':None},pending={},pending_deadlines={},autonomous=None,view_window=None,idle_return=Mock())
     report=handler()
@@ -45,7 +45,7 @@ def test_only_normal_completed_motion_arms_return():
         c.pending[ident]=(Future(),'motion',{'name':'test',**kw})
         report(c,json.dumps({'event':'motion_started','motion_id':ident}))
         report(c,json.dumps({'event':'motion_done','motion_id':ident,'reason':reason}))
-    complete('a','finished');c.idle_return.arm.assert_called_once()
-    complete('b','finished',idle_return_token=1);c.idle_return.arm.assert_called_once()
-    complete('c','stopped');c.idle_return.arm.assert_called_once()
-    complete('d','replaced');c.idle_return.arm.assert_called_once()
+    complete('a','finished');c.idle_return.arm.assert_not_called()
+    complete('b','finished',idle_return_token=1);c.idle_return.arm.assert_not_called()
+    complete('c','stopped');c.idle_return.arm.assert_not_called()
+    complete('d','replaced');c.idle_return.arm.assert_not_called()

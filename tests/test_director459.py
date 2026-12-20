@@ -54,7 +54,7 @@ def test_loop_and_user_control_are_not_stopped():
     c.direct_control=True;d.stand_if_owned();c.dispatch.emit.assert_not_called()
     c.direct_control=False;c.idle_return.cfg['behavior_policy']='other';d.stand_if_owned();c.dispatch.emit.assert_not_called()
 
-def test_sustained_fault_is_one_shot_and_wait_is_not_failure():
+def test_sustained_fault_is_diagnostic_only():
     d,c=controller();d.check_motion_fault(False);c.dispatch.emit.assert_not_called()
     d.motion_fault_since=time.monotonic()-4;d.check_motion_fault(True);d.check_motion_fault(True)
-    c.dispatch.emit.assert_called_once_with({'op':'director_stand'})
+    c.dispatch.emit.assert_not_called();assert d.motion_fault_since is not None

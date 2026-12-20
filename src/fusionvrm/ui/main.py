@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Signal, Slot, Qt, QUrl, QPoint, QRect, QTimer, QEvent
+from PySide6.QtCore import Signal, Slot, Qt, QUrl, QUrlQuery, QPoint, QRect, QTimer, QEvent
 from PySide6.QtGui import QIcon, QColor, QCursor, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QMessageBox
 from PySide6.QtWebChannel import QWebChannel
@@ -143,7 +143,13 @@ class Window(QWebEngineView):
         self.music_requested.connect(self.on_music_request,Qt.ConnectionType.QueuedConnection)
         self.media.subscribe(self.media_changed.emit)
         ctl.bridge.board_requested.connect(self.open_board_menu,Qt.ConnectionType.QueuedConnection);ctl.bridge.folder_requested.connect(self.open_generated_folder);ctl.bridge.tasks_requested.connect(self.open_media_tasks)
-        self.setAcceptDrops(True);self.load(QUrl.fromLocalFile(str(ROOT/'dist/index.html')))
+        self.setAcceptDrops(True)
+        from fusionvrm.character.draw_mode import draw_mode
+        self.ctl.draw_mode=draw_mode()
+        renderer_url=QUrl.fromLocalFile(str(ROOT/'dist/index.html'))
+        query=QUrlQuery();query.addQueryItem('draw_mode',self.ctl.draw_mode);renderer_url.setQuery(query)
+        print('VRM draw mode: '+self.ctl.draw_mode,flush=True)
+        self.load(renderer_url)
         self.realtime_dialog=None;self.debug_lines=[];self.auto_cfg=auto_cfg;self.autonomy_log.connect(self.on_autonomy_log);self.ctl.manual_seconds=auto_cfg['autonomous']['manual_override_seconds'];self.autonomy=Autonomous(auto_cfg,ctl,self.autonomy_log.emit);ctl.autonomous=self.autonomy
         self.audio_dialog=None;self.last_monitor_meter=(0.,0.);self.monitor_status='未起動';self.audio_cfg=audio_settings(config.get('audio'));self.monitor_status_signal.connect(self.on_monitor_status);self.monitor_meter.connect(self.on_monitor_meter);self.monitor=Monitor(self.monitor_output,self.monitor_status_signal.emit,self.autonomy.feed,self.autonomy.monitor_reset)
         self.mode='idle';self.character_switching=False
@@ -288,6 +294,7 @@ class Window(QWebEngineView):
         if d.exec():
             p['touch_reactions']=d.reactions();p['touch_settings']=d.options();self.save_view();self.refresh_feedback()
     def touch_available(self):
+        if getattr(self.ctl,'director_active',False):return False
         d=self.realtime_dialog
         return bool(self.touch_enabled and not self.quitting and not self.character_switching and not self._tray_hidden and d and d.transport and d.ready and d.cfg.get('interrupt') and not d.listening and d.progress.phase not in BUSY_PHASES|{'listen','recognize'} and not (d.audio and d.audio.state()[0]) and not self.music_player.playing.is_set() and not (getattr(self.ctl,'continuous_motion',None) and self.ctl.continuous_motion.running()) and not getattr(d.transport,'notice_active',False) and not self.ctl.snapshot().get('motion') and not self.ctl.snapshot().get('motion_loading') and not (getattr(self,'text_input',None) and self.text_input.isActiveWindow()))
     @Slot(str)
@@ -304,7 +311,7 @@ class Window(QWebEngineView):
     def open_text_input(self):
         if getattr(self,'studio_user',False):self.open_motion_control();return
         if self.quitting or self.character_switching:return
-        if not self.realtime_dialog or not self.realtime_dialog.transport:self.set_mode('chat')
+        if not getattr(self.ctl,'director_active',False) and getattr(getattr(self,'text_input',None),'agent','character')!='director' and (not self.realtime_dialog or not self.realtime_dialog.transport):self.set_mode('chat')
         if not getattr(self,'text_input',None):
             from fusionvrm.ui.text_input import TextInput
             self.text_input=TextInput(self)
@@ -315,8 +322,10 @@ class Window(QWebEngineView):
                     area=screen.availableGeometry();w=self.text_input.width();h=self.text_input.height()
                     x=anchor.x()+140 if anchor.x()+140+w<=area.right() else anchor.x()-140-w
                     self.text_input.move(max(area.left(),min(x,area.right()-w+1)),max(area.top(),min(anchor.y()-h//2,area.bottom()-h+1)))
+        if getattr(self.ctl,'director_active',False):self.text_input.switch_agent('director')
         show_dialog(self.text_input);self.text_input.entry.setFocus();self.refresh_feedback()
     def toggle_mic(self):
+        if getattr(self.ctl,'director_active',False):return
         if self.studio_user:self.open_motion_control(tab=1);return
         if self.realtime_dialog and self.realtime_dialog.transport:
             if self.realtime_dialog.ready:self.realtime_dialog.toggle_mic()
@@ -363,6 +372,7 @@ class Window(QWebEngineView):
         self.ensure_board()
         show_dialog(cached_dialog(self, 'board_test', lambda: BrowserTest(self)))
     def open_input_test(self):
+        if getattr(self.ctl,'director_active',False):return
         if self.studio_user:return
         d=self.realtime_instance()
         if self.active_realtime() or d.enrolling:
@@ -375,6 +385,7 @@ class Window(QWebEngineView):
         finally:
             d.enrolling=False;d.set_fields_enabled(True);d.refresh_enrollment();test.deleteLater()
     def open_realtime_chat_test(self):
+        if getattr(self.ctl,'director_active',False):return
         if self.studio_user:return
         if self.realtime_dialog and self.realtime_dialog.enrolling:return
         show_dialog(cached_dialog(self, 'realtime_chat_test', lambda: RealtimeChatTest(self)))
@@ -388,6 +399,7 @@ class Window(QWebEngineView):
         if self.realtime_dialog is None:self.realtime_dialog=RealtimeDialog(self)
         return self.realtime_dialog
     def open_realtime(self):
+        if getattr(self.ctl,'director_active',False):return
         if getattr(self,'studio_user',False):return
         d=self.realtime_instance();show_dialog(d)
     def open_backend_settings(self,kind):
@@ -407,9 +419,36 @@ class Window(QWebEngineView):
         show_dialog(self.log_dialog)
     def update_mode(self,mode):
         self.mode=mode
-        if not getattr(self,'studio_user',False):self.config['operation_mode']=mode
+        if not getattr(self,'studio_user',False) and not getattr(self.ctl,'director_active',False):self.config['operation_mode']=mode
         self.tray.setToolTip('FusionVRM — '+{'audio':'音声連動','chat':'リアルタイムチャット','idle':'待機'}[mode]);self.save_view()
+    def set_director_active(self, enabled):
+        enabled=bool(enabled)
+        if enabled==getattr(self.ctl,'director_active',False):return
+        self.ctl.director_active=enabled
+        self.ctl.invalidate_idle_return()
+        if enabled:
+            self._director_chat_autonomy=self.autonomy.enabled
+            self.set_mode('idle')
+            # Even when a UI mode transition is inhibited, close the actual live chat.
+            if self.realtime_dialog and self.realtime_dialog.transport:self.realtime_dialog.stop()
+            if self.realtime_chat_test and self.realtime_chat_test.chat.transport:self.realtime_chat_test.chat.disconnect('演出モードに切替')
+            self.autonomy.set_enabled(False);self.autonomy.user_motion.cancel()
+            self.media.cancel_group('body_motion')
+            self.ctl.continuous_motion.cancel()
+            # Stop a prior body's clip without resetting the current pose.
+            self.ctl.manual_until=0.
+            if self.ctl.snapshot().get('motion') or self.ctl.snapshot().get('motion_loading'):
+                self.ctl.submit('stop',director_transition=True)
+            for dialog in (self.realtime_dialog,self.realtime_chat_test):
+                if dialog:dialog.hide()
+            chat=getattr(self,'text_input',None)
+            if chat:chat.switch_agent('director')
+        else:
+            if not self.studio_user:self.autonomy.set_enabled(getattr(self,'_director_chat_autonomy',False))
+        self.refresh_feedback()
+
     def set_mode(self,mode):
+        if mode!='idle' and getattr(getattr(self,'ctl',None),'director_active',False):return
         if mode!='idle' and getattr(self,'studio_user',False):return
         if mode!='idle' and getattr(self,'motion_control',None) and self.motion_control.job:
             QMessageBox.information(self,'FusionVRM','直接制御の終了処理中です．完了後に開始してください．');return
@@ -442,6 +481,7 @@ class Window(QWebEngineView):
         self.realtime_status_enabled=bool(checked);self.config['realtime_status_enabled']=bool(checked)
         self.send_realtime_status();self.save_view()
     def toggle_autonomy(self):
+        if getattr(self.ctl,'director_active',False):return
         if self.studio_user:return
         if not self.ai_available():
             QMessageBox.information(self,'FusionVRM','設定メニューのLLM設定でAIモーションとLLMを有効にし，再起動してください．');return
@@ -646,7 +686,7 @@ class Window(QWebEngineView):
         if enabled:
             if not self.walk_mode or self.character_switching or (self.realtime_dialog and self.realtime_dialog.enrolling):
                 self.refresh_studio_controls();return
-            self._studio_agent_enabled=self.autonomy.enabled
+            self._studio_agent_enabled=getattr(self,'_director_chat_autonomy',self.autonomy.enabled) if getattr(self.ctl,'director_active',False) else self.autonomy.enabled
             self.studio_user=True;self.ctl.set_direct_control(True)
             self.set_mode('idle')
             if self.realtime_dialog:self.realtime_dialog.hide()
@@ -661,9 +701,9 @@ class Window(QWebEngineView):
         else:
             if self.motion_control:self.motion_control.stop(leave=True);self.motion_control.hide()
             self.ctl.set_direct_control(False);self.studio_user=False
-            self.autonomy.set_enabled(self._studio_agent_enabled)
+            self.autonomy.set_enabled(self._studio_agent_enabled and not getattr(self.ctl,'director_active',False))
             # A new microphone connection is always an explicit user action.
-            self.update_mode('idle');self.ctl.idle_return.arm()
+            self.update_mode('idle')
         self.refresh_studio_controls();self.refresh_feedback()
 
     def open_motion_control(self,checked=False,*,tab=None):
@@ -748,6 +788,7 @@ class Window(QWebEngineView):
             if monitor is not None and monitor_visible:
                 if not monitor.isVisible():monitor.show()
                 monitor.schedule_parent_sync()
+                monitor.schedule_stack_check()
             if self.board is not None:self.board.sync_parent(remap=True)
         QTimer.singleShot(0,sync)
     def sync_stage_pad_timer(self):
@@ -921,6 +962,7 @@ class Window(QWebEngineView):
         cfg=audio_settings(cfg);self.audio_cfg=cfg;self.config['audio']=cfg;self.save_view()
         if self.mode=='audio':self.set_mode('audio' if cfg['mode']!='off' else 'idle')
     def open_lipsync_test(self):
+        if getattr(self.ctl,'director_active',False):return
         if self.studio_user:return
         if self.realtime_chat_test and self.realtime_chat_test.chat.transport:return
         if self.realtime_dialog and self.realtime_dialog.transport:return

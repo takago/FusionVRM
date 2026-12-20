@@ -129,4 +129,5 @@ def test_removed_controls_and_version_agreement():
     for label in ('元に戻す','やり直す','3案を提案','演出案を選択','proposal_controls','propose_button','choose_button'):
         assert label not in source
     import fusionvrm
-    assert fusionvrm.__version__==(ROOT.parent.parent/'VERSION').read_text().strip()=='0.46.11'
+    assert fusionvrm.__version__==(ROOT.parent.parent/'VERSION').read_text().strip()==(ROOT/'resources/VERSION').read_text().strip()
+    assert fusionvrm.__version__==json.loads((ROOT.parent.parent/'package.json').read_text())['version']

@@ -10,8 +10,9 @@ class DiagnosticHistory:
         self.receives = deque(maxlen=16)
         self.probe = None
         self.tick_fps = None
+        self.latest_gate = {}
 
-    def record(self, web, rx_count, generation):
+    def record(self, web, rx_count, generation, ui_busy=None, gate=None):
         now = self.clock()
         qt = web.get('qt', {})
         js = web.get('js_probe', {})
@@ -40,7 +41,12 @@ class DiagnosticHistory:
         def flag(key):
             value = qt.get(key)
             return int(value) if type(value) is bool else None
-        values = ((flag('minimized'),), (flag('page_visible'),), (flag('active'),), (rx_fps, self.tick_fps))
+        gate = gate or {}
+        self.latest_gate = dict(gate)
+        def gate_flag(key):
+            value = gate.get(key)
+            return int(value) if type(value) is bool else None
+        values = ((flag('minimized'),), (flag('page_visible'),), (flag('active'),), (int(ui_busy) if type(ui_busy) is bool else None,), (gate_flag('start_blocked'),), (gate_flag('pose_stale'),), (rx_fps, self.tick_fps))
         self.samples.append((now, values))
         while self.samples and self.samples[0][0] < now-60:
             self.samples.popleft()

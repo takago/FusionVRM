@@ -3,10 +3,11 @@ from collections import deque
 import math
 import html
 from fusionvrm.ui.motion_prompts import MotionPrompts
-from fusionvrm.ui.x11_transient import publish_parent
+from fusionvrm.ui.x11_transient import publish_parent, is_below_parent
 from fusionvrm.motion.diagnostic_history import DiagnosticHistory
 from fusionvrm.studio.motion_status import behavior_label as format_behavior, reason_label
 import time
+import os
 
 from PySide6.QtCore import Qt, QTimer, QRectF, Signal, QSettings, QEvent
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QQuaternion, QVector3D
@@ -28,7 +29,10 @@ DIAG_ROWS = (
     ('VRM最小化', '', 0, 1, ('最小化',)),
     ('ページ可視', '', 0, 1, ('可視',)),
     ('VRMアクティブ', '', 0, 1, ('アクティブ',)),
-    ('診断FPS', '', 0, 60, ('姿勢受信', 'JSループ')),
+    ('UI動作抑制', '', 0, 1, ('待機要求',)),
+    ('新規動作不可', '', 0, 1, ('開始抑制',)),
+    ('姿勢通知途絶', '', 0, 1, ('途絶',)),
+    ('診断FPS', '', 0, 60, ('姿勢受信', 'JS更新')),
 )
 COLORS = ('#54dcce', '#ffb866')
 DIAG_COLORS = ('#78afff', '#ffb866')
@@ -156,6 +160,7 @@ class MotionMonitor(QDialog):
         super().__init__(parent)
         self.ctl = ctl
         self._parent_sync_pending = False
+        self._stack_check_pending = False
         self._watched_xid = 0
         self._parent_events = None
         self.setWindowTitle('モーションモニター — FusionVRM')
@@ -202,6 +207,8 @@ class MotionMonitor(QDialog):
             self.diagnostic_toggle.toggled.connect(self.toggle_diagnostics)
 
         self.prompts = getattr(parent,'motion_prompts',None) or MotionPrompts(ctl,parent or self)
+        self.gate_label = QLabel();self.gate_label.setTextFormat(Qt.PlainText);self.gate_label.setWordWrap(True)
+        self.gate_label.setVisible(isinstance(history, DiagnosticHistory))
         self.prompt = QLabel()
         self.caption = QLabel(); self.caption.setTextFormat(Qt.PlainText); self.caption.setWordWrap(True); self.caption.hide()
         for label in (self.header, self.prompt):
@@ -211,7 +218,7 @@ class MotionMonitor(QDialog):
         self.prompt.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.prompt.setFixedHeight(self.fontMetrics().lineSpacing()*3+10)
         self.prompt.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        for widget in (self.header, self.graph, self.prompt, self.caption):
+        for widget in (self.header, self.gate_label, self.graph, self.prompt, self.caption):
             layout.addWidget(widget, 1 if widget is self.graph else 0)
         self.toggle.toggled.connect(self.compact)
         self.toggle.setChecked(self.settings.value('compact',False,type=bool))
@@ -223,6 +230,7 @@ class MotionMonitor(QDialog):
         self.timer.timeout.connect(self.poll)
         self.arrived.connect(self.receive, Qt.QueuedConnection)
         self.pending = self.previous = self.model = None
+        QApplication.instance().focusWindowChanged.connect(self.schedule_stack_check)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -248,11 +256,12 @@ class MotionMonitor(QDialog):
 
     def toggle_diagnostics(self, on):
         self.graph.show_diagnostics = on
+        self.gate_label.setVisible(on)
         self.resize_graph()
         self.graph.update()
 
     def resize_graph(self):
-        extra = 260 if self.graph.show_diagnostics else 0
+        extra = 420 if self.graph.show_diagnostics else 0
         compact = self.graph.compact
         self.graph.setMinimumSize(370 if compact else 610, (240 if compact else 405)+extra)
         self.layout().activate()
@@ -284,20 +293,46 @@ class MotionMonitor(QDialog):
             QApplication.instance().installNativeEventFilter(self._parent_events)
         publish_parent(self._watched_xid, int(parent.winId()), 'MotionMonitor')
 
+    def schedule_stack_check(self, *_):
+        # One check after a focus/mapping transition, not a periodic raise.
+        if (self._stack_check_pending or QApplication.platformName() != 'xcb'
+                or not self.isVisible() or self.isMinimized()):
+            return
+        self._stack_check_pending = True
+        QTimer.singleShot(100, self.check_overlay_stack)
+
+    def check_overlay_stack(self):
+        self._stack_check_pending = False
+        parent = self.parentWidget()
+        if (QApplication.platformName() != 'xcb' or not self.isVisible()
+                or self.isMinimized() or parent is None or not parent.isVisible()
+                or parent.isMinimized()):
+            return
+        self.sync_overlay_parent()
+        child, owner = int(self.winId()), int(parent.winId())
+        if is_below_parent(child, owner) is True:
+            # Repair only a demonstrated stacking inversion, without focus.
+            self.raise_()
+            print(f'MotionMonitor: stacking repair 0x{child:x} above 0x{owner:x}', flush=True)
+
     def event(self, event):
         result = super().event(event)
         if (event.type() == QEvent.Type.WinIdChange
                 and hasattr(self, '_parent_sync_pending')):
             self.schedule_parent_sync()
+            self.schedule_stack_check()
         return result
 
     def showEvent(self, event):
         super().showEvent(event)
         self.schedule_parent_sync()
+        self.schedule_stack_check()
+        if os.getenv("FUSIONVRM_POSE_LOG") == "1": print("MotionMonitor: show", flush=True)
         self.timer.start()
         self.poll()
 
     def hideEvent(self, event):
+        if os.getenv("FUSIONVRM_POSE_LOG") == "1": print("MotionMonitor: hide", flush=True)
         self._watched_xid = 0
         if self._parent_events is not None:
             app = QApplication.instance()
@@ -318,6 +353,7 @@ class MotionMonitor(QDialog):
             self.graph.update()
         if not model:
             self.header.setText('モデルの読み込み待ち')
+            self.gate_label.clear()
             self.prompt.clear()
             self.prompt.setToolTip('')
             self.caption.hide()
@@ -330,7 +366,7 @@ class MotionMonitor(QDialog):
             info=(session.latest_behavior() if session else None) or {}
             adapter=getattr(self.ctl,'idle_return',None)
             reason=adapter.unavailable_reason() if adapter and adapter.mode()!='off' and not adapter.active else ''
-            behavior_label='待機（'+reason_label(reason)+'）' if reason else format_behavior(info) if info else ''
+            behavior_label='待機（'+reason_label(reason,self.ctl)+'）' if reason else format_behavior(info,self.ctl) if info else ''
             if info or reason:
                 timing=' / '.join(f'{BEHAVIOR_TIMES[k]} {v:.2f}秒' for k,v in info.get('metrics',{}).items() if k in BEHAVIOR_TIMES and type(v) in (int,float))
                 detail=' ｜ '.join(x for x in (behavior_label, '次：'+info['next_prompt'] if info.get('next_prompt') else '',timing) if x)
@@ -344,6 +380,18 @@ class MotionMonitor(QDialog):
             prompt = f'プロンプト：{display}' if display else ''
             title = motion or '待機・自由動作'
             self.header.setText('直近60秒    '+title+(' ｜ '+behavior_label if behavior_label else ''))
+            if isinstance(getattr(self.ctl,'diagnostic_history',None),DiagnosticHistory):
+                gate=self.ctl.diagnostic_history.latest_gate
+                blocked=gate.get('start_blocked');stale=gate.get('pose_stale')
+                def flag(value):return '—' if value is None else 'ON' if value else 'OFF'
+                diagnostic='描画：'+str(getattr(self.ctl,'draw_mode','raf'))+' ｜ 新規動作不可：'+flag(blocked)+' ｜ 姿勢通知途絶：'+flag(stale)
+                if blocked:diagnostic+='（'+reason_label(gate.get('reason'),self.ctl)+'）'
+                if adapter:
+                    diagnostic+=' ｜ 状態：'+str(getattr(adapter,'phase','?'))+' ｜ Rev：'+str(getattr(adapter,'seq','?'))+'/'+str(info.get('revision','—'))
+                if 'recognition_id' in info:
+                    diagnostic+=' ｜ 認識#'+str(info['recognition_id'])+'：'+(reason_label(info['recognition_reason'],self.ctl) if info.get('recognition_reason') else '採用可能')
+                self.gate_label.setText(diagnostic)
+                self.gate_label.setToolTip(diagnostic)
             if self.prompt.text() != prompt:
                 self.prompt.setText(prompt)
             tooltip = '<qt>原文　'+html.escape(original)+'</qt>' if original else ''

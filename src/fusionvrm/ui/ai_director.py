@@ -280,6 +280,7 @@ class AIDirector(QObject):
         self.close_cue_audio();self.cue_cursor=CueCursor();self.cue_status='';self.music_status=''
         self.setup_cue_audio(scene)
         self.restore_motion(stand=scene is None);self.proposals=[];self.proposal_prompt='';self.motion_ended=False;self.motion_fault_since=None;self.current=scene;self.elapsed=0.;self.last_tick=time.monotonic();self.last_motion=None;self.last_audio=0.;self.motion_status=''
+        if hasattr(self.window,'set_director_active'):self.window.set_director_active(scene is not None)
         if scene is not None and not self.window.walk_mode:self.window.set_walk_mode(True)
         if scene and scene.get('music') and scene['clock']=='music':
             p=self.window.music_player
@@ -408,17 +409,10 @@ class AIDirector(QObject):
         progress=motion_progress(ctl,adapter)
         self.motion_status='モーション：'+progress+' ｜ 指示：'+pair[1][:160]
         self.check_motion_fault(progress.startswith('Engineエラー：'))
-        if pair[0]=='autonomous' and hasattr(adapter,'stalled_playback') and adapter.stalled_playback():
-            self.stand_if_owned()
-            self.motion_status='モーション：完了待ちを解消・再開準備中'
 
     def check_motion_fault(self,failed):
-        # A normal planning/generation wait is not a failure. Return to a stand
-        # once only after a sustained fault; do not interrupt a playing clip.
-        if not failed:self.motion_fault_since=None;return
-        if self.motion_fault_since is None:self.motion_fault_since=time.monotonic()
-        elif time.monotonic()-self.motion_fault_since>=3 and not self.window.ctl.snapshot().get('motion'):
-            self.stand_if_owned();self.motion_fault_since=float('inf')
+        # Diagnostic only. Never change the avatar pose to hide an error.
+        self.motion_fault_since=(self.motion_fault_since or time.monotonic()) if failed else None
 
     def close_cue_audio(self):
         if self.cue_audio:self.cue_audio.close();self.cue_audio=None
@@ -475,7 +469,10 @@ class AIDirector(QObject):
         if now<getattr(self,'scene_start_at',0.):return
         if not self.window.walk_mode or self.window.studio_user:
             if self.cue_audio:self.cue_audio.interrupt()
-            self.restore_motion();self.motion_status="モーション：ユーザ制御中" if self.window.studio_user else "モーション：Studio Mode停止中";return
+            self.restore_motion()
+            if hasattr(self.window,'set_director_active'):self.window.set_director_active(False)
+            self.motion_status="モーション：ユーザ制御中" if self.window.studio_user else "モーション：Studio Mode停止中";return
+        if hasattr(self.window,'set_director_active'):self.window.set_director_active(True)
         p=self.window.music_player;ident=self.current.get('music')
         matching=p.current is not None and (ident is None or p.current.parent.name==ident)
         playing=matching and p.playing.is_set() and not p.paused

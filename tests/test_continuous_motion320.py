@@ -76,7 +76,7 @@ def test_prefetch_endpoint_and_finite_duration(ctl):
     ctl.finish();eventually(lambda:len(ctl.plays)==2)
     assert len(ctl.jobs)==2 and m.running()
     ctl.finish();eventually(lambda:not m.running() and ctl.text_motion.end_priority.called)
-    ctl.idle_return.arm.assert_called_once()
+    ctl.idle_return.arm.assert_not_called()
     assert all(not job[2].parent.exists() for job in ctl.jobs)
 
 

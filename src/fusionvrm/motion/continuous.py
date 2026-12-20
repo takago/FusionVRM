@@ -295,7 +295,7 @@ class ContinuousMotion:
                     with self.lock:
                         if self.active is not s:return
                         self.active=None
-                    self.ctl.idle_return.arm();self.log("連続モーション正常終了");return
+                    self.log("連続モーション正常終了");return
         except InterruptedError:pass
         except Exception as exc:
             if self.valid(s.token):

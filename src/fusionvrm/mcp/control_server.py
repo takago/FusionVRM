@@ -53,7 +53,7 @@ def create_mcp(c, *, realtime=False):
     async def set_motion_behavior(mode:Literal['off','recovery','autonomous'],policy:str='')->dict:
         """Set a continuing physical behavior, e.g. 散歩していて, relaxed waiting, or exercise until stopped. Pass the user's natural-language goal, not a sequence of individual gestures. One-off gestures use generate_motion. No persisted settings are modified. Requires Engine pose streaming and recognition."""
         adapter=getattr(c,'idle_return',None)
-        if not adapter or getattr(c,'direct_control',False):return {'ok':False,'error':'behavior_unavailable','retryable':False}
+        if not adapter or getattr(c,'direct_control',False) or (realtime and getattr(c,'director_active',False)):return {'ok':False,'error':'behavior_unavailable','retryable':False}
         if len(policy)>2000 or (mode=='autonomous' and not policy.strip()):return {'ok':False,'error':'invalid_behavior_policy','retryable':False}
         if mode!='off' and (not adapter.enabled() or not c.pose_session.behavior_supported or not c.pose_session.session_id()):return {'ok':False,'error':'enable_engine_pose_recognition','retryable':False}
         adapter.update_settings({'behavior_mode':mode,'behavior_policy':policy.strip()})
@@ -113,6 +113,7 @@ def create_mcp(c, *, realtime=False):
     @m.tool()
     async def generate_motion(prompt:str="",play:bool=True,duration:float|None=None,save:bool=False,segments:list[MotionSegment]|None=None,continuous:bool=True,repeat:bool=False,total_duration:float|None=None)->dict:
         """Queue a new VRMA generation for every requested body movement (never search or reuse installed motions) via the configured external API and optionally play as soon as motion data is available. A queued task is not a completed motion. Temporary by default when play=true. Set save=true to register, or play=false to generate and register without playback. For a sequence of up to 12 distinct actions, provide segments [{text: action in the user's language, duration: seconds}] with continuous=true and omit top-level duration. Single actions still use prompt. For sustained dancing/exercise use repeat=true with prompt and optional total_duration (1–3600 seconds; omit to continue until stop_motion). Do not combine repeat with segments, duration or save; music playback automatically generates singing gestures when enabled."""
+        if realtime and getattr(c,'director_active',False):return {'ok':False,'error':'director_active','retryable':False}
         if getattr(c,'direct_control',False):return {'ok':False,'error':'studio_user_control','retryable':False}
         controller=getattr(c,'continuous_motion',None)
         if repeat or total_duration is not None:
@@ -148,6 +149,7 @@ def create_mcp(c, *, realtime=False):
         finally:
             c.text_motion.end_priority()
     async def generate_motion_impl(prompt,play,duration,save,**sequence):
+        if realtime and getattr(c,'director_active',False):return {'ok':False,'error':'director_active'}
         if save or not play:
             result=await asyncio.to_thread(c.text_motion.generate,prompt,duration,save=True,initial_pose=None if play else False,**sequence)
             path=Path(result.pop('path'))
@@ -195,6 +197,7 @@ def create_mcp(c, *, realtime=False):
         return await c.call('load',url=p.as_uri(),model=p.name)
     @m.tool()
     async def stop_motion(fade:float=.25)->dict:
+        if realtime and getattr(c,'director_active',False):return {'ok':False,'error':'director_active'}
         adapter=getattr(c,'idle_return',None)
         if adapter:adapter.update_settings({'behavior_mode':'off'})
         return await c.call('stop',fade=bounded(fade,0,5))
