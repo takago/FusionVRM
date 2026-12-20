@@ -22,7 +22,7 @@ def motion_blocker(ctl, mode):
     if not session.session_id():
         return '姿勢ストリーム接続待ち'
     if not session.behavior_supported:
-        return '接続先Engineが behavior-v1 に対応していません'
+        return '接続先Engineが behavior-v2 に対応していません'
     return ''
 
 
@@ -30,7 +30,7 @@ _LABELS = {'busy':'他の動作の終了待ち','pose':'姿勢待ち','recogniti
            'stale_recognition':'再認識待ち','planning':'行動計画中','generation':'生成中',
            'prefetch_planning':'次の行動を計画中','prefetch_generation':'次の動作を生成中',
            'prefetched':'先読み完了','reconditioning':'姿勢を再確認・再生成',
-           'waiting':'Engineによる待機','playback':'再生中','recovering':'状態を復旧・再計画中'}
+           'waiting':'Engineによる待機','playback':'再生中'}
 
 
 def motion_progress(ctl, adapter):
@@ -60,8 +60,7 @@ _REASONS = {
     'awaiting_new_recognition':'次の認識結果待ち',
     'completion_event_overdue':'終了イベント未確認（状態同期を確認）',
     'engine_loading':'Engineモーション読込中', 'engine_playback':'Engineモーション再生中',
-    'completion_ack_missing':'完了通知の欠落', 'completion_timeout':'完了通知の期限超過',
-    'prefetch_expired':'先読みの期限超過', 'planned_pause':'予定された休止', 'already_upright':'既に立位',
+    'planned_pause':'予定された休止', 'already_upright':'既に立位',
     'posture_uncertain':'姿勢不明・再評価中', 'posture_uncertain_no_safe_motion':'姿勢情報不足・安全な動作を再評価中',
     'posture_uncertain_verification':'姿勢遷移の確認待ち', 'posture_uncertain_recovery':'姿勢不明・現在姿勢を維持する動作で復旧',
     'inactive_revision':'指示の切替待ち', 'state_heartbeat_stale':'状態通知途絶', 'no_pose_frames':'骨格姿勢未受信',

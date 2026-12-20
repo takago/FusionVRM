@@ -57,7 +57,7 @@ def test_late_renderer_result_does_not_erase_motion_metadata():
 
 
 def test_ack_queue_retains_order_until_receipt():
-    s=PoseSession({'endpoint':'http://localhost:28003/v1/motions/generations','pose_stream':False},'key');s.sid='session';s.behavior_version=2
+    s=PoseSession({'endpoint':'http://localhost:28003/v1/motions/generations','pose_stream':False},'key');s.sid='session'
     s.ack_behavior(event(),'started',{'pose_seq':1,'pose_time':.1})
     s.ack_behavior(event(),'finished',{'pose_seq':2,'pose_time':.2})
     assert [a['status'] for a in s.behavior_acks.values()]==['started','finished']

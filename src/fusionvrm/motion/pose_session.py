@@ -9,7 +9,7 @@ class PoseSession:
         self.endpoint=settings['endpoint']; self.key=key.strip();self.recognize=settings.get('pose_recognition',False)
         self.enabled=settings.get('pose_stream',True);self.fps=settings.get('pose_fps',20)
         self.lock=threading.Lock();self.stop=threading.Event();self.changed=threading.Event();self.frame=None;self.frame_at=0.;self.sid=None;self.ack_at=0.;self.caption=None;self.caption_at=0.;self.error=None
-        self.thread=None;self.epoch=0;self.behavior_state=None;self.behavior_event=None;self.behavior_supported=False;self.behavior_info=None;self.behavior_acks=OrderedDict();self.behavior_version=1;self.behavior_state_seq=0;self.behavior_event_seq=0
+        self.thread=None;self.epoch=0;self.behavior_state=None;self.behavior_event=None;self.behavior_supported=False;self.behavior_info=None;self.behavior_acks=OrderedDict();self.behavior_state_seq=0;self.behavior_event_seq=0
         self.diagnostics=PoseDiagnostics() if diagnostics_enabled() else None
         if self.enabled and self.key:
             self.thread=threading.Thread(target=self.run,name='motion-pose-session',daemon=True);self.thread.start()
@@ -47,7 +47,6 @@ class PoseSession:
     def ack_behavior(self,event,status,boundary=None):
         with self.lock:
             if event.get('session_id')!=self.sid:return
-            if status=='started' and self.behavior_version<2:return
             self.behavior_event_seq+=1
             ack={'type':'behavior_ack','id':event['id'],'revision':event['revision'],'status':status,
                  'event_seq':self.behavior_event_seq,**(boundary or {})}
@@ -79,8 +78,8 @@ class PoseSession:
                     if diag:diag.network_phase('handshake_receive')
                     ready=json.loads(ws.recv(timeout=5));sid=ready['session_id'];last=-1;last_state=None;sent_at=0.
                     if diag:diag.connected(sid);diag.network_phase('connected')
-                    supported='behavior-v1' in ready.get('features',[]);version=2 if 'behavior-v2' in ready.get('features',[]) else 1;repeat_acks={};ack_sent={}
-                    with self.lock:self.behavior_supported=supported;self.behavior_version=version
+                    supported='behavior-v2' in ready.get('features',[]);ack_sent={}
+                    with self.lock:self.behavior_supported=supported
                     while not self.stop.is_set():
                         self.changed.wait(.05);self.changed.clear()
                         with self.lock:frame=self.frame;age=time.monotonic()-self.frame_at;changed_model=self.epoch!=epoch
@@ -97,29 +96,18 @@ class PoseSession:
                         if self.recognize and supported:
                             with self.lock:
                                 state=dict(self.behavior_state) if self.behavior_state else None
-                                if state is not None and version>=2:state['state_seq']=self.behavior_state_seq
+                                if state is not None:state['state_seq']=self.behavior_state_seq
                                 acks=list(self.behavior_acks.values())
-                                if version<2:self.behavior_acks.clear()
                             heartbeat=state and (state!=last_state or time.monotonic()-sent_at>.4)
                             # v2 terminal events precede the new idle/revision snapshot.
                             # Keep them until the server confirms receipt; retransmission
                             # is idempotent and cannot make an old motion finish twice.
-                            if version>=2:
-                                for ack in acks:
-                                    ident=ack['event_seq']
-                                    if time.monotonic()-ack_sent.get(ident,-1e9)>=.4:
-                                        send(ws,json.dumps(ack),'behavior_ack_send');ack_sent[ident]=time.monotonic()
+                            for ack in acks:
+                                ident=ack['event_seq']
+                                if time.monotonic()-ack_sent.get(ident,-1e9)>=.4:
+                                    send(ws,json.dumps(ack),'behavior_ack_send');ack_sent[ident]=time.monotonic()
                             if heartbeat:
                                 send(ws,json.dumps(state),'state_send');last_state=state;sent_at=time.monotonic()
-                            if version<2:
-                                for ack in acks:
-                                    send(ws,json.dumps(ack),'behavior_ack_send')
-                                    if state and ack['revision']==state['revision']:repeat_acks[ack['id']]=(ack,2)
-                                if heartbeat:
-                                    for ident,(ack,left) in list(repeat_acks.items()):
-                                        if ack['revision']!=state['revision'] or state['mode']=='off' or left<=0:repeat_acks.pop(ident,None);continue
-                                        if ack in acks:continue
-                                        send(ws,json.dumps(ack),'behavior_ack_send');repeat_acks[ident]=(ack,left-1)
                         # ACK/caption receive is nonblocking, independent of sampling.
                         while True:
                             try:event=json.loads(ws.recv(timeout=0))
@@ -146,7 +134,7 @@ class PoseSession:
                 with self.lock:self.error=reason
             finally:
                 if diag:diag.disconnected(reason);diag.network_phase("backoff")
-                with self.lock:self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_info=None;self.behavior_acks.clear();self.behavior_supported=False;self.behavior_version=1
+                with self.lock:self.sid=None;self.caption=None;self.ack_at=0.;self.behavior_event=None;self.behavior_info=None;self.behavior_acks.clear();self.behavior_supported=False
             self.stop.wait(2)
 
 class PoseConditioning:
