@@ -4,6 +4,8 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 DEFAULTS = dict(voxlock=False, voxlock_device="auto", voxlock_gpu_index=0, function_calling=False, url='wss://localhost:18765/v1/realtime', model='', transcription_model='', transcription_language='ja', voice='', api_key='', instructions=DEFAULT_PROMPT, interrupt=True, mute_playback=True, aec=True, aec_delay=0, aec_monitor=True, aec_monitor_source='default', mic_gain=1.0, speaker_gain=1.0, threshold=.45, speech_start_ms=64, prefix_padding_ms=1000, silence_duration_ms=250)
 
+SERVER_VAD_FIELDS = ('threshold', 'prefix_padding_ms', 'silence_duration_ms')
+
 INTERRUPTION_INSTRUCTIONS = ('The user interrupted your previous response. Only the portion already heard may be considered delivered. '
     'Prioritize the latest user request; do not restart the explanation unless asked. '
     'Do not repeat completed or accepted tool actions. If a tool result is uncertain, verify its state before any retry. '
@@ -16,17 +18,30 @@ def endpoint(url, model):
     if not model.strip(): raise ValueError('Realtimeモデルを指定してください')
     return urlunsplit((p.scheme,p.netloc,p.path or '/v1/realtime',urlencode([(k,v) for k,v in parse_qsl(p.query) if k!='model']+[('model',model.strip())]),''))
 
+def transcription_settings(cfg):
+    """Serialize STT settings; omit the model to use the Gateway profile default."""
+    model = str(cfg.get('transcription_model', DEFAULTS['transcription_model']) or '').strip()
+    language = str(cfg.get('transcription_language', DEFAULTS['transcription_language']) or '').strip()
+    transcription = {}
+    if model:
+        transcription['model'] = model
+    transcription['language'] = language or None
+    return transcription
+
+
+def server_vad_settings(cfg, controlled_audio):
+    # speech_start_ms belongs to local VAD, never the Realtime wire protocol.
+    td = {k: cfg[k] for k in SERVER_VAD_FIELDS}
+    td.update(type='server_vad', create_response=not controlled_audio, interrupt_response=cfg['interrupt'])
+    return td
+
+
 def session_update(cfg, tools=None, controlled_audio=None):
-    td={k:cfg[k] for k in ('threshold','prefix_padding_ms','silence_duration_ms')}
     if controlled_audio is None:
         controlled_audio=bool(cfg.get('media_notifications') or any(t.get('name')=='camera_capture' for t in (tools or [])))
-    td.update(type='server_vad',create_response=not controlled_audio,interrupt_response=cfg['interrupt'])
-    transcription={}
-    for field,key in (('model','transcription_model'),('language','transcription_language')):
-        value=str(cfg.get(key,DEFAULTS[key]) or '').strip()
-        if value:transcription[field]=value
-        elif field=='language':transcription[field]=None
-    session=dict(type='realtime',instructions=cfg['instructions'],audio={'input':{'turn_detection':td,'transcription':transcription}})
+    session=dict(type='realtime',instructions=cfg['instructions'],audio={'input':{
+        'turn_detection':server_vad_settings(cfg, controlled_audio),
+        'transcription':transcription_settings(cfg)}})
     if cfg.get('interrupt') and not controlled_audio:
         session['instructions'] += '\nユーザが応答に割り込んだ場合は最新の発言を優先し，既に伝えた内容や実行済みの作業を不必要に繰り返さないでください．'
     if cfg.get('text_test'):

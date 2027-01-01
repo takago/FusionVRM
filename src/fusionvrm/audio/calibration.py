@@ -15,6 +15,7 @@ from fusionvrm.audio.realtime_audio import RATE
 # Preserve the calibration module’s existing public imports.
 from fusionvrm.audio.speech import synthesize, play_pcm as play_guide
 from fusionvrm.network.openai_settings import validate_api, list_models
+from fusionvrm.realtime.protocol import SERVER_VAD_FIELDS
 
 PARAMS=('threshold','speech_start_ms','prefix_padding_ms','silence_duration_ms','aec','voxlock')
 PHRASES=['こんにちは，今日の天気を教えてください．','そうですね．もう少し詳しく教えてください．','右を向いてから，ゆっくり戻ってください．']
@@ -178,7 +179,7 @@ def gateway_trial(cfg, raw, stop, proxy=None, connect=None):
             if e.get('type')=='session.updated':
                 td=e.get('session',{}).get('audio',{}).get('input',{}).get('turn_detection') or {}
                 if td.get('create_response') is not False:raise RuntimeError('Gatewayの自動応答OFFを確認できません')
-                for k in PARAMS[:4]:
+                for k in SERVER_VAD_FIELDS:
                     if k not in td or td[k]!=cfg[k]:raise RuntimeError('GatewayがVAD設定を反映していません：'+k)
                 break
             event(e)
@@ -306,7 +307,7 @@ def evaluate(cfg,samples,stop,notify,proxy,trial=gateway_trial,progress=None,*,m
         if i==0 and row['error']:break
         if i==len(configs)-1 and len(configs)==initial_count and not stop.is_set():
             base=rows[0];combined=dict(base['config'])
-            for key in PARAMS[:4]:
+            for key in SERVER_VAD_FIELDS:
                 group=[base]+[r for r in rows[1:] if not r['error'] and all(r['config'][k]==base['config'][k] for k in PARAMS if k!=key)]
                 best=recommended(group,cfg)
                 if best:combined[key]=best['config'][key]

@@ -15,6 +15,9 @@ class TestRealtime(unittest.TestCase):
         self.assertEqual(s['audio']['input']['transcription'],{'model':'stt-test','language':'en'})
         self.assertEqual(session_update({**DEFAULTS,'transcription_language':''})['session']['audio']['input']['transcription'],{'language':None})
         self.assertNotIn('speech_start_ms',s['audio']['input']['turn_detection'])
+    def test_local_onset_does_not_change_wire_protocol(self):
+        self.assertEqual(session_update({**DEFAULTS,'speech_start_ms':32}),
+                         session_update({**DEFAULTS,'speech_start_ms':1000}))
     def test_transport(self):
         from websockets.asyncio.server import serve
         async def run():

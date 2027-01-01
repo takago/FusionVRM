@@ -43,6 +43,9 @@ class CalibrationTests(unittest.TestCase):
             result=gateway_trial(cfg,bytes(1536),threading.Event(),connect=lambda *a,**k:s)
         self.assertEqual(result['text'],'こんにちは');self.assertEqual(result['starts'],[0]);self.assertIsNotNone(result['stt_ms']);self.assertEqual(result['sent_bytes'],1536+RATE*4)
         self.assertTrue(all(e['type'] in ('session.update','input_audio_buffer.append') for e in s.sent));self.assertEqual(s.sent[0]['session']['tools'],[])
+        td=s.sent[0]['session']['audio']['input']['turn_detection']
+        self.assertNotIn('speech_start_ms',td)
+        self.assertEqual(td['threshold'],cfg['threshold'])
     def test_gateway_refuses_unsafe(self):
         s=FakeSocket(wrong=True)
         with self.assertRaises(RuntimeError):gateway_trial({**DEFAULTS,'model':'test','api_key':'test'},bytes(1536),threading.Event(),connect=lambda *a,**k:s)
