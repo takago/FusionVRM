@@ -379,6 +379,7 @@ class Transport:
                     activity.user_phase='listen' if kind.endswith('speech_started') else 'recognize'
                     activity.user_deadline=activity.quiet_since+float(self.cfg.get('speech_timeout',120) if activity.user_phase=='listen' else self.cfg.get('recognition_timeout',30))
                 voice_deleted=kind=='conversation.item.deleted' and ident and (ident==input_state.voice_id or ident in committed_voice)
+                stale_terminal=bool(self.cfg['interrupt'] and terminal and ident and input_state.voice_id and ident!=input_state.voice_id)
                 if terminal or voice_deleted:
                     if ident:committed_voice.discard(ident)
                     if not ident or not input_state.voice_id or ident==input_state.voice_id:
@@ -489,6 +490,10 @@ class Transport:
                         for item in truncations:
                             if item.get('item_id') not in touch_items:await ws.send(json.dumps(item))
                         continue
+                if kind=='conversation.item.input_audio_transcription.completed' and stale_terminal:
+                    # A newer onset owns the current turn. Do not launch an obsolete
+                    # camera/tool-assisted response or change the newer turn state.
+                    continue
                 if kind=='conversation.item.input_audio_transcription.completed':
                     if controlled_audio and (e.get('transcript') or '').strip():
                         ident=e.get('item_id')
