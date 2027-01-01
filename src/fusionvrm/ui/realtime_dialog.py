@@ -34,7 +34,7 @@ class RealtimeDialog(QDialog):
         self.preamble=PlaybackGate()
         self.progress=RealtimeStatus(window.show_realtime_status)
         cfg=preferences(DEFAULTS,window.config.get('realtime',{}));layout=QVBoxLayout(self);form=QFormLayout();layout.addLayout(form);self.fields={}
-        for key,label in [('url','接続先URL'),('model','Realtimeモデル')]:
+        for key,label in [('url','接続先URL'),('model','Realtimeモデル'),('transcription_model','文字起こしモデル（空欄：Gateway既定）'),('transcription_language','認識言語（空欄：自動）')]:
             w=QLineEdit(str(cfg[key]));self.fields[key]=w;form.addRow(label,w)
         self.key=QLineEdit(cfg['api_key'] or os.getenv('VRM_REALTIME_API_KEY',''));self.key.setEchoMode(QLineEdit.EchoMode.Password);form.addRow('APIキー',self.key)
         self.devices={}
@@ -49,7 +49,7 @@ class RealtimeDialog(QDialog):
         self.test_button=QPushButton('音声デバイステスト'); self.test_button.clicked.connect(self.test_audio); form.addRow(self.test_button)
         gain=QDoubleSpinBox();gain.setRange(.1,8.);gain.setDecimals(3);gain.setSingleStep(.05);gain.setValue(cfg['mic_gain']);self.fields['mic_gain']=gain;form.addRow('固定マイクゲイン',gain)
         volume=QDoubleSpinBox();volume.setRange(0,1);volume.setDecimals(2);volume.setSingleStep(.05);volume.setValue(cfg['speaker_gain']);self.fields['speaker_gain']=volume;form.addRow('スピーカー音量（倍率）',volume)
-        for key,label,lo,hi in [('threshold','VAD閾値',.01,.99),('speech_start_ms','発話開始（ms）',32,1000),('prefix_padding_ms','発話前保持（ms）',0,1200),('silence_duration_ms','発話終了（ms）',100,3000)]:
+        for key,label,lo,hi in [('threshold','VAD閾値',.01,.99),('prefix_padding_ms','発話前保持（ms）',0,1200),('silence_duration_ms','発話終了（ms）',100,3000)]:
             w=QDoubleSpinBox() if key=='threshold' else QSpinBox();w.setRange(lo,hi)
             if key=='threshold':w.setSingleStep(.05)
             w.setValue(cfg[key]);self.fields[key]=w;form.addRow(label,w)

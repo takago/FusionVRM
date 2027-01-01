@@ -39,7 +39,7 @@ class AudioInputTest(QDialog):
         row=QHBoxLayout();layout.addLayout(row);self.aec=QCheckBox('AEC3');self.aec.setChecked(cfg['aec']);self.vox=QCheckBox('VoxLock');self.vox.setChecked(cfg['voxlock']);self.vad=QCheckBox('ローカルVAD');self.vad.setChecked(True)
         for x in (self.aec,self.vox,self.vad):row.addWidget(x)
         form=QFormLayout();layout.addLayout(form);self.fields={}
-        for k,label,lo,hi in [('threshold','VAD閾値',.01,.99),('speech_start_ms','発話開始 ms',32,1000),('prefix_padding_ms','発話前保持 ms',0,1200),('silence_duration_ms','発話終了 ms',100,3000)]:
+        for k,label,lo,hi in [('threshold','VAD閾値',.01,.99),('speech_start_ms','ローカルVAD発話開始 ms',32,1000),('prefix_padding_ms','発話前保持 ms',0,1200),('silence_duration_ms','発話終了 ms',100,3000)]:
             x=QDoubleSpinBox() if k=='threshold' else QSpinBox();x.setRange(lo,hi);x.setValue(cfg[k]);self.fields[k]=x;form.addRow(label,x)
         self.meters={}
         for k in ('mic','aec','vox'):

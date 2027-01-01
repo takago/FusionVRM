@@ -67,7 +67,7 @@ def errors(expected, actual):
 
 def candidates(cfg, allow_filters=True):
     base={k:cfg[k] for k in PARAMS};out=[base]
-    for k,values in [('threshold',[.35,.45,.6]),('speech_start_ms',[64,96]),('prefix_padding_ms',[600,1000]),('silence_duration_ms',[250,600])]:
+    for k,values in [('threshold',[.35,.45,.6]),('prefix_padding_ms',[600,1000]),('silence_duration_ms',[250,600])]:
         for v in values:
             c={**base,k:v}
             if c not in out:out.append(c)
@@ -206,11 +206,11 @@ QUICK_DEFAULTS=dict(threshold=.45,speech_start_ms=64,prefix_padding_ms=1000,sile
 
 
 def quick_candidates(cfg):
-    current={k:cfg[k] for k in PARAMS};base={**current,**QUICK_DEFAULTS};out=[current]
+    current={k:cfg[k] for k in PARAMS};base={**current,**QUICK_DEFAULTS,'speech_start_ms':current['speech_start_ms']};out=[current]
     def add(c):
         if c not in out:out.append(c)
     add(base)
-    for key,values in [('threshold',[.35,.45,.55]),('speech_start_ms',[32,64,96]),('prefix_padding_ms',[600,800,1000,1200]),('silence_duration_ms',[200,250,350])]:
+    for key,values in [('threshold',[.35,.45,.55]),('prefix_padding_ms',[600,800,1000,1200]),('silence_duration_ms',[200,250,350])]:
         for value in values:add({**base,key:value})
     for key in ('aec','voxlock'):add({**base,key:not base[key]})
     return out
@@ -230,7 +230,7 @@ def eligible(row,cfg):
 
 
 def rank_key(r):
-    return (r['false'] or 0,r['missing'],r['cer'],r['config']['silence_duration_ms']+r['config']['speech_start_ms'],r['stt_ms'] if r.get('stt_ms') is not None else float('inf'),r['id'])
+    return (r['false'] or 0,r['missing'],r['cer'],r['config']['silence_duration_ms'],r['stt_ms'] if r.get('stt_ms') is not None else float('inf'),r['id'])
 
 
 def evaluate(cfg,samples,stop,notify,proxy,trial=gateway_trial,progress=None,*,mode='full',on_row=None):

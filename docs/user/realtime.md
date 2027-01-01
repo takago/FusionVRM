@@ -223,3 +223,7 @@ VoxLock有効時はspawn方式の子プロセスにモデルを読み込み，�
 ## v0.17.9のVoxLock CUDA対応
 
 Realtime Chat設定の「VoxLock推論デバイス」は自動（既定），CPU（INT8），CUDA（FP32）から選択できます．CUDAデバイス番号は既定0です．開発用 `setup.sh` または `fusionvrm --setup-voxlock` が対応GPUとドライバを検出して専用venvを構築し，試験推論します．自動選択ではGPU初期化に失敗したときはCPUへ戻ります．CUDA固定では失敗を報告し，会話を開始しません．モデル初期化待ちは自動/CUDAで最大50秒（GPU側の起動確認は20秒）です．音声・リソースタブで実際の推論デバイスとプロセスを確認できます．既存の40ms単位IPCと過負荷対策は維持しています．GPUの速度や音声品質は実機で比較してください．
+
+### Standard Realtime session settings
+
+Set the transcription model explicitly for providers that require it. Leave it blank to use the Gateway profile default. The language may be blank for automatic detection where supported. The server owns the speech onset duration; the local VAD onset setting remains available in the input test.

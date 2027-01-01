@@ -8,8 +8,13 @@ class TestRealtime(unittest.TestCase):
             with self.assertRaises(ValueError):endpoint(url,'test')
     def test_session(self):
         s=session_update({**DEFAULTS,'voice':'voice1','instructions':'日本語','interrupt':False})['session']
-        self.assertEqual(s['instructions'],'日本語');self.assertEqual(s['audio']['output']['voice'],'voice1');self.assertEqual(s['audio']['input']['turn_detection']['speech_start_ms'],64);self.assertFalse(s['audio']['input']['turn_detection']['interrupt_response'])
+        self.assertEqual(s['instructions'],'日本語');self.assertEqual(s['audio']['output']['voice'],'voice1');self.assertNotIn('speech_start_ms',s['audio']['input']['turn_detection']);self.assertFalse(s['audio']['input']['turn_detection']['interrupt_response'])
         self.assertNotIn('output',session_update(DEFAULTS)['session']['audio'])
+    def test_transcription_selection(self):
+        s=session_update({**DEFAULTS,'transcription_model':'stt-test','transcription_language':'en'})['session']
+        self.assertEqual(s['audio']['input']['transcription'],{'model':'stt-test','language':'en'})
+        self.assertEqual(session_update({**DEFAULTS,'transcription_language':''})['session']['audio']['input']['transcription'],{'language':None})
+        self.assertNotIn('speech_start_ms',s['audio']['input']['turn_detection'])
     def test_transport(self):
         from websockets.asyncio.server import serve
         async def run():

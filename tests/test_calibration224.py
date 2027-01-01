@@ -13,7 +13,7 @@ class Calibration224Tests(unittest.TestCase):
     def test_quick_candidates(self):
         c=quick_candidates(DEFAULTS)
         self.assertEqual(c[0],{k:DEFAULTS[k] for k in PARAMS})
-        for key,values in [('threshold',[.35,.45,.55]),('speech_start_ms',[32,64,96]),('prefix_padding_ms',[600,800,1000,1200]),('silence_duration_ms',[200,250,350])]:
+        for key,values in [('threshold',[.35,.45,.55]),('speech_start_ms',[64]),('prefix_padding_ms',[600,800,1000,1200]),('silence_duration_ms',[200,250,350])]:
             self.assertEqual(set(r[key] for r in c),set(values))
     def test_screening_priority(self):
         samples=[dict(text='はい',scenario='positive'),dict(text='',scenario='negative'),dict(text='はい',scenario='after'),dict(text='',scenario='echo')]
